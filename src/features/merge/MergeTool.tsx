@@ -28,7 +28,7 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
       const sources = await Promise.all(ready.map(toSource));
       const plan = ready.flatMap((entry, source) => Array.from({ length: entry.pageCount ?? 0 }, (_, page) => ({ source, page })));
       const bytes = await runInWorker('assembleNew', { sources, plan }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${name.trim() || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
+      const outputs = [makeOutput(`${name.trim().replace(/\.pdf$/i, '') || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
       recordHistory(tool, ready, outputs);
       return outputs;
     });

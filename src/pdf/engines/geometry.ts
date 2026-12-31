@@ -30,6 +30,17 @@ export function normalizeRotation(value: number): Rotation {
   return r as Rotation;
 }
 
+/** The rotation a page is shown with. Values that are no multiple of 90° count as none, as in viewers. */
+export function pageRotation(page: PDFPage): Rotation {
+  let angle = 0;
+  try {
+    ({ angle } = page.getRotation());
+  } catch {
+    // Not a number.
+  }
+  return angle % 90 === 0 ? normalizeRotation(angle) : 0;
+}
+
 function readBox(dict: PDFDict, key: string): Box | undefined {
   // Walk the inheritance chain (MediaBox/CropBox can be inherited).
   let node: PDFDict | undefined = dict;
@@ -66,7 +77,7 @@ export function getPageGeometry(page: PDFPage): PageGeometry {
   const media = readBox(page.node, 'MediaBox') ?? [0, 0, 612, 792];
   const crop = readBox(page.node, 'CropBox');
   const box = crop ? intersectBoxes(media, crop) : media;
-  const rotation = normalizeRotation(page.getRotation().angle);
+  const rotation = pageRotation(page);
   const w = box[2] - box[0];
   const h = box[3] - box[1];
   const swap = rotation === 90 || rotation === 270;

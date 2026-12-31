@@ -34,7 +34,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
       const { files: used, plan } = ws.plan(list);
       const sources = await Promise.all(used.map(toSource));
       const bytes = await runInWorker(selectedOnly ? 'assembleNew' : 'assembleInPlace', { sources, plan }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${selectedOnly ? `${defaultName}-selection` : name.trim() || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
+      const outputs = [makeOutput(`${selectedOnly ? `${defaultName}-selection` : name.trim().replace(/\.pdf$/i, '') || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
       recordHistory(tool, used, outputs);
       return outputs;
     });

@@ -16,7 +16,8 @@ export function sanitizeFileName(name: string, fallback = 'document'): string {
 export function baseName(fileName: string): string {
   const dot = fileName.lastIndexOf('.');
   const stem = dot > 0 ? fileName.slice(0, dot) : fileName;
-  return sanitizeFileName(stem);
+  // Leaves room for the suffix, which would otherwise be cut off again (makeOutput limits the whole name).
+  return sanitizeFileName(stem).slice(0, 90).trim();
 }
 
 /** e.g. outputName("Report.pdf", "compressed") → "Report-compressed.pdf" */

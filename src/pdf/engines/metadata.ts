@@ -1,5 +1,5 @@
 /** Reading, editing and removing document metadata (Info dictionary + XMP). */
-import { PDFDict, PDFName, PDFRawStream, PDFRef, decodePDFRawStream, type PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDict, PDFHexString, PDFName, PDFRawStream, PDFRef, PDFString, decodePDFRawStream, type PDFDocument } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { stripMetadata } from './compress';
 import { loadPdf, savePdf, type PdfSource } from './load';
@@ -42,24 +42,66 @@ function safeDate(read: () => Date | undefined): string | null {
   }
 }
 
-function safeRead(read: () => string | undefined): string {
+/** The entry as written, whatever its length. The library knows neither UTF-8 text (PDF 2.0) nor language codes in it. */
+function infoText(doc: PDFDocument, key: string): string | undefined {
   try {
-    return safe(read());
+    const value = getOrCreateInfo(doc).lookup(PDFName.of(key));
+    if (!(value instanceof PDFString || value instanceof PDFHexString)) return undefined;
+    const bytes = value.asBytes();
+    const text = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? new TextDecoder().decode(bytes) : value.decodeText();
+    // eslint-disable-next-line no-control-regex -- the escape character marks a language code
+    return text.replace(/\u001b[A-Za-z]{2,8}(?:-?[A-Za-z]{2})?\u001b/g, '');
   } catch {
-    return '';
+    return undefined;
   }
+}
+
+type TextField = 'title' | 'author' | 'subject' | 'keywords' | 'creator' | 'producer';
+const TEXT_FIELDS: Record<TextField, { info: string; xmp: string }> = {
+  title: { info: 'Title', xmp: 'dc:title' },
+  author: { info: 'Author', xmp: 'dc:creator' },
+  subject: { info: 'Subject', xmp: 'dc:description' },
+  keywords: { info: 'Keywords', xmp: 'pdf:Keywords' },
+  creator: { info: 'Creator', xmp: 'xmp:CreatorTool' },
+  producer: { info: 'Producer', xmp: 'pdf:Producer' },
+};
+
+/** Many PDF 2.0 files only have XMP metadata. */
+function xmpText(xmp: string, tag: string): string | undefined {
+  const inner = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>|\\b${tag}\\s*=\\s*"([^"]*)"`).exec(xmp);
+  const content = inner?.[1] ?? inner?.[2];
+  if (content === undefined) return undefined;
+  const items = [...content.matchAll(/<rdf:li\b(?:[^>]*\/>|[^>]*>([\s\S]*?)<\/rdf:li>)/g)].map((m) => m[1] ?? '');
+  const named: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+  const unescape = (t: string): string =>
+    t.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(lt|gt|quot|apos|amp));/gi, (whole, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
+      if (name) return named[name.toLowerCase()]!;
+      const code = hex ? Number.parseInt(hex, 16) : Number(decimal);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    });
+  return unescape((tag === 'dc:creator' ? items.join(', ') : items[0]) ?? content).trim();
+}
+
+/** Full values (not shortened for display). */
+function currentText(doc: PDFDocument): Record<TextField, string> {
+  const xmp = readExistingXmp(doc);
+  return Object.fromEntries(Object.entries(TEXT_FIELDS).map(([field, keys]) => [field, infoText(doc, keys.info) || xmpText(xmp, keys.xmp) || ''])) as Record<TextField, string>;
 }
 
 export function extractMetadata(doc: PDFDocument, wasEncrypted: boolean): PdfMetadata {
   const header = doc.context.header.toString();
-  const version = /%PDF-(\d+\.\d+)/.exec(header)?.[1] ?? 'unknown';
+  // The catalog may raise the version of the header (files that were updated later).
+  const raised = doc.catalog.lookup(PDFName.of('Version'));
+  const versions = [/%PDF-(\d+\.\d+)/.exec(header)?.[1], raised instanceof PDFName ? /^\d+\.\d+$/.exec(raised.decodeText())?.[0] : undefined].filter((v): v is string => !!v);
+  const version = versions.sort((a, b) => Number(b) - Number(a))[0] ?? 'unknown';
+  const text = currentText(doc);
   return {
-    title: safeRead(() => doc.getTitle()),
-    author: safeRead(() => doc.getAuthor()),
-    subject: safeRead(() => doc.getSubject()),
-    keywords: safeRead(() => doc.getKeywords()),
-    creator: safeRead(() => doc.getCreator()),
-    producer: safeRead(() => doc.getProducer()),
+    title: safe(text.title),
+    author: safe(text.author),
+    subject: safe(text.subject),
+    keywords: safe(text.keywords),
+    creator: safe(text.creator),
+    producer: safe(text.producer),
     creationDate: safeDate(() => doc.getCreationDate()),
     modificationDate: safeDate(() => doc.getModificationDate()),
     hasXmp: doc.catalog.has(PDFName.of('Metadata')),
@@ -136,25 +178,29 @@ export async function writeMetadata(source: PdfSource, values: EditableMetadata 
     }
     const previousXmp = readExistingXmp(doc);
     const info = getOrCreateInfo(doc);
-    const setOrDelete = (key: string, value: string, set: (v: string) => void) => {
-      if (value.trim()) set(value.trim());
+    // Fields that were left as they were shown keep what the file has: the form shows
+    // long values shortened, and dates it can't read as empty.
+    const shown = extractMetadata(doc, wasEncrypted);
+    const full = currentText(doc);
+    for (const [field, { info: key }] of Object.entries(TEXT_FIELDS) as [TextField, { info: string }][]) {
+      if (values[field] === shown[field]) continue;
+      full[field] = values[field].trim();
+      if (full[field]) info.set(PDFName.of(key), PDFHexString.fromText(full[field]));
       else info.delete(PDFName.of(key));
-    };
-    setOrDelete('Title', values.title, (v) => doc.setTitle(v));
-    setOrDelete('Author', values.author, (v) => doc.setAuthor(v));
-    setOrDelete('Subject', values.subject, (v) => doc.setSubject(v));
-    setOrDelete('Keywords', values.keywords, (v) => doc.setKeywords([v]));
-    setOrDelete('Creator', values.creator, (v) => doc.setCreator(v));
-    setOrDelete('Producer', values.producer, (v) => doc.setProducer(v));
+    }
     const created = parseDate(values.creationDate);
     const modified = parseDate(values.modificationDate);
-    if (created) doc.setCreationDate(created);
-    else info.delete(PDFName.of('CreationDate'));
-    if (modified) doc.setModificationDate(modified);
-    else info.delete(PDFName.of('ModDate'));
+    if (values.creationDate !== shown.creationDate) {
+      if (created) doc.setCreationDate(created);
+      else info.delete(PDFName.of('CreationDate'));
+    }
+    if (values.modificationDate !== shown.modificationDate) {
+      if (modified) doc.setModificationDate(modified);
+      else info.delete(PDFName.of('ModDate'));
+    }
 
     if (doc.catalog.has(PDFName.of('Metadata'))) {
-      const xmp = buildXmp({ ...values, creationDate: created?.toISOString() ?? null, modificationDate: modified?.toISOString() ?? null }, previousXmp);
+      const xmp = buildXmp({ ...values, ...full, creationDate: created?.toISOString() ?? null, modificationDate: modified?.toISOString() ?? null }, previousXmp);
       const stream = doc.context.stream(new TextEncoder().encode(xmp), { Type: 'Metadata', Subtype: 'XML' });
       doc.catalog.set(PDFName.of('Metadata'), doc.context.register(stream));
     }

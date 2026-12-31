@@ -8,7 +8,7 @@
  */
 import { PDFDict, PDFDocument, PDFName, PDFNumber } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
-import { dropAuthorRestrictions, hasPdfHeader, isPdfA, loadPdf, savePdf, type PdfSource } from './load';
+import { dropAuthorRestrictions, hasPdfHeader, isPdfA, loadPdf, savePdf, type PdfSource, withFileId } from './load';
 
 export interface PermissionSettings {
   printing: 'none' | 'low' | 'high';
@@ -100,8 +100,9 @@ function describeAlgorithm(encrypt: PDFDict): string {
   if (vn >= 5 || rn >= 5) return 'AES-256';
   const cf = encrypt.lookup(PDFName.of('CF'));
   if (cf instanceof PDFDict && cf.toString().includes('AESV2')) return 'AES-128';
+  // Files with crypt filters are at 128 bits even when they do not say so.
   const len = encrypt.lookup(PDFName.of('Length'));
-  const bits = len instanceof PDFNumber ? len.asNumber() : 40;
+  const bits = len instanceof PDFNumber ? len.asNumber() : vn === 4 ? 128 : 40;
   return `RC4 ${bits}-bit`;
 }
 
@@ -133,7 +134,7 @@ export async function getSecurityInfo(source: PdfSource): Promise<SecurityInfo> 
   const permissions = pValue instanceof PDFNumber ? decodePermissions(pValue.asNumber() | 0) : null;
   let needsPassword = false;
   try {
-    await PDFDocument.load(source.bytes, { password: '', updateMetadata: false });
+    await PDFDocument.load(withFileId(source.bytes, doc), { password: '', updateMetadata: false });
   } catch {
     needsPassword = true;
   }
@@ -154,11 +155,6 @@ export async function unlockPdf(source: PdfSource): Promise<Uint8Array> {
       info.needsPassword ? 'Enter the document password to unlock it.' : 'This PDF opens without a password but has restrictions set by its author. Enter the owner password to remove them.',
       source.name,
     );
-  }
-  try {
-    await PDFDocument.load(source.bytes, { password: source.password, updateMetadata: false });
-  } catch {
-    throw new PdfToolError('WRONG_PASSWORD', 'The password is incorrect.', source.name);
   }
   const { doc } = await loadPdf(source);
   dropAuthorRestrictions(doc); // the owner password was given: remove everything

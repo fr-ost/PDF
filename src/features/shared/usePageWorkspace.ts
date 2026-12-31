@@ -76,16 +76,11 @@ export function usePageWorkspace(entries: FileEntry[]) {
 
   const plan = useCallback(
     (list: WorkspacePage[] = pages): { files: FileEntry[]; plan: PagePlanItem[] } => {
-      const files: FileEntry[] = [];
-      const index = new Map<string, number>();
-      const items = list.map((p) => {
-        if (!index.has(p.fileId)) {
-          index.set(p.fileId, files.length);
-          files.push(ready.find((e) => e.id === p.fileId)!);
-        }
-        return { source: index.get(p.fileId)!, page: p.pageIndex, rotate: p.rotation };
-      });
-      return { files, plan: items };
+      // In file order, whatever the page order: the first file is the one whose bookmarks and forms are kept.
+      const used = new Set(list.map((p) => p.fileId));
+      const files = ready.filter((e) => used.has(e.id));
+      const index = new Map(files.map((e, i) => [e.id, i]));
+      return { files, plan: list.map((p) => ({ source: index.get(p.fileId)!, page: p.pageIndex, rotate: p.rotation })) };
     },
     [pages, ready],
   );

@@ -5,7 +5,7 @@
  * (Resources, MediaBox, CropBox, Rotate) are copied onto each page first, so
  * flattening never changes how a page looks.
  */
-import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument } from '@cantoo/pdf-lib';
+import { PDFArray, PDFCatalog, PDFDict, PDFInvalidObject, PDFName, PDFNumber, PDFPageLeaf, PDFPageTree, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
 
 const INHERITABLE = ['Resources', 'MediaBox', 'CropBox', 'Rotate'].map((k) => PDFName.of(k));
 const PARENT = PDFName.of('Parent');
@@ -52,7 +52,79 @@ export function setPageOrder(doc: PDFDocument, pageRefs: PDFRef[]): void {
   root.set(PDFName.of('Kids'), ctx.obj(pageRefs));
   root.set(PDFName.of('Count'), PDFNumber.of(pageRefs.length));
   root.delete(PARENT);
+  // Now on the pages themselves; left here, pages from other files would inherit them.
+  // (Resources stay: viewers also look there for fonts that a damaged page doesn't list.)
+  for (const key of ['MediaBox', 'CropBox', 'Rotate']) root.delete(PDFName.of(key));
   invalidatePageCache(doc);
+}
+
+/**
+ * Makes the library see the pages that viewers see. Viewers take any
+ * dictionary without /Kids for a page and any with /Kids for a group of pages,
+ * whatever their /Type says; the library goes by /Type and skips the rest,
+ * which shifts every page number after it.
+ */
+export function normalizePageTree(doc: PDFDocument): void {
+  const ctx = doc.context;
+  const [TYPE, KIDS, PAGES] = ['Type', 'Kids', 'Pages'].map((k) => PDFName.of(k)) as [PDFName, PDFName, PDFName];
+  const rootRef = ctx.trailerInfo.Root;
+  const catalog = ctx.lookup(rootRef);
+  if (rootRef instanceof PDFRef && catalog instanceof PDFDict && !(catalog instanceof PDFCatalog) && catalog.has(PAGES)) {
+    const fixed = PDFCatalog.fromMapWithContext(new Map(catalog.entries()), ctx);
+    fixed.set(TYPE, PDFName.of('Catalog'));
+    ctx.assign(rootRef, fixed);
+    (doc as unknown as { catalog: PDFCatalog }).catalog = fixed;
+  }
+  let changed = false;
+  const seen = new Set<string>();
+  const visit = (value: PDFObject | undefined, parent: PDFRef | undefined): PDFRef | undefined => {
+    const target = value instanceof PDFRef ? ctx.lookup(value) : value;
+    // Leaving a damaged page out would shift the numbers of all pages after it.
+    if (target instanceof PDFInvalidObject) throw new Error('a page cannot be read');
+    if (!(target instanceof PDFDict)) return undefined; // a page that no longer exists
+    const ref = value instanceof PDFRef ? value : ctx.register(target);
+    if (seen.has(ref.toString())) return ref;
+    seen.add(ref.toString());
+    const kids = target.lookup(KIDS);
+    const isNode = kids instanceof PDFArray;
+    const Right = isNode ? PDFPageTree : PDFPageLeaf;
+    let dict: PDFDict = target;
+    if (!(target instanceof Right) || target.get(TYPE) !== PDFName.of(isNode ? 'Pages' : 'Page')) {
+      dict = Right.fromMapWithContext(new Map(target.entries()), ctx);
+      dict.set(TYPE, PDFName.of(isNode ? 'Pages' : 'Page'));
+      ctx.assign(ref, dict);
+      changed = true;
+    }
+    if (parent && !(dict.lookup(PARENT) instanceof PDFPageTree)) {
+      dict.set(PARENT, parent);
+      changed = true;
+    }
+    if (isNode) {
+      for (let i = 0; i < kids.size(); i++) {
+        const kid = kids.get(i);
+        const kidRef = visit(kid, ref);
+        if (kidRef && kidRef !== kid) {
+          kids.set(i, kidRef);
+          changed = true;
+        }
+      }
+    }
+    return ref;
+  };
+  const top = doc.catalog.get(PAGES);
+  let ref = visit(top, undefined);
+  if (ref && ctx.lookup(ref) instanceof PDFPageLeaf) {
+    // /Pages points straight at a single page.
+    const node = PDFPageTree.withContext(ctx);
+    const page = ref;
+    ref = ctx.register(node);
+    node.set(KIDS, ctx.obj([page]));
+    node.set(PDFName.of('Count'), PDFNumber.of(1));
+    ctx.lookup(page, PDFDict).set(PARENT, ref);
+    changed = true;
+  }
+  if (ref && ref !== top) doc.catalog.set(PAGES, ref);
+  if (changed) invalidatePageCache(doc);
 }
 
 /** pdf-lib caches its page list; it must be refreshed after manual edits. */

@@ -1,0 +1,58 @@
+import { createCipheriv, createHash } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import { unlockPdf } from '../../src/pdf/engines/security';
+import { source } from '../helpers/fixtures';
+import { extractText, openWithPdfjs } from '../helpers/pdfjs';
+
+const sha256 = (...parts: Uint8Array[]) => parts.reduce((h, p) => h.update(p), createHash('sha256')).digest();
+const cbc = (key: Uint8Array, iv: Uint8Array, data: Uint8Array, padding: boolean) => {
+  const c = createCipheriv('aes-256-cbc', key, iv).setAutoPadding(padding);
+  return Buffer.concat([c.update(data), c.final()]);
+};
+
+/** A PDF protected the way Acrobat 9 does it (AES-256, revision 5). The password is stored as UTF-8. */
+function acrobat9(password: string): Uint8Array {
+  const pw = Buffer.from(password, 'utf8');
+  const zero = Buffer.alloc(16);
+  const fileKey = sha256(Buffer.from('file key'));
+  const salts = (n: number) => [Buffer.alloc(8, n), Buffer.alloc(8, n + 1)] as const;
+  const [uv, uk] = salts(1);
+  const U = Buffer.concat([sha256(pw, uv), uv, uk]);
+  const UE = cbc(sha256(pw, uk), zero, fileKey, false);
+  const owner = Buffer.from('owner');
+  const [ov, ok] = salts(3);
+  const O = Buffer.concat([sha256(owner, ov, U), ov, ok]);
+  const OE = cbc(sha256(owner, ok, U), zero, fileKey, false);
+  const perms = createCipheriv('aes-256-ecb', fileKey, null).setAutoPadding(false);
+  const Perms = Buffer.concat([perms.update(Buffer.from('fcffffffffffffff5461646200000000', 'hex')), perms.final()]);
+  const iv = Buffer.alloc(16, 7);
+  const data = Buffer.concat([iv, cbc(fileKey, iv, Buffer.from('BT /F1 14 Tf 20 160 Td (Secret page) Tj ET'), true)]);
+  const objects: (string | Buffer)[] = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    Buffer.concat([Buffer.from(`<< /Length ${data.length} >>\nstream\n`), data, Buffer.from('\nendstream')]),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Filter /Standard /V 5 /R 5 /Length 256 /P -4 /U <${U.toString('hex')}> /UE <${UE.toString('hex')}> /O <${O.toString('hex')}> /OE <${OE.toString('hex')}> /Perms <${Perms.toString('hex')}> /CF << /StdCF << /CFM /AESV3 /AuthEvent /DocOpen /Length 32 >> >> /StmF /StdCF /StrF /StdCF >>`,
+  ];
+  const chunks: Buffer[] = [Buffer.from('%PDF-1.7\n')];
+  const offsets = objects.map((body, i) => {
+    const at = Buffer.concat(chunks).length;
+    chunks.push(Buffer.from(`${i + 1} 0 obj\n`), Buffer.from(body as string), Buffer.from('\nendobj\n'));
+    return at;
+  });
+  const start = Buffer.concat(chunks).length;
+  chunks.push(Buffer.from(`xref\n0 7\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 7 /Root 1 0 R /Encrypt 6 0 R /ID [<00> <00>] >>\nstartxref\n${start}\n%%EOF\n`));
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+describe('Unlock accepts the right password for files protected with Acrobat 9', () => {
+  for (const password of ['plain ascii', 'Grüße', '€uro', 'Пароль', '密码']) {
+    it(`“${password}”`, async () => {
+      const locked = acrobat9(password);
+      await expect(openWithPdfjs(locked, password).then((d) => d.numPages)).resolves.toBe(1);
+      const unlocked = await unlockPdf(source(locked, 'in.pdf', password));
+      expect(await extractText(unlocked)).toEqual(['Secret page']);
+    });
+  }
+});

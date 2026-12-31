@@ -1,0 +1,147 @@
+/**
+ * Corrections for the PDF library, applied once when the engines load.
+ *
+ * 1. Strings in encrypted files: the parser decrypts a literal string and then
+ *    treats the result as still escaped, so brackets, backslashes and most
+ *    UTF-16 text come out wrong. They are kept as hex strings instead.
+ * 2. Streams whose /Length is written after them: the parser searches for the
+ *    word "endstream" and drops a line break before it, which may be the last
+ *    byte of the data. The length is looked up instead.
+ * 3. Dictionaries with stray tokens ("/BaseFont /Arial,Unicode MS"): viewers
+ *    skip the token, the parser gives up on the whole object.
+ * 4. Cross-reference entries: appending one searched all earlier ones.
+ */
+import { PDFCrossRefStream, PDFHexString, PDFName, PDFNull, PDFObjectParser, type PDFObject, type PDFRef, type PDFString } from '@cantoo/pdf-lib';
+
+interface Bytes {
+  bytes: Uint8Array;
+  moveTo(offset: number): void;
+  next(): number;
+  assertNext(byte: number): number;
+  peek(): number;
+  peekAhead(steps: number): number;
+  offset(): number;
+  done(): boolean;
+}
+interface Parser {
+  bytes: Bytes;
+  cryptoFactory?: unknown;
+  parseString(ref?: PDFRef): PDFString | PDFHexString;
+  parseName(): PDFName;
+  parseObject(ref?: PDFRef): PDFObject;
+  parseDict(ref?: PDFRef): PDFObject;
+  skipWhitespaceAndComments(): void;
+  findEndOfStreamFallback(start: { offset: number }): number;
+}
+const parser = PDFObjectParser.prototype as unknown as Parser;
+
+const parseString = parser.parseString;
+parser.parseString = function (this: Parser, ref) {
+  const value = parseString.call(this, ref) as PDFString;
+  return this.cryptoFactory && ref ? PDFHexString.fromBytes(Uint8Array.from(value.asString(), (c) => c.charCodeAt(0))) : value;
+};
+
+const latin1 = (bytes: Uint8Array): string => {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return out;
+};
+
+/** Objects that are a plain number, by "number generation" (all definitions in the file). */
+const numbersIn = new WeakMap<Uint8Array, Map<string, number[]>>();
+function numberObjects(bytes: Uint8Array): Map<string, number[]> {
+  let found = numbersIn.get(bytes);
+  if (!found) {
+    found = new Map();
+    // Chunks overlap, so that no object is cut in two.
+    for (let at = 0; at < bytes.length; at += 1 << 20) {
+      for (const m of latin1(bytes.subarray(at, at + (1 << 20) + 64)).matchAll(/(?<!\d)(\d{1,10})\s+(\d{1,5})\s+obj\s+(\d{1,10})\s+endobj/g)) {
+        const key = `${m[1]} ${m[2]}`;
+        found.set(key, [...(found.get(key) ?? []), Number(m[3])]);
+      }
+    }
+    numbersIn.set(bytes, found);
+  }
+  return found;
+}
+const ENDSTREAM = 'endstream';
+
+const findEnd = parser.findEndOfStreamFallback;
+parser.findEndOfStreamFallback = function (this: Parser, start) {
+  const { bytes } = this.bytes;
+  const from = this.bytes.offset();
+  const length = /\/Length\s+(\d+)\s+(\d+)\s+R/.exec(latin1(bytes.subarray(start.offset, from)));
+  for (const n of length ? (numberObjects(bytes).get(`${length[1]} ${length[2]}`) ?? []) : []) {
+    const after = /^\s*endstream/.exec(latin1(bytes.subarray(from + n, from + n + ENDSTREAM.length + 8)));
+    if (!after) continue;
+    this.bytes.moveTo(from + n + after[0].length);
+    return from + n;
+  }
+  return findEnd.call(this, start);
+};
+
+const [LESS, GREATER, SLASH] = [0x3c, 0x3e, 0x2f];
+/** Failures that reading an outer dictionary again would only repeat. */
+const hopeless = new WeakSet<object>();
+const parseDict = parser.parseDict;
+parser.parseDict = function (this: Parser, ref) {
+  const start = this.bytes.offset();
+  try {
+    return parseDict.call(this, ref);
+  } catch (err) {
+    if (hopeless.has(err as object)) throw err;
+    // Read it again, leaving out what is not a "/Key value" pair.
+    const clean = tolerantDict(this, start, ref);
+    if (clean) return clean;
+    hopeless.add(err as object);
+    throw err;
+  }
+};
+
+function tolerantDict(self: Parser, start: number, ref: PDFRef | undefined): PDFObject | undefined {
+  const { bytes } = self;
+  const word = (): string => latin1(bytes.bytes.subarray(bytes.offset(), bytes.offset() + 9));
+  bytes.moveTo(start);
+  bytes.assertNext(LESS);
+  bytes.assertNext(LESS);
+  self.skipWhitespaceAndComments();
+  const entries: [PDFName, PDFObject][] = [];
+  while (!(bytes.peek() === GREATER && bytes.peekAhead(1) === GREATER)) {
+    if (bytes.done() || /^(endobj|stream|endstream)/.test(word())) return undefined; // never closed
+    if (bytes.peek() !== SLASH) {
+      bytes.next();
+    } else {
+      const key = self.parseName();
+      self.skipWhitespaceAndComments();
+      const at = bytes.offset();
+      try {
+        entries.push([key, self.parseObject(ref)]);
+      } catch (err) {
+        if (hopeless.has(err as object)) return undefined;
+        entries.push([key, PDFNull]);
+        bytes.moveTo(at);
+        while (!bytes.done() && bytes.peek() !== SLASH && bytes.peek() !== GREATER) bytes.next();
+      }
+    }
+    self.skipWhitespaceAndComments();
+  }
+  // Let the original build the right kind of dictionary, then add the entries.
+  const end = bytes.offset() + 2;
+  const type = entries.findLast(([k]) => k === PDFName.of('Type'))?.[1];
+  const shell = PDFObjectParser.forBytes(new TextEncoder().encode(`<< ${type instanceof PDFName ? `/Type ${type.toString()}` : ''} >>`), (self as unknown as { context: never }).context) as unknown as Parser;
+  const dict = parseDict.call(shell) as unknown as { set(k: PDFName, v: PDFObject): void } & PDFObject;
+  for (const [k, v] of entries) dict.set(k, v);
+  bytes.moveTo(end);
+  return dict;
+}
+
+interface Entry {
+  ref: PDFRef;
+}
+const xref = PDFCrossRefStream.prototype as unknown as { entries: Entry[]; appendEntry(entry: Entry): void };
+const appendEntry = xref.appendEntry;
+xref.appendEntry = function (this: typeof xref, entry) {
+  const last = this.entries[this.entries.length - 1];
+  if (!last || last.ref.objectNumber <= entry.ref.objectNumber) this.entries.push(entry);
+  else appendEntry.call(this, entry);
+};

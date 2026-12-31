@@ -8,11 +8,13 @@
  *   no password guessing or bypassing of any kind.
  * - Converts parser failures into typed, user-friendly errors.
  */
-import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from '@cantoo/pdf-lib';
+import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, PDFStream, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { pruneDocument } from './prune';
 import { encryptLooseStrings } from './encryptStrings';
 import { hasPdfHeader } from '../sniff';
+import './libraryFixes';
+import { normalizePageTree } from './pageTree';
 
 export interface PdfSource {
   bytes: Uint8Array;
@@ -133,40 +135,49 @@ export async function loadPdf(source: PdfSource): Promise<LoadedPdf> {
       throw new PdfToolError('CORRUPT', describeParseError(err), name);
     }
     wasEncrypted = true;
-    doc = await openEncrypted(bytes, name, password);
-  }
-
-  if (wasEncrypted) {
-    // Opened without a password: an owner-only file. Remember its restrictions
-    // (the decrypted document no longer has its /Encrypt dictionary, so read
-    // them from a raw parse; such files are rare).
-    if (!password) {
-      try {
-        const raw = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
-        const restrictions = readRestrictions(raw);
-        if (restrictions) authorRestrictions.set(doc, restrictions);
-      } catch {
-        /* unreadable /Encrypt: nothing to keep */
-      }
+    // Without decryption, for what the parser wrongly decrypts or no longer has afterwards.
+    const raw = await loadRaw(bytes).catch(() => undefined);
+    doc = await openEncrypted(raw ? withFileId(bytes, raw) : bytes, name, password);
+    if (raw) {
+      // Opened without a password: an owner-only file. Remember its restrictions.
+      const restrictions = password ? null : readRestrictions(raw);
+      if (restrictions) authorRestrictions.set(doc, restrictions);
+      restoreUnencrypted(doc, raw);
     }
     stripEncryption(doc);
   }
 
   let pageCount: number;
   try {
+    normalizePageTree(doc);
     pageCount = doc.getPageCount();
   } catch (err) {
     throw new PdfToolError('CORRUPT', `The page structure is broken (${describeParseError(err)}).`, name);
   }
   if (pageCount === 0) throw new PdfToolError('CORRUPT', 'The document contains no readable pages.', name);
   repairParents(doc);
+  reserveMissingNumbers(doc);
   return { doc, wasEncrypted };
 }
 
+/** Files may refer to objects that do not exist. New objects must not get their numbers, or they would show up there. */
+function reserveMissingNumbers({ context }: PDFDocument): void {
+  // Numbers far beyond the last object are nonsense, and no tool adds that many objects.
+  const limit = context.largestObjectNumber + 100_000;
+  const stack: unknown[] = context.enumerateIndirectObjects().map(([, object]) => object);
+  for (let value = stack.pop(); value !== undefined; value = stack.pop()) {
+    if (value instanceof PDFRef) {
+      if (value.objectNumber <= limit) context.largestObjectNumber = Math.max(context.largestObjectNumber, value.objectNumber);
+    } else if (value instanceof PDFStream) stack.push(value.dict);
+    else if (value instanceof PDFDict) for (const entry of value.values()) stack.push(entry);
+    else if (value instanceof PDFArray) for (const item of value.asArray()) stack.push(item);
+  }
+}
+
 /**
- * Makes every page name the page tree node that really contains it. Viewers
- * walk the tree downwards and do not notice a wrong link, but whatever a page
- * inherits (size, rotation, resources) is looked up through it.
+ * Gives pages without a usable /Parent the page tree node that lists them:
+ * whatever a page inherits (size, rotation, resources) is looked up through
+ * it. A link to another node stays, because viewers follow it as well.
  */
 function repairParents(doc: PDFDocument): void {
   const { context, catalog } = doc;
@@ -182,16 +193,48 @@ function repairParents(doc: PDFDocument): void {
     for (const kid of kids.asArray()) {
       const child = context.lookup(kid);
       if (!(child instanceof PDFDict) || visited.has(kid)) continue;
-      if (child.get(parentKey) !== ref) child.set(parentKey, ref);
+      const parent = child.lookup(parentKey);
+      if (!(parent instanceof PDFDict && parent.has(PDFName.of('Kids')))) child.set(parentKey, ref);
       queue.push(kid);
     }
   }
 }
 
+/** Cross-reference streams are never encrypted, and metadata may not be: the parser "decrypts" both. */
+function restoreUnencrypted(doc: PDFDocument, raw: PDFDocument): void {
+  doc.context.trailerInfo.Info ??= raw.context.trailerInfo.Info;
+  const encrypt = raw.context.lookup(raw.context.trailerInfo.Encrypt);
+  const ref = raw.catalog.get(PDFName.of('Metadata'));
+  if (!(encrypt instanceof PDFDict) || encrypt.lookup(PDFName.of('EncryptMetadata'))?.toString() !== 'false' || !(ref instanceof PDFRef)) return;
+  const plain = raw.context.lookup(ref);
+  const decrypted = doc.context.lookup(ref);
+  if (plain instanceof PDFRawStream && decrypted instanceof PDFRawStream) doc.context.assign(ref, PDFRawStream.of(decrypted.dict, plain.contents));
+}
+
+const NO_ID = new TextEncoder().encode('\ntrailer\n<< /ID [<> <>] >>\n');
+
+/** Opens a file without decrypting it. */
+export const loadRaw = (bytes: Uint8Array): Promise<PDFDocument> =>
+  PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
+
+/** The library insists on a file identifier; the specification treats a missing one as empty. */
+export function withFileId(bytes: Uint8Array, raw: PDFDocument): Uint8Array {
+  if (raw.context.trailerInfo.ID) return bytes;
+  const out = new Uint8Array(bytes.length + NO_ID.length);
+  out.set(bytes);
+  out.set(NO_ID, bytes.length);
+  return out;
+}
+
+/** Passwords are Latin-1 bytes up to AES-128 and UTF-8 from AES-256 on; the library uses the first form for both. */
+function passwordForms(password: string): string[] {
+  const utf8 = String.fromCharCode(...new TextEncoder().encode(password));
+  return utf8 === password ? [password] : [password, utf8];
+}
+
 async function openEncrypted(bytes: Uint8Array, name: string, password: string | undefined): Promise<PDFDocument> {
   // Owner-password-only files open with an empty user password, like in any viewer.
-  const attempts = password !== undefined && password !== '' ? [password] : [''];
-  for (const attempt of attempts) {
+  for (const attempt of passwordForms(password ?? '')) {
     try {
       return await PDFDocument.load(bytes, { updateMetadata: false, throwOnInvalidObject: false, password: attempt });
     } catch (err) {
@@ -212,14 +255,15 @@ function describeParseError(err: unknown): string {
 /** Lightweight inspection used before processing (no full rewrite). */
 export async function inspectEncryption(bytes: Uint8Array, name: string): Promise<{ encrypted: boolean; needsPassword: boolean }> {
   if (!hasPdfHeader(bytes)) throw new PdfToolError('NOT_PDF', 'The file does not start with a PDF header.', name);
+  let raw: PDFDocument;
   try {
-    const doc = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: true, throwOnInvalidObject: false });
-    if (!doc.isEncrypted) return { encrypted: false, needsPassword: false };
+    raw = await loadRaw(bytes);
+    if (!raw.isEncrypted) return { encrypted: false, needsPassword: false };
   } catch (err) {
     throw new PdfToolError('CORRUPT', describeParseError(err), name);
   }
   try {
-    await PDFDocument.load(bytes, { updateMetadata: false, password: '' });
+    await PDFDocument.load(withFileId(bytes, raw), { updateMetadata: false, password: '' });
     return { encrypted: true, needsPassword: false };
   } catch {
     return { encrypted: true, needsPassword: true };

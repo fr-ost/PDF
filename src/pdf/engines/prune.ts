@@ -19,7 +19,7 @@
  * removed pages and form fields whose widgets lived only on removed pages are
  * dropped. Finally, every unreachable indirect object is deleted.
  */
-import { PDFArray, PDFDict, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFHexString, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
 
 const N = {
   Type: PDFName.of('Type'),
@@ -94,16 +94,54 @@ function annotRefs(page: PDFObject | undefined): PDFRef[] {
   return out;
 }
 
-/** Page targeted by a destination array or a GoTo action (named destinations are not resolved). */
-function destinationPage(dict: PDFDict): PDFObject | undefined {
-  const dest = dict.lookup(N.Dest);
-  if (dest instanceof PDFArray) return dest.get(0);
+export type DestinationResolver = (dest: PDFObject | undefined) => PDFArray | undefined;
+
+/** Looks up destinations given by name: names in the catalog's /Dests, strings in its /Names tree. */
+export function destinationResolver(doc: PDFDocument): DestinationResolver {
+  let table: Map<string, PDFObject> | undefined;
+  // Names and strings are told apart by the standard, but not by every file.
+  const text = (name: PDFObject): string | undefined =>
+    name instanceof PDFName ? name.decodeText() : name instanceof PDFString || name instanceof PDFHexString ? String.fromCharCode(...name.asBytes()) : undefined;
+  const load = (): Map<string, PDFObject> => {
+    const found = new Map<string, PDFObject>();
+    const dests = doc.catalog.lookup(PDFName.of('Dests'));
+    if (dests instanceof PDFDict) for (const [name, value] of dests.entries()) found.set(text(name)!, value);
+    const names = doc.catalog.lookup(PDFName.of('Names'));
+    const seen = new Set<PDFObject>();
+    const walk = (node: PDFObject | undefined): void => {
+      if (!(node instanceof PDFDict) || seen.has(node)) return;
+      seen.add(node);
+      const pairs = node.lookup(PDFName.of('Names'));
+      if (pairs instanceof PDFArray) {
+        for (let i = 0; i + 1 < pairs.size(); i += 2) {
+          const key = text(pairs.lookup(i)!);
+          if (key !== undefined && !found.has(key)) found.set(key, pairs.get(i + 1));
+        }
+      }
+      const kids = node.lookup(N.Kids);
+      if (kids instanceof PDFArray) for (let i = 0; i < kids.size(); i++) walk(kids.lookup(i));
+    };
+    if (names instanceof PDFDict) walk(names.lookup(PDFName.of('Dests')));
+    return found;
+  };
+  return (dest) => {
+    if (dest instanceof PDFArray) return dest;
+    const key = dest && text(dest);
+    if (key === undefined) return undefined;
+    table ??= load();
+    let value: PDFObject | undefined = table.get(key);
+    if (value instanceof PDFRef) value = doc.context.lookup(value);
+    if (value instanceof PDFDict) value = value.lookup(N.D);
+    return value instanceof PDFArray ? value : undefined;
+  };
+}
+
+/** Page targeted by a destination or a GoTo action. */
+function destinationPage(dict: PDFDict, resolve: DestinationResolver): PDFObject | undefined {
+  const dest = resolve(dict.lookup(N.Dest));
+  if (dest) return dest.get(0);
   const action = dict.lookup(N.A);
-  if (action instanceof PDFDict && action.get(N.S) === N.GoTo) {
-    const d = action.lookup(N.D);
-    if (d instanceof PDFArray) return d.get(0);
-  }
-  return undefined;
+  return action instanceof PDFDict && action.get(N.S) === N.GoTo ? resolve(action.lookup(N.D))?.get(0) : undefined;
 }
 
 export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): PruneReport {
@@ -159,21 +197,24 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
     return false;
   };
 
-  // 1. Drop link annotations on kept pages whose target page was removed.
+  // 1. Drop link annotations on kept pages whose target page was removed (buttons stay, without the jump).
+  const resolve = destinationResolver(doc);
   for (const page of pages) {
     const annots = page.node.lookup(N.Annots);
     if (!(annots instanceof PDFArray)) continue;
     for (let i = annots.size() - 1; i >= 0; i--) {
       const annot = annots.lookup(i);
-      if (annot instanceof PDFDict && isRemovedPageRef(destinationPage(annot))) annots.remove(i);
+      if (!(annot instanceof PDFDict) || !isRemovedPageRef(destinationPage(annot, resolve))) continue;
+      if (annot.get(N.Subtype) !== N.Widget) annots.remove(i);
+      else annot.delete(N.A);
     }
   }
 
   // 2. Drop form fields whose widgets were all on removed pages.
-  pruneAcroForm(doc, (ref) => isGone(ref, ctx.lookup(ref)));
+  const removedFields = pruneAcroForm(doc, (ref) => isGone(ref, ctx.lookup(ref)), removedPages.size > 0);
 
   // 3. Drop bookmarks that lead only to removed pages.
-  pruneOutlines(doc, isRemovedPageRef);
+  pruneOutlines(doc, (item) => isRemovedPageRef(destinationPage(item, resolve)));
 
   // 4. Mark reachable objects, severing references to removed content.
   const reachable = new Set<string>();
@@ -190,7 +231,7 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
       const key = refKey(ref);
       if (reachable.has(key)) return;
       const target = ctx.lookup(ref);
-      if ((isPageDict(target) && !kept.has(key)) || removedPages.has(key) || isGone(ref, target)) {
+      if ((isPageDict(target) && !kept.has(key)) || removedPages.has(key) || removedFields.has(key) || isGone(ref, target)) {
         set(PDFNull);
         return;
       }
@@ -198,7 +239,7 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
       if (target !== undefined) stack.push(target);
       return;
     }
-    if (value instanceof PDFDict || value instanceof PDFArray || value instanceof PDFStream) stack.push(value);
+    if (value instanceof PDFDict || value instanceof PDFArray || value instanceof PDFStream || value instanceof PDFInvalidObject) stack.push(value);
   };
 
   // /Encrypt is only present when the document is being encrypted on save
@@ -220,6 +261,11 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
       for (let i = 0; i < obj.size(); i++) {
         visitValue(obj.get(i), (v) => obj.set(i, v));
       }
+    } else if (obj instanceof PDFInvalidObject) {
+      // Written back as it was read, so what it refers to must stay as well.
+      const bytes = new Uint8Array(obj.sizeInBytes());
+      obj.copyBytesInto(bytes, 0);
+      for (const m of new TextDecoder('latin1').decode(bytes).matchAll(/(\d+)\s+(\d+)\s+R\b/g)) visitValue(PDFRef.of(Number(m[1]), Number(m[2])), () => undefined);
     }
   }
 
@@ -294,15 +340,24 @@ function pruneStructTree(doc: PDFDocument, isGonePage: (v: PDFObject | undefined
   return removed;
 }
 
-function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean): void {
+/** Returns the removed fields: the calculation order and buttons may still refer to them. */
+function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pagesRemoved: boolean): Set<string> {
+  const removed = new Set<string>();
   const acroForm = doc.catalog.lookup(N.AcroForm);
-  if (!(acroForm instanceof PDFDict)) return;
+  if (!(acroForm instanceof PDFDict)) return removed;
+  // The XFA copy of the form holds the answers of all pages.
+  if (pagesRemoved) acroForm.delete(PDFName.of('XFA'));
   const fields = acroForm.lookup(N.Fields);
-  if (!(fields instanceof PDFArray)) return;
+  if (!(fields instanceof PDFArray)) return removed;
   const ctx = doc.context;
 
   // Returns true if the field node should be kept.
   const pruneNode = (ref: PDFObject | undefined, depth: number): boolean => {
+    const keep = keepNode(ref, depth);
+    if (!keep && ref instanceof PDFRef) removed.add(refKey(ref));
+    return keep;
+  };
+  const keepNode = (ref: PDFObject | undefined, depth: number): boolean => {
     if (depth > 64) return true;
     if (ref instanceof PDFRef && isGoneRef(ref)) return false;
     const node = ref instanceof PDFRef ? ctx.lookup(ref) : ref;
@@ -319,10 +374,11 @@ function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean): v
   for (let i = fields.size() - 1; i >= 0; i--) {
     if (!pruneNode(fields.get(i), 0)) fields.remove(i);
   }
+  return removed;
 }
 
 /** Removes outline items that lead only to removed pages (relinking the lists). */
-function pruneOutlines(doc: PDFDocument, isRemovedPageRef: (v: PDFObject | undefined) => boolean): void {
+function pruneOutlines(doc: PDFDocument, leadsToRemovedPage: (item: PDFDict) => boolean): void {
   const ctx = doc.context;
   const rootRef = doc.catalog.get(N.Outlines);
   const root = doc.catalog.lookup(N.Outlines);
@@ -350,7 +406,7 @@ function pruneOutlines(doc: PDFDocument, isRemovedPageRef: (v: PDFObject | undef
       const count = item.lookup(N.Count);
       const open = count instanceof PDFNumber && count.asNumber() > 0;
       const children = sub.kept;
-      if (isRemovedPageRef(destinationPage(item))) {
+      if (leadsToRemovedPage(item)) {
         changed = true;
         if (children > 0) {
           // A section heading with remaining entries: keep it, without the dead link.

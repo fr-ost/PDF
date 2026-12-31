@@ -29,7 +29,7 @@ export default function ExtractTool({ tool, initialFiles }: ToolProps) {
   const keySignature = keys.join('|');
   useEffect(() => {
     const r = parsePageRanges(range, keys.length);
-    if (r.ok) ws.setSelected(new Set(r.pages.map((i) => keys[i]!)));
+    ws.setSelected(new Set(r.ok ? r.pages.map((i) => keys[i]!) : []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [range, keySignature]);
   const onSelect = (s: Set<string>) => {

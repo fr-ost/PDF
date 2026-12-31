@@ -15,10 +15,11 @@
  */
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, degrees, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
-import { normalizeRotation } from './geometry';
+import { normalizeRotation, pageRotation } from './geometry';
 import { inheritAuthorRestrictions, loadPdf, savePdf, type PdfSource } from './load';
 import { setPageOrder } from './pageTree';
-import { detachForeignWidgets, pruneDocument } from './prune';
+import { destinationResolver, detachForeignWidgets, pruneDocument, type DestinationResolver } from './prune';
+import { carryLayers, drawFieldValues, renumberPageLabels, type LabelledPage } from './documentParts';
 
 export interface PagePlanItem {
   /** Index into the sources array. */
@@ -46,8 +47,7 @@ function validatePlan(plan: PagePlanItem[], docs: Map<number, PDFDocument>, sour
 
 function applyRotation(page: PDFPage, extra: number | undefined): void {
   if (!extra) return;
-  const current = page.getRotation().angle;
-  page.setRotation(degrees(normalizeRotation(current + extra)));
+  page.setRotation(degrees(normalizeRotation(pageRotation(page) + extra)));
 }
 
 async function loadSources(sources: PdfSource[], used: Set<number>, progress: ProgressFn): Promise<Map<number, PDFDocument>> {
@@ -67,11 +67,15 @@ async function loadSources(sources: PdfSource[], used: Set<number>, progress: Pr
 async function copyForeignPages(target: PDFDocument, plan: PagePlanItem[], docs: Map<number, PDFDocument>, baseIndex: number | null): Promise<Map<number, PDFPage>> {
   const copied = new Map<number, PDFPage>(); // plan index -> page in target
   const bySource = new Map<number, number[]>();
-  const baseUsed = new Set<number>();
+  const baseUsed = new Set<string>();
   plan.forEach((item, idx) => {
-    if (item.source === baseIndex && !baseUsed.has(item.page)) {
-      baseUsed.add(item.page);
-      return;
+    if (item.source === baseIndex) {
+      // By object: a file may list the same page object twice.
+      const key = refKey(docs.get(item.source)!.getPage(item.page).ref);
+      if (!baseUsed.has(key)) {
+        baseUsed.add(key);
+        return;
+      }
     }
     const list = bySource.get(item.source) ?? [];
     list.push(idx);
@@ -80,13 +84,18 @@ async function copyForeignPages(target: PDFDocument, plan: PagePlanItem[], docs:
   for (const [sourceIndex, planIndices] of bySource) {
     const src = docs.get(sourceIndex)!;
     const sourcePages = planIndices.map((i) => plan[i]!.page);
+    // Form fields stay behind: their values must be drawn before that.
+    drawFieldValues(src);
     const isolation = isolateForCopy(src, sourcePages);
+    const layers = carryLayers(src, sourcePages);
     let pages: PDFPage[];
     try {
       pages = await target.copyPages(src, sourcePages);
     } finally {
+      layers.restore();
       isolation.restore();
     }
+    layers.addTo(target, pages);
     relinkCopiedPages(pages, sourcePages, isolation.replyTargets);
     // The source's form tree isn't merged: keep the widgets' appearance, not other fields' data.
     detachForeignWidgets(pages);
@@ -109,6 +118,16 @@ const K = {
   D: PDFName.of('D'),
   GoTo: PDFName.of('GoTo'),
 };
+
+/** Form actions name fields of the source form, which stays behind (with the values typed into them). */
+const FORM_ACTIONS = ['ResetForm', 'SubmitForm', 'ImportData', 'Hide'].map((k) => PDFName.of(k));
+
+/** Whether an action, or one that follows it, is about the form. */
+function isFormAction(action: PDFObject | undefined, depth = 0): boolean {
+  if (action instanceof PDFArray) return Array.from({ length: action.size() }, (_, i) => action.lookup(i)).some((next) => isFormAction(next, depth + 1));
+  if (!(action instanceof PDFDict) || depth > 16) return false;
+  return FORM_ACTIONS.includes(action.get(K.S) as PDFName) || isFormAction(action.lookup(PDFName.of('Next')), depth + 1);
+}
 
 function destArrays(annot: PDFDict): PDFArray[] {
   const out: PDFArray[] = [];
@@ -139,6 +158,9 @@ interface Isolation {
 
 const refKey = (ref: PDFRef) => `${ref.objectNumber} ${ref.generationNumber}`;
 
+const nameToArray = (resolve: DestinationResolver, dest: PDFObject | undefined): PDFArray | undefined =>
+  dest instanceof PDFArray ? undefined : resolve(dest)?.clone();
+
 function isolateForCopy(src: PDFDocument, pageIndices: number[]): Isolation {
   const indexByRef = new Map<string, number>();
   src.getPages().forEach((p, i) => indexByRef.set(refKey(p.ref), i));
@@ -156,6 +178,14 @@ function isolateForCopy(src: PDFDocument, pageIndices: number[]): Isolation {
     }
   }
   const replyTargets = new Map<string, { page: number; index: number }>();
+  const resolve = destinationResolver(src);
+  const swap = (dict: PDFDict, key: PDFName, value: PDFObject | undefined): void => {
+    const before = dict.get(key);
+    if (before === value) return;
+    if (value === undefined) dict.delete(key);
+    else dict.set(key, value);
+    undo.push(() => (before === undefined ? dict.delete(key) : dict.set(key, before)));
+  };
   for (const index of pages) {
     const annots = src.getPage(index).node.lookup(K.Annots);
     if (!(annots instanceof PDFArray)) continue;
@@ -172,6 +202,17 @@ function isolateForCopy(src: PDFDocument, pageIndices: number[]): Isolation {
         if (value === undefined) continue;
         annot.delete(key);
         undo.push(() => annot.set(key, value));
+      }
+      const action = annot.lookup(K.A);
+      if (isFormAction(action)) swap(annot, K.A, undefined);
+      // What a field does while it is filled in needs the form as well.
+      if (annot.get(K.Subtype) === K.Widget) swap(annot, PDFName.of('AA'), undefined);
+      // Named destinations belong to the source document: write out the page they stand for.
+      const direct = nameToArray(resolve, annot.lookup(K.Dest));
+      if (direct) swap(annot, K.Dest, direct);
+      if (action instanceof PDFDict && action.get(K.S) === K.GoTo) {
+        const d = nameToArray(resolve, action.lookup(K.D));
+        if (d) swap(action, K.D, d);
       }
       for (const arr of destArrays(annot)) {
         if (seenArrays.has(arr)) continue;
@@ -250,24 +291,21 @@ export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[]
   const docs = await loadSources(sources, used, progress);
   validatePlan(plan, docs, sources);
 
-  const baseIndex = plan[0]!.source;
+  // The first file, wherever its pages ended up: its bookmarks and forms are the ones that are kept.
+  const baseIndex = Math.min(...used);
   const base = docs.get(baseIndex)!;
   const originalPages: PDFRef[] = base.getPages().map((p) => p.ref);
   const basePages = base.getPages();
+  const labelled: LabelledPage[] = plan.map((item) => ({ doc: docs.get(item.source)!, page: item.page }));
+  const setLabels = renumberPageLabels(labelled);
 
   progress(0.5, 'Arranging pages');
   const copied = await copyForeignPages(base, plan, docs, baseIndex);
-  const seenBase = new Set<number>();
-  const finalPages: PDFPage[] = plan.map((item, idx) => {
-    if (item.source === baseIndex && !seenBase.has(item.page) && !copied.has(idx)) {
-      seenBase.add(item.page);
-      return basePages[item.page]!;
-    }
-    return copied.get(idx)!;
-  });
+  const finalPages: PDFPage[] = plan.map((item, idx) => copied.get(idx) ?? basePages[item.page]!);
 
   setPageOrder(base, finalPages.map((p) => p.ref));
   plan.forEach((item, idx) => applyRotation(finalPages[idx]!, item.rotate));
+  setLabels(base);
   // Pages imported from restricted files bring their restrictions along.
   inheritAuthorRestrictions(base, docs.values());
 
