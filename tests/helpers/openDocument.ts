@@ -39,5 +39,5 @@ export function inProcess(fail?: (call: Call) => boolean): Engines & { calls: Ca
 }
 
 export async function openForEditing(bytes: Uint8Array, engines: Engines = inProcess()): Promise<OpenDocument> {
-  return OpenDocument.open({ bytes: bytes.slice(), name: 'test.pdf' }, (await openWithPdfjs(bytes)) as unknown as PDFDocumentProxy, engines);
+  return OpenDocument.open({ name: 'test.pdf' }, (await openWithPdfjs(bytes)) as unknown as PDFDocumentProxy, engines);
 }

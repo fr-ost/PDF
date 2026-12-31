@@ -4,8 +4,8 @@ import { ToolShell } from '../../components/tool/ToolShell';
 import { Dropzone } from '../../components/tool/Dropzone';
 import { FileGrid } from '../../components/tool/FileGrid';
 import { ResultPanel } from '../../components/tool/TaskPanels';
-import { recordHistory, useToolFiles } from '../../components/tool/helpers';
-import { Field, NumberInput, Segmented, Select, TextInput } from '../../components/ui/Form';
+import { OutputNameField, recordHistory, useOutputName, useToolFiles } from '../../components/tool/helpers';
+import { Field, NumberInput, Segmented, Select } from '../../components/ui/Form';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { computePlacement, type ImagesToPdfOptions } from '../../pdf/imageLayout';
@@ -30,9 +30,8 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
   const [fit, setFit] = useState<ImagesToPdfOptions['fit']>('contain');
   const [customW, setCustomW] = useState(210);
   const [customH, setCustomH] = useState(297);
-  const [name, setName] = useState('');
   const ready = files.ready;
-  const defaultName = ready[0] ? (ready.length === 1 ? baseName(ready[0].name) : 'images') : 'images';
+  const name = useOutputName(files, ready.length === 1 ? baseName(ready[0]!.name) : 'images');
 
   const options: ImagesToPdfOptions = {
     pageSize,
@@ -58,7 +57,7 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
     task.run(async ({ signal, progress }) => {
       const images = await Promise.all(ready.map(async (e) => ({ name: e.name, bytes: await readBytes(e.file) })));
       const bytes = await runInWorker('imagesToPdf', { images, options }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${name.trim() || defaultName}.pdf`, bytes, 'pdf', { pageCount: images.length })];
+      const outputs = [makeOutput(`${name.value}.pdf`, bytes, 'pdf', { pageCount: images.length })];
       recordHistory(tool, ready, outputs);
       return outputs;
     });
@@ -111,22 +110,21 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
           {preview ? (
             <div>
               <p className="mb-1.5 text-[13px] font-medium">Layout preview</p>
+              {/* 136 px high inside the padding: the page takes all of it, or the full width if that comes first. */}
               <div className="flex h-40 items-center justify-center rounded-lg bg-surface-2 p-3" aria-hidden>
-                <div className="page-shadow relative bg-white" style={{ aspectRatio: `${preview.pageWidth} / ${preview.pageHeight}`, height: preview.pageHeight >= preview.pageWidth ? '100%' : undefined, width: preview.pageWidth > preview.pageHeight ? '100%' : undefined }}>
+                <div className="page-shadow relative bg-white" style={{ aspectRatio: `${preview.pageWidth} / ${preview.pageHeight}`, width: `min(100%, ${(136 * preview.pageWidth) / preview.pageHeight}px)` }}>
                   <img src={ready[0]!.previewUrl} alt="" className="absolute object-fill" style={{ left: `${(preview.x / preview.pageWidth) * 100}%`, top: `${((preview.pageHeight - preview.y - preview.height) / preview.pageHeight) * 100}%`, width: `${(preview.width / preview.pageWidth) * 100}%`, height: `${(preview.height / preview.pageHeight) * 100}%` }} />
                 </div>
               </div>
             </div>
           ) : null}
-          <Field label="Output file name" htmlFor="img-name">
-            <TextInput id="img-name" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} />
-          </Field>
+          <OutputNameField id="img-name" name={name} />
         </>
       }
     >
       <p className="mb-3 text-sm text-fg-muted">Drag images to change the page order.</p>
       <FileGrid files={files} />
-      <Dropzone compact accept={['image']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more images here" />
+      <Dropzone compact accept={['image']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more images here" disabled={task.running} />
     </ToolShell>
   );
 }

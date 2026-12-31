@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeError, PdfToolError } from '../pdf/errors';
 import { loadDocument, releaseDocument } from '../pdf/renderers/documents';
-import { screenFiles, type FileKind, type Rejection, LARGE_FILE_BYTES } from '../services/file-service/files';
+import { screenFiles, type FileKind, type Rejection, LARGE_FILE_BYTES, MAX_FILES } from '../services/file-service/files';
 
 export interface FileEntry {
   id: string;
@@ -21,7 +21,7 @@ export interface FileEntry {
   /** Held in memory only for this session; never stored. */
   password?: string;
   encrypted?: boolean;
-  /** The PDF contains digital signature fields (editing invalidates them). */
+  /** The PDF has digital signatures (any change makes them invalid). */
   signed?: boolean;
   large: boolean;
   width?: number;
@@ -35,12 +35,10 @@ export interface UseFileListOptions {
   max?: number;
 }
 
-async function hasSignatureFields(doc: { getFieldObjects(): Promise<unknown> }): Promise<boolean> {
+/** Counts only fields that somebody signed, not those a form leaves for its signers. */
+async function hasSignatures(doc: { getSignatures(): Promise<unknown[] | null> }): Promise<boolean> {
   try {
-    const fields = await doc.getFieldObjects();
-    if (!fields) return false;
-    const values = fields instanceof Map ? [...fields.values()] : Object.values(fields as Record<string, unknown>);
-    return values.flat().some((f) => (f as { type?: string } | null)?.type === 'signature');
+    return !!(await doc.getSignatures())?.length;
   } catch {
     return false;
   }
@@ -97,7 +95,7 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
         } catch {
           /* metadata is optional */
         }
-        const signed = await hasSignatureFields(doc);
+        const signed = await hasSignatures(doc);
         update(entry.id, { status: 'ready', pageCount: doc.numPages, encrypted, signed, ...(password ? { password } : {}), error: undefined });
       } catch (err) {
         if (err instanceof PdfToolError && (err.code === 'ENCRYPTED' || err.code === 'WRONG_PASSWORD')) {
@@ -110,11 +108,10 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
     [update],
   );
 
-  const add = useCallback(
+  const take = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return;
-      const limit = multiple ? Math.max(0, (max ?? 200) - entriesRef.current.length) : 1;
-      const { accepted, rejected } = await screenFiles(multiple ? files : files.slice(0, 1), accept, limit);
+      const limit = multiple ? (max ?? MAX_FILES) : 1;
+      const { accepted, rejected } = await screenFiles(files, accept, limit, multiple ? limit - entriesRef.current.length : 1);
       setRejections(rejected);
       if (accepted.length === 0) return;
       const created: FileEntry[] = accepted.map(({ file, kind }) => ({
@@ -140,6 +137,17 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
       created.forEach((entry) => void inspect(entry));
     },
     [accept, inspect, max, multiple],
+  );
+
+  // One batch after the other: each has to know how much room the last one left.
+  const lastBatch = useRef(Promise.resolve());
+  const add = useCallback(
+    (files: File[]): Promise<void> => {
+      if (files.length === 0) return Promise.resolve();
+      const run = () => take(files);
+      return (lastBatch.current = lastBatch.current.then(run, run));
+    },
+    [take],
   );
 
   const unlock = useCallback(

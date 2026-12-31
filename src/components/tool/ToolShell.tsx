@@ -7,8 +7,9 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, X } from 'lucide-react';
 import { CATEGORY_INFO, type ToolDefinition } from '../../features/registry';
 import { accentStyle } from '../../features/categories';
-import { routeHref, setLeaveGuard } from '../../app/router';
+import { prefersReducedMotion, routeHref, setLeaveGuard } from '../../app/router';
 import type { FileListApi } from '../../hooks/useFileList';
+import { useFocusOnStep } from '../../hooks/useFocus';
 import type { TaskStatus } from '../../hooks/useTask';
 import { Button } from '../ui/Button';
 import { cn } from '../../utils/cn';
@@ -16,7 +17,7 @@ import { Card } from '../ui/Card';
 import { Alert } from '../ui/Feedback';
 import { Dropzone } from './Dropzone';
 import { PasswordPrompt } from './PasswordPrompt';
-import { ErrorPanel, TaskProgress } from './TaskPanels';
+import { ErrorPanel, PasswordNote, TaskProgress } from './TaskPanels';
 
 export interface TaskView {
   status: TaskStatus;
@@ -116,10 +117,11 @@ function Notices({ tool, files, showResult }: { tool: ToolDefinition; files: Fil
                 {r.reason}
               </li>
             ))}
+            {files.rejections.length > 5 ? <li>And {files.rejections.length - 5} more.</li> : null}
           </ul>
         </Alert>
       ) : null}
-      {tool.id !== 'pdf-to-images' && files.entries.some((e) => e.signed) && !showResult ? (
+      {!tool.readOnly && files.entries.some((e) => e.signed) && !showResult ? (
         <Alert tone="warning" className="mt-5" title="This PDF is digitally signed" data-testid="signed-warning">
           Any change creates a new file, and the existing digital signatures will no longer be valid in it. Your signed original stays untouched.
         </Alert>
@@ -166,29 +168,58 @@ export function ToolShell({
   task ??= IDLE_TASK;
   const hasFiles = files.entries.length > 0;
   const showResult = task.status === 'success' && !!result;
+  // Tools for one file have nothing to work on when that file can't be opened.
+  const unreadable = tool.multiple ? undefined : files.entries.find((e) => e.status === 'error');
+  const working = hasFiles && !showResult && !unreadable;
   const asideRef = useRef<HTMLElement>(null);
-  useFitToViewport(asideRef, hasFiles && !showResult && layout === 'split');
+  useFitToViewport(asideRef, working && layout === 'split');
   const footer = task.status === 'error' || task.status === 'running' || !!primary;
   const footerRef = useRef<HTMLDivElement>(null);
   const [footerInView, setFooterInView] = useState(true);
   useEffect(() => {
     const el = footerRef.current;
-    if (!el || !hasFiles || showResult || layout !== 'split') return;
+    if (!el || !working || layout !== 'split') return;
     const observer = new IntersectionObserver(([item]) => setFooterInView(!!item?.isIntersecting), { rootMargin: '0px 0px -8px 0px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasFiles, showResult, layout, footer]);
-  const floating = !footerInView && !!primary && hasFiles && !showResult && layout === 'split' && task.status !== 'running';
-
+  }, [working, layout, footer]);
+  // When the last file is removed, its job ends and its error goes: the panel that shows them is gone too.
+  const { reset } = task;
+  const orphaned = !hasFiles && task.status !== 'idle';
   useEffect(() => {
-    setLeaveGuard(hasFiles && !showResult ? leaveMessage : null);
+    if (orphaned) reset();
+  }, [orphaned, reset]);
+  const floating = !footerInView && footer && working && layout === 'split';
+  // Shown once: in the panel or, while the panel is out of view, in the floating bar.
+  const progress =
+    task.status === 'running' ? (
+      <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} />
+    ) : task.status === 'error' ? (
+      <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onReplace={tool.multiple ? undefined : files.clear} onDismiss={task.reset} />
+    ) : null;
+  // They make the panel taller: keep all of it in view.
+  const grown = !!progress && !floating;
+  useEffect(() => {
+    if (grown) footerRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+  }, [grown]);
+
+  // Each step of the work replaces the one before it, often together with the focused button.
+  const step = showResult ? 'result' : !hasFiles ? 'empty' : unreadable ? 'unreadable' : task.status;
+  const viewRef = useRef<HTMLDivElement>(null);
+  const floatingRef = useRef<HTMLElement>(null);
+  useFocusOnStep(step, (before) => (before === 'empty' ? null : (floatingRef.current ?? footerRef.current)) ?? viewRef.current);
+
+  // A finished result has its own guard (see ResultPanel).
+  useEffect(() => {
+    if (!working || !leaveMessage) return;
+    setLeaveGuard(leaveMessage);
     return () => setLeaveGuard(null);
-  }, [hasFiles, showResult, leaveMessage]);
+  }, [working, leaveMessage]);
 
   const notices = <Notices tool={tool} files={files} showResult={showResult} />;
-  if (layout === 'workspace' && hasFiles && !showResult) {
+  if (layout === 'workspace' && working) {
     return (
-      <div data-tool={tool.id} data-workspace className="relative flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden bg-surface lg:h-dvh">
+      <div ref={viewRef} tabIndex={-1} role="group" aria-label={tool.name} data-tool={tool.id} data-workspace className="relative flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden bg-surface outline-none lg:h-dvh">
         <div className="space-y-2 bg-surface px-3 [&>*]:mt-2">{notices}</div>
         {children}
         <PasswordPrompt files={files} />
@@ -201,11 +232,15 @@ export function ToolShell({
       <ToolHeader tool={tool} />
       {notices}
 
-      <div className="mt-6">
+      <div ref={viewRef} tabIndex={-1} role="group" aria-label={tool.name} className="mt-6 outline-none">
         {showResult ? (
           result
         ) : !hasFiles ? (
           <div className="enter" style={{ ['--i' as string]: 1 }}>{intake ?? <Dropzone accept={[tool.accepts]} multiple={tool.multiple} onFiles={(f) => void files.add(f)} hint={emptyHint} />}</div>
+        ) : unreadable ? (
+          <Alert tone="danger" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={files.clear}>Choose another file</Button>}>
+            {unreadable.error}
+          </Alert>
         ) : layout === 'full' ? (
           <div className="enter" style={{ ['--i' as string]: 1 }}>{children}</div>
         ) : (
@@ -216,12 +251,11 @@ export function ToolShell({
               <Card className="flex flex-col overflow-hidden lg:max-h-[var(--panel-max,calc(100vh-3rem))]">
                 {options ? <div className="scroll-fade min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">{options}</div> : null}
                 {footer ? (
-                <div ref={footerRef} className="shrink-0 space-y-3 border-t border-line bg-surface-2/40 p-5 first:border-t-0 dark:bg-surface-2/30">
-                  {task.status === 'error' ? <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onDismiss={task.reset} /> : null}
-                  {task.status === 'running' ? (
-                    <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} />
-                  ) : primary ? (
+                <div ref={footerRef} tabIndex={-1} role="group" aria-label={task.status === 'running' ? 'Progress' : tool.name} className="shrink-0 scroll-my-4 space-y-3 border-t border-line bg-surface-2/40 p-5 outline-none first:border-t-0 dark:bg-surface-2/30">
+                  {floating ? null : progress}
+                  {primary && task.status !== 'running' ? (
                     <>
+                      <PasswordNote tool={tool} files={files} />
                       <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy} data-testid="primary-action">
                         {primary.label}
                       </Button>
@@ -235,14 +269,20 @@ export function ToolShell({
           </div>
         )}
       </div>
-      {floating && primary
+      {floating
         ? createPortal(
             // Below lg the options panel comes after the workspace; keep the action within reach.
-            <div className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 lg:hidden" data-testid="floating-action">
-              <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
-                {primary.label}
-              </Button>
-            </div>,
+            <section ref={floatingRef} tabIndex={-1} aria-label={task.status === 'running' ? 'Progress' : tool.name} className="fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line bg-surface px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 outline-none lg:hidden" data-testid="floating-action">
+              {progress}
+              {primary && task.status !== 'running' ? (
+                <>
+                  <PasswordNote tool={tool} files={files} />
+                  <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
+                    {primary.label}
+                  </Button>
+                </>
+              ) : null}
+            </section>,
             document.body,
           )
         : null}

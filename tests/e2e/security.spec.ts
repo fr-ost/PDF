@@ -1,12 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
+import { click } from './editorHelpers';
 import { makeTextPdf } from '../helpers/fixtures';
 import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 import { protectPdf, ALL_PERMISSIONS } from '../../src/pdf/engines/security';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dirname, '../fixtures', name)));
+
+/** Adds a PDF with a password to the open tool and enters the password. */
+async function addLocked(app: Page, permissions = ALL_PERMISSIONS): Promise<void> {
+  const locked = await protectPdf({ bytes: await makeTextPdf({ pages: 1 }), name: 'l.pdf' }, { userPassword: 'pw', permissions });
+  await addFiles(app, [pdfFile('secret.pdf', locked)]);
+  await app.getByRole('dialog').getByLabel('Password').fill('pw');
+  await app.keyboard.press('Enter');
+  await expect(app.getByRole('dialog')).toHaveCount(0);
+}
 
 test.describe('security tools', () => {
   test('protect encrypts so the file needs the password', async ({ app, errors }) => {
@@ -52,6 +63,7 @@ test.describe('security tools', () => {
     await openTool(app, 'unlock');
     await addFiles(app, [pdfFile('restricted.pdf', fixture('pypdf-owner-only.pdf'))]);
     await expect(app.getByText('Restrictions set by the author')).toBeVisible();
+    await expect(app.getByRole('list', { name: 'Not allowed by the author' })).toContainText('Copy text and images');
     await expect(app.getByTestId('primary-action')).toBeDisabled();
     await app.getByLabel('Owner password').fill('wrong');
     await runPrimary(app);
@@ -73,6 +85,52 @@ test.describe('security tools', () => {
     await runPrimary(app);
     const out = await downloadResult(app);
     expect((await extractText(out.bytes)).length).toBe(3);
+    expectNoErrors(errors);
+  });
+
+  test('says that new files made from a protected PDF have no password', async ({ app, errors }) => {
+    const note = app.getByText('New files will have no password.');
+    await openTool(app, 'merge');
+    await addFiles(app, [pdfFile('open.pdf', await makeTextPdf({ pages: 1 }))]);
+    await expect(app.getByTestId('file-tile')).toContainText('1 page');
+    await expect(note).toHaveCount(0);
+    await addLocked(app);
+    await expect(note).toBeVisible();
+    // On phones the note comes along with the button.
+    await app.setViewportSize({ width: 390, height: 500 });
+    await expect(app.getByTestId('floating-action').getByText('New files will have no password.')).toBeVisible();
+    await app.getByRole('button', { name: 'Remove secret.pdf' }).click();
+    await expect(note).toHaveCount(0);
+    expectNoErrors(errors);
+  });
+
+  test('the editor says it about the file that it has made', async ({ app, errors }) => {
+    await openTool(app, 'edit');
+    await addLocked(app);
+    await expect(app.getByTestId('page-text').first()).toBeAttached();
+    await click(app, { x: 90, y: 75 }, { count: 2 });
+    await app.keyboard.type('Changed');
+    await runPrimary(app);
+    await expect(app.getByTestId('result-panel')).toContainText('The new file has no password. Protect PDF can add one.');
+    expect((await PDFDocument.load((await downloadResult(app)).bytes)).isEncrypted).toBe(false);
+    expectNoErrors(errors);
+  });
+
+  for (const tool of ['protect', 'unlock', 'pdf-to-images']) {
+    test(`does not say so in ${tool}`, async ({ app, errors }) => {
+      await openTool(app, tool);
+      await addLocked(app);
+      await expect(app.getByTestId('primary-action')).toBeVisible();
+      await expect(app.getByText('New files will have no password.')).toHaveCount(0);
+      expectNoErrors(errors);
+    });
+  }
+
+  test('unlock lists what the author of a PDF does not allow', async ({ app, errors }) => {
+    await openTool(app, 'unlock');
+    await addLocked(app, { ...ALL_PERMISSIONS, printing: 'low', copying: false, documentAssembly: false });
+    await expect(app.getByText('Password accepted')).toBeVisible();
+    await expect(app.getByRole('list', { name: 'Not allowed by the author' }).getByRole('listitem')).toHaveText(['Print in high quality', 'Copy text and images', 'Insert, rotate or delete pages']);
     expectNoErrors(errors);
   });
 
@@ -137,5 +195,40 @@ test.describe('security tools', () => {
     expect(stripped.getTitle()).toBeUndefined();
     expect(stripped.getAuthor()).toBeUndefined();
     expectNoErrors(errors);
+  });
+
+  test('a metadata date can be typed over the old one', async ({ app, errors }) => {
+    await openTool(app, 'metadata');
+    await addFiles(app, [pdfFile('paper.pdf', await makeTextPdf({ pages: 1 }))]);
+    const created = app.getByLabel('Created');
+    await created.fill('2026-03-15T13:54');
+    await created.focus();
+    await app.keyboard.type('05052019'); // day and month alike, because their order depends on the language
+    await expect(created).toHaveValue('2019-05-05T13:54');
+    await app.keyboard.type('10'); // a year has four digits, so this is the hour
+    await expect(created).toHaveValue(/^2019-05-05T(10|22):54$/);
+    await runPrimary(app);
+    const saved = await PDFDocument.load((await downloadResult(app)).bytes, { updateMetadata: false });
+    expect(saved.getCreationDate()?.getFullYear()).toBe(2019);
+    expectNoErrors(errors);
+  });
+
+  test('the metadata date fields are wide enough for a date and time', async ({ app }) => {
+    await openTool(app, 'metadata');
+    await addFiles(app, [pdfFile('paper.pdf', await makeTextPdf({ pages: 1 }))]);
+    await expect(app.getByLabel('Created')).toBeVisible();
+    for (const width of [390, 640, 1023, 1024, 1279, 1280]) {
+      await app.setViewportSize({ width, height: 800 });
+      const missing = await app.getByLabel('Created').evaluate((field) => {
+        // A copy without a fixed width shows how much room the text needs.
+        const copy = field.cloneNode() as HTMLInputElement;
+        copy.style.cssText = 'width: auto; position: absolute; visibility: hidden';
+        field.parentElement!.append(copy);
+        const needed = copy.getBoundingClientRect().width;
+        copy.remove();
+        return Math.round(needed - field.getBoundingClientRect().width);
+      });
+      expect(missing, `${width} px`).toBeLessThanOrEqual(0);
+    }
   });
 });

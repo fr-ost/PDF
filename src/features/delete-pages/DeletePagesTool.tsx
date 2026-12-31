@@ -82,7 +82,7 @@ export default function DeletePagesTool({ tool, initialFiles }: ToolProps) {
           void apply();
         }}
         title={`Delete ${pluralize(marked.size, 'page')}?`}
-        message={<>Pages {formatPageList(markedIndices)} will be removed from the new PDF. {pluralize(remaining, 'page')} will remain. Your original file stays unchanged.</>}
+        message={<>{marked.size === 1 ? 'Page' : 'Pages'} {formatPageList(markedIndices)} will be removed from the new PDF. {pluralize(remaining, 'page')} will remain. Your original file stays unchanged.</>}
         confirmLabel="Delete pages"
         tone="danger"
       />

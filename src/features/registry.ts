@@ -43,6 +43,10 @@ export interface ToolDefinition {
   icon: LucideIcon;
   accepts: FileKind;
   multiple: boolean;
+  /** Never saves a PDF, so notices about what a new copy loses don't apply. */
+  readOnly?: boolean;
+  /** Sets or removes the password itself, so it needs no notice that new files have none. */
+  setsPassword?: boolean;
   keywords: string[];
   component: LazyExoticComponent<ComponentType<ToolProps>>;
   /** Starts loading the tool's code ahead of time (hover, focus, idle). */
@@ -79,16 +83,16 @@ export const TOOLS: ToolDefinition[] = [
   tool({ id: 'extract', name: 'Extract pages', description: 'Save selected pages as a new PDF or as separate files.', category: 'organize', icon: FileOutput, accepts: 'pdf', multiple: false, keywords: ['select', 'pull out', 'save pages'] }, () => import('./extract/ExtractTool')),
   tool({ id: 'compress', name: 'Compress PDF', description: 'Reduce file size by optimising images and removing unused data.', category: 'convert', icon: Minimize2, accepts: 'pdf', multiple: false, keywords: ['reduce', 'shrink', 'optimize', 'smaller'] }, () => import('./compress/CompressTool')),
   tool({ id: 'images-to-pdf', name: 'Images to PDF', description: 'Turn JPG, PNG, WebP and other images into a PDF.', category: 'convert', icon: ImagePlus, accepts: 'image', multiple: true, keywords: ['jpg to pdf', 'png to pdf', 'photo', 'scan'] }, () => import('./image-to-pdf/ImageToPdfTool')),
-  tool({ id: 'pdf-to-images', name: 'PDF to images', description: 'Export pages as high-quality PNG or JPEG images.', category: 'convert', icon: FileImage, accepts: 'pdf', multiple: false, keywords: ['pdf to jpg', 'pdf to png', 'export'] }, () => import('./pdf-to-image/PdfToImageTool')),
+  tool({ id: 'pdf-to-images', name: 'PDF to images', description: 'Export pages as high-quality PNG or JPEG images.', category: 'convert', icon: FileImage, accepts: 'pdf', multiple: false, readOnly: true, keywords: ['pdf to jpg', 'pdf to png', 'export'] }, () => import('./pdf-to-image/PdfToImageTool')),
   tool({ id: 'edit', name: 'Edit PDF', description: 'Change the text and pictures of a PDF, and add your own.', category: 'edit', icon: PenLine, accepts: 'pdf', multiple: false, keywords: ['change text', 'annotate', 'write', 'draw', 'markup', 'highlight', 'whiteout', 'link', 'find and replace'] }, () => import('./editor/EditorTool')),
   tool({ id: 'sign', name: 'Sign PDF', description: 'Draw your signature and place it anywhere on the document.', category: 'edit', icon: Signature, accepts: 'pdf', multiple: false, keywords: ['signature', 'e-sign', 'initials'] }, () => import('./editor/SignTool')),
   tool({ id: 'watermark', name: 'Watermark', description: 'Stamp text or an image across pages with full control over style.', category: 'edit', icon: Droplet, accepts: 'pdf', multiple: false, keywords: ['stamp', 'confidential', 'draft', 'logo'] }, () => import('./watermark/WatermarkTool')),
   tool({ id: 'page-numbers', name: 'Page numbers', description: 'Number pages with your choice of position, format and style.', category: 'edit', icon: Hash, accepts: 'pdf', multiple: false, keywords: ['numbering', 'pagination', 'footer'] }, () => import('./page-number/PageNumberTool')),
-  tool({ id: 'protect', name: 'Protect PDF', description: 'Encrypt a PDF with a password using AES-256.', category: 'security', icon: Lock, accepts: 'pdf', multiple: false, keywords: ['encrypt', 'password', 'secure'] }, () => import('./security/ProtectTool')),
-  tool({ id: 'unlock', name: 'Unlock PDF', description: 'Remove password protection from a PDF you have the password for.', category: 'security', icon: LockOpen, accepts: 'pdf', multiple: false, keywords: ['decrypt', 'remove password'] }, () => import('./security/UnlockTool')),
+  tool({ id: 'protect', name: 'Protect PDF', description: 'Encrypt a PDF with a password using AES-256.', category: 'security', icon: Lock, accepts: 'pdf', multiple: false, setsPassword: true, keywords: ['encrypt', 'password', 'secure'] }, () => import('./security/ProtectTool')),
+  tool({ id: 'unlock', name: 'Unlock PDF', description: 'Remove password protection from a PDF you have the password for.', category: 'security', icon: LockOpen, accepts: 'pdf', multiple: false, setsPassword: true, keywords: ['decrypt', 'remove password'] }, () => import('./security/UnlockTool')),
   tool({ id: 'redact', name: 'Redact PDF', description: 'Permanently remove sensitive text and areas — not just cover them.', category: 'security', icon: EyeOff, accepts: 'pdf', multiple: false, keywords: ['black out', 'censor', 'privacy', 'hide'] }, () => import('./security/RedactTool')),
-  tool({ id: 'ai-chat', name: 'Chat with PDF', description: 'Ask Unique AI anything about your PDF and get answers with page references.', category: 'ai', icon: MessagesSquare, accepts: 'pdf', multiple: false, keywords: ['ask', 'question', 'chat', 'ai', 'assistant', 'talk to pdf', 'q&a', 'unique ai'] }, () => import('./ai-chat/AiChatTool')),
-  tool({ id: 'ai-summary', name: 'AI Summary', description: 'Get the key points of any PDF in seconds with Unique AI.', category: 'ai', icon: Sparkles, accepts: 'pdf', multiple: false, keywords: ['summarize', 'summary', 'tldr', 'key points', 'ai', 'digest', 'unique ai'] }, () => import('./ai-summary/AiSummaryTool')),
+  tool({ id: 'ai-chat', name: 'Chat with PDF', description: 'Ask Unique AI anything about your PDF and get answers with page references.', category: 'ai', icon: MessagesSquare, accepts: 'pdf', multiple: false, readOnly: true, keywords: ['ask', 'question', 'chat', 'ai', 'assistant', 'talk to pdf', 'q&a', 'unique ai'] }, () => import('./ai-chat/AiChatTool')),
+  tool({ id: 'ai-summary', name: 'AI Summary', description: 'Get the key points of any PDF in seconds with Unique AI.', category: 'ai', icon: Sparkles, accepts: 'pdf', multiple: false, readOnly: true, keywords: ['summarize', 'summary', 'tldr', 'key points', 'ai', 'digest', 'unique ai'] }, () => import('./ai-summary/AiSummaryTool')),
   tool({ id: 'metadata', name: 'Edit metadata', description: 'View, edit or remove the title, author and other hidden properties.', category: 'security', icon: Tags, accepts: 'pdf', multiple: false, keywords: ['properties', 'author', 'title', 'remove metadata'] }, () => import('./metadata/MetadataTool')),
 ];
 

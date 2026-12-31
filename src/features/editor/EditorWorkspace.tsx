@@ -4,8 +4,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import type { ToolProps } from '../registry';
-import { recordHistory, toSource, useToolFiles } from '../../components/tool/helpers';
-import { ErrorPanel, ResultPanel, TaskProgress } from '../../components/tool/TaskPanels';
+import { recordHistory, useToolFiles } from '../../components/tool/helpers';
+import { ErrorPanel, PasswordNote, ResultPanel, TaskProgress } from '../../components/tool/TaskPanels';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/Dialog';
@@ -60,7 +60,7 @@ export function EditorWorkspace({ tool, initialFiles, mode = 'edit' }: ToolProps
   const offer = (file: File): void => (isChanged ? setNext(file) : open(file));
   const save = (): void =>
     void task.run(async ({ signal, progress }) => {
-      const bytes = await saveSession(session!, await toSource(entry!), { signal, onProgress: progress });
+      const bytes = await saveSession(session!, { signal, onProgress: progress });
       const outputs = [makeOutput(outputName(entry!.name, mode === 'sign' ? 'signed' : 'edited'), bytes, 'pdf', { pageCount: entry!.pageCount })];
       recordHistory(tool, [entry!], outputs);
       return outputs;
@@ -84,7 +84,9 @@ export function EditorWorkspace({ tool, initialFiles, mode = 'edit' }: ToolProps
               task.reset();
               files.clear();
             }}
-          />
+          >
+            {entry?.password ? <PasswordNote tool={tool} files={files} isMade /> : null}
+          </ResultPanel>
         ) : null
       }
     >

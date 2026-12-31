@@ -15,6 +15,13 @@ export function pluralize(count: number, singular: string, plural = `${singular}
   return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
 }
 
+/** e.g. “a.jpg”, “b.png” and 3 more */
+export function quoteNames(names: string[], max = 3): string {
+  const shown = names.slice(0, max).map((name) => `“${name}”`);
+  const last = names.length > max ? `${names.length - max} more` : shown.pop();
+  return shown.length ? `${shown.join(', ')} and ${last}` : (last ?? '');
+}
+
 export function formatDateTime(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(timestamp));
 }

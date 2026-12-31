@@ -1,9 +1,12 @@
 /** The PDF editor: changing what is in a document, adding to it, and saving both. */
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { makeTextPdf } from '../helpers/fixtures';
 import { renderPage } from '../helpers/pdfjs';
 import { REPORT, click, differences, drag, locate, onPage, openInEditor, overlayOf, print, readPages, remember, withPicture } from './editorHelpers';
 import type { Page } from '@playwright/test';
-import { downloadResult, expect, expectNoErrors, runPrimary, test } from './fixtures';
+import { downloadResult, expect, expectNoErrors, openTool, runPrimary, test } from './fixtures';
 
 test.describe('changing the text of a document', () => {
   test('a word is replaced in the file itself, and nothing else on the page moves', async ({ app, errors, extContext }) => {
@@ -339,5 +342,26 @@ test.describe('adding to a document', () => {
     await expect(app.getByTestId('page-count')).toHaveText('of 3');
     await expect(app.getByTestId('primary-action')).toBeDisabled();
     expectNoErrors(errors);
+  });
+
+  test('changes can be saved after the file was moved or deleted', async ({ app, errors }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'unique-pdf-moved-'));
+    try {
+      const path = join(folder, 'letter.pdf');
+      writeFileSync(path, await makeTextPdf({ pages: 1 }));
+      await openTool(app, 'edit');
+      await app.setInputFiles('[data-testid=file-input]', path);
+      await expect(app.getByTestId('page-text').first()).toBeAttached();
+      await click(app, { x: 90, y: 75 }, { count: 2 });
+      await app.keyboard.type('Changed');
+      rmSync(path);
+      await runPrimary(app);
+      const out = await downloadResult(app);
+      expect(out.name).toBe('letter-edited.pdf');
+      expect((await readPages(out.bytes))[0]).toContain('Changed');
+      expectNoErrors(errors);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

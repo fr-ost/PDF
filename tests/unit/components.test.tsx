@@ -8,6 +8,8 @@ import { Alert } from '../../src/components/ui/Feedback';
 import { ErrorPanel } from '../../src/components/tool/TaskPanels';
 import { PdfToolError } from '../../src/pdf/errors';
 import { PageGrid, type GridPage } from '../../src/components/tool/PageGrid';
+import { PasswordPrompt } from '../../src/components/tool/PasswordPrompt';
+import type { FileEntry, FileListApi } from '../../src/hooks/useFileList';
 
 afterEach(cleanup);
 
@@ -55,6 +57,19 @@ describe('Switch', () => {
   });
 });
 
+describe('PasswordPrompt', () => {
+  it('stays with a file when an earlier one turns out to be locked too', () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; }; // missing in jsdom
+    const files = (...status: FileEntry['status'][]) => ({ entries: ['a.pdf', 'b.pdf'].map((name, i) => ({ id: name, name, status: status[i] })) }) as unknown as FileListApi;
+    const { rerender } = render(<PasswordPrompt files={files('checking', 'locked')} />);
+    expect(screen.getByText(/“b.pdf” is protected/)).toBeTruthy();
+    rerender(<PasswordPrompt files={files('locked', 'locked')} />);
+    expect(screen.getByText(/“b.pdf” is protected/)).toBeTruthy();
+    rerender(<PasswordPrompt files={files('locked', 'ready')} />);
+    expect(screen.getByText(/“a.pdf” is protected/)).toBeTruthy();
+  });
+});
+
 describe('error presentation', () => {
   it('renders hostile file names as text, not HTML', () => {
     render(<ErrorPanel error={new PdfToolError('NOT_PDF', 'x', '<img src=x onerror=alert(1)>.pdf')} />);
@@ -78,6 +93,7 @@ describe('PageGrid', () => {
       key: `k${i}`,
       docId: 'doc',
       pageIndex: i,
+      position: i + 1,
       rotation: 0,
       label: `Page ${i + 1}`,
       badgeKey: String(fileOf(i)),

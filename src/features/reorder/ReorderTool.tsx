@@ -54,7 +54,7 @@ export default function ReorderTool({ tool, initialFiles }: ToolProps) {
       }
     >
       <SelectionBar keys={keys} selected={ws.selected} onChange={ws.setSelected} />
-      <PageGrid pages={toGridPages(ws.pages, ws.ready).map((p, i) => ({ ...p, label: `${i + 1} · page ${p.pageIndex + 1}` }))} selected={ws.selected} onSelect={ws.setSelected} sortable onReorder={ws.reorder} />
+      <PageGrid pages={toGridPages(ws.pages, ws.ready, { numbered: true })} selected={ws.selected} onSelect={ws.setSelected} sortable onReorder={ws.reorder} />
     </ToolShell>
   );
 }

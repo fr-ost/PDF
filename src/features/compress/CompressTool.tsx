@@ -100,7 +100,7 @@ export default function CompressTool({ tool, initialFiles }: ToolProps) {
             </div>
             {saved <= 0 ? (
               <Alert tone="info" className="mt-3" title="This PDF is already well optimised">
-                The compressed version isn’t smaller than the original. We recommend keeping your original file{rasterize ? '' : ', or trying the Strong level'}.
+                The compressed version isn’t smaller than the original. We recommend keeping your original file{rasterize || level === 'high' ? '' : ', or trying the Strong level'}.
               </Alert>
             ) : null}
             {result.report ? (

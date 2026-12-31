@@ -4,6 +4,11 @@ import { cn } from '../../utils/cn';
 import { ACCEPT_ATTR, type FileKind } from '../../services/file-service/files';
 import { Button } from '../ui/Button';
 
+/** True while files are dragged; selected text and links can't be dropped here. */
+export function isFileDrag(e: { dataTransfer: DataTransfer | null }): boolean {
+  return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+}
+
 export function filesFromDataTransfer(dt: DataTransfer | null): File[] {
   if (!dt) return [];
   return Array.from(dt.files ?? []);
@@ -42,6 +47,7 @@ export function Dropzone({
   compact,
   variant = 'default',
   className,
+  disabled = false,
   children,
 }: {
   accept: FileKind[];
@@ -52,6 +58,8 @@ export function Dropzone({
   compact?: boolean;
   variant?: 'default' | 'hero';
   className?: string;
+  /** Takes no files for now, e.g. while a job works on the list. */
+  disabled?: boolean;
   children?: ReactNode;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -60,10 +68,12 @@ export function Dropzone({
   const isImage = accept.length === 1 && accept[0] === 'image';
   const noun = isImage ? (multiple ? 'images' : 'an image') : accept.length > 1 ? 'files' : multiple ? 'PDF files' : 'a PDF file';
 
+  const accepts = (e: DragEvent) => !disabled && isFileDrag(e);
   const onDrop = (e: DragEvent) => {
-    e.preventDefault();
     depth.current = 0;
     setOver(false);
+    if (!accepts(e)) return;
+    e.preventDefault();
     const files = filesFromDataTransfer(e.dataTransfer);
     if (files.length) onFiles(files);
   };
@@ -71,11 +81,13 @@ export function Dropzone({
   return (
     <div
       onDragEnter={(e) => {
+        if (!accepts(e)) return;
         e.preventDefault();
         depth.current++;
         setOver(true);
       }}
       onDragOver={(e) => {
+        if (!accepts(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}
@@ -102,6 +114,7 @@ export function Dropzone({
         tabIndex={-1}
         accept={accept.map((k) => ACCEPT_ATTR[k]).join(',')}
         multiple={multiple}
+        disabled={disabled}
         aria-label={`Choose ${noun}`}
         data-testid="file-input"
         onChange={(e) => {
@@ -115,7 +128,7 @@ export function Dropzone({
           {!compact ? <DropArt over={over} image={isImage} /> : null}
           <p className={cn('font-semibold tracking-[-0.015em]', compact ? 'text-sm' : 'mt-5 text-[17px]')}>{over ? `Release to add ${noun}` : (title ?? `Drop ${noun} here`)}</p>
           {!compact ? <p className="mx-auto mt-1.5 max-w-sm text-sm text-fg-muted">{hint ?? 'or choose from your computer. Files stay on your device.'}</p> : null}
-          <Button variant={compact ? 'secondary' : 'primary'} size={compact ? 'sm' : 'lg'} className={compact ? 'mt-2.5' : 'mt-6'} onClick={() => input.current?.click()}>
+          <Button variant={compact ? 'secondary' : 'primary'} size={compact ? 'sm' : 'lg'} className={compact ? 'mt-2.5' : 'mt-6'} disabled={disabled} onClick={() => input.current?.click()}>
             {compact ? 'Add more' : multiple ? 'Choose files' : 'Choose file'}
           </Button>
         </>

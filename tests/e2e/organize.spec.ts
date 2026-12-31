@@ -2,6 +2,7 @@ import { unzipSync } from 'fflate';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 import { extractText, pageInfo } from '../helpers/pdfjs';
+import { protectPdf } from '../../src/pdf/engines/security';
 
 const pageNumbers = (texts: string[]) => texts.map((t) => /Page (\d+)/.exec(t)?.[1]);
 
@@ -50,6 +51,52 @@ test.describe('organize tools', () => {
     await expect(app.getByRole('list', { name: 'Output files' }).getByRole('listitem')).toHaveCount(2);
     expectNoErrors(errors);
   });
+
+  test('split keeps the order of the typed pages and gives every file its own name', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 5 }))]);
+    await waitForPages(app, 5);
+    await app.getByText('Custom ranges').click();
+    await app.getByLabel('Ranges', { exact: true }).fill('5-3, 1, 1');
+    await expect(app.getByRole('list', { name: 'Files to be created' }).getByRole('listitem')).toHaveText([/pages 5-3$/, /page 1$/, /page 1$/]);
+    await runPrimary(app);
+    const files = unzipSync((await downloadResult(app, 'download-all-button')).bytes);
+    expect(Object.keys(files)).toEqual(['doc-pages-5-3.pdf', 'doc-page-1.pdf', 'doc-page-1 (2).pdf']);
+    await expect(app.getByRole('list', { name: 'Output files' }).getByRole('listitem')).toContainText(Object.keys(files));
+    expect(pageNumbers(await extractText(files['doc-pages-5-3.pdf']!))).toEqual(['5', '4', '3']);
+    expectNoErrors(errors);
+  });
+
+  test('split counts the files that its preview leaves out', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 230 }))]);
+    await expect(app.getByTestId('primary-action')).toHaveText('Split into 230 files');
+    await expect(app.getByRole('list', { name: 'Files to be created' }).getByRole('listitem').last()).toHaveText('and 30 more files');
+    expectNoErrors(errors);
+  });
+
+  test('split says why there is nothing to split', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByText('Custom ranges').click();
+    await app.getByLabel('Ranges', { exact: true }).fill('1-last');
+    await expect(app.getByTestId('primary-action')).toBeDisabled();
+    await expect(app.getByText('That is still the whole document in one file.')).toBeVisible();
+    // The same pages backwards are another document.
+    await app.getByLabel('Ranges', { exact: true }).fill('3-1');
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    expectNoErrors(errors);
+  });
+
+  for (const [tool, text] of [['split', 'This PDF has only one page.'], ['extract', 'last (1 page)']] as const) {
+    test(`${tool} describes a PDF with one page as such`, async ({ app, errors }) => {
+      await openTool(app, tool);
+      await addFiles(app, [pdfFile('one.pdf', await makeTextPdf({ pages: 1 }))]);
+      await expect(app.getByText(text)).toBeVisible();
+      expectNoErrors(errors);
+    });
+  }
 
   test('extract selected pages into one PDF', async ({ app, errors }) => {
     await openTool(app, 'extract');
@@ -138,6 +185,16 @@ test.describe('organize tools', () => {
     expectNoErrors(errors);
   });
 
+  test('the question before deleting names a single page', async ({ app, errors }) => {
+    await openTool(app, 'delete-pages');
+    await addFiles(app, [pdfFile('trim.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByTestId('page-card').nth(2).click();
+    await runPrimary(app);
+    await expect(app.getByRole('dialog')).toContainText('Page 3 will be removed from the new PDF. 2 pages will remain.');
+    expectNoErrors(errors);
+  });
+
   test('organize combines and edits pages from two files', async ({ app, errors }) => {
     await openTool(app, 'organize');
     await addFiles(app, [pdfFile('a.pdf', await makeTextPdf({ pages: 2, label: 'A' })), pdfFile('b.pdf', await makeTextPdf({ pages: 2, label: 'B' }))]);
@@ -153,5 +210,101 @@ test.describe('organize tools', () => {
     expect(text.map((t) => /([AB]) (\d)/.exec(t)?.[0])).toEqual(['A 1', 'B 1', 'B 2']);
     expect((await pageInfo(out.bytes)).map((p) => p.rotation)).toEqual([0, 0, 90]);
     expectNoErrors(errors);
+  });
+
+  test('organize says which file a page comes from', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('contract.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    const cards = app.getByTestId('page-card');
+    await expect(cards.nth(1)).toHaveAccessibleName('2 · page 2');
+    await addFiles(app, [pdfFile('invoice.pdf', await makeTextPdf({ pages: 1 }))]);
+    await waitForPages(app, 3);
+    await expect(cards.nth(1)).toHaveAccessibleName('2 · page 2 of contract.pdf');
+    await expect(cards.nth(2)).toHaveAccessibleName('3 · page 1 of invoice.pdf');
+    await app.getByRole('button', { name: 'Delete page 1' }).click();
+    await expect(cards.nth(0)).toHaveAccessibleName('1 · page 2 of contract.pdf');
+    expectNoErrors(errors);
+  });
+
+  test('organize keeps deleted pages deleted when another file is added', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('a.pdf', await makeTextPdf({ pages: 2, label: 'Alpha' })), pdfFile('b.pdf', await makeTextPdf({ pages: 2, label: 'Beta' }))]);
+    await waitForPages(app, 4);
+    for (const left of [3, 2]) {
+      await app.getByTestId('page-card').nth(2).hover();
+      await app.getByRole('button', { name: 'Delete page 3' }).click();
+      await waitForPages(app, left);
+    }
+    await addFiles(app, [pdfFile('c.pdf', await makeTextPdf({ pages: 1, label: 'Gamma' }))]);
+    await expect(app.getByText('3 pages from 3 files')).toBeVisible();
+    await runPrimary(app);
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(text.map((t) => /Alpha|Beta|Gamma/.exec(t)?.[0])).toEqual(['Alpha', 'Alpha', 'Gamma']);
+    expectNoErrors(errors);
+  });
+
+  test('organize follows the order of new files after starting over', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('first.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    await app.getByTestId('page-card').nth(1).hover();
+    await app.getByRole('button', { name: 'Delete page 2' }).click();
+    await waitForPages(app, 1);
+    await runPrimary(app);
+    await downloadResult(app);
+    await app.getByTestId('start-over').click();
+    // The first file needs a password, so the second one is ready before it.
+    const locked = await protectPdf(
+      { bytes: await makeTextPdf({ pages: 1, label: 'Locked' }), name: 'locked.pdf' },
+      { userPassword: 'open-me', permissions: { printing: 'high', copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true } },
+    );
+    await addFiles(app, [pdfFile('1-locked.pdf', locked), pdfFile('2-plain.pdf', await makeTextPdf({ pages: 1, label: 'Plain' }))]);
+    await waitForPages(app, 1);
+    await app.getByRole('dialog').getByLabel('Password').fill('open-me');
+    await app.keyboard.press('Enter');
+    await waitForPages(app, 2);
+    await runPrimary(app);
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(text.map((t) => /Locked|Plain/.exec(t)?.[0])).toEqual(['Locked', 'Plain']);
+    expectNoErrors(errors);
+  });
+
+  test('a typed output name also names extracted pages, and is forgotten when starting over', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    await app.getByTestId('page-card').first().click();
+    const extract = app.getByRole('button', { name: 'Extract selected as new PDF' });
+    await extract.click();
+    expect((await downloadResult(app)).name).toBe('doc-organized-selection.pdf');
+    await app.getByRole('button', { name: 'Back to options' }).click();
+    await app.getByLabel('Output file name').fill('Contract');
+    await extract.click();
+    expect((await downloadResult(app)).name).toBe('Contract.pdf');
+    await app.getByTestId('start-over').click();
+    await addFiles(app, [pdfFile('other.pdf', await makeTextPdf({ pages: 1 }))]);
+    await waitForPages(app, 1);
+    await expect(app.getByLabel('Output file name')).toHaveValue('');
+    expectNoErrors(errors);
+  });
+
+  test('Retry repeats “Extract selected” with the selected pages only', async ({ app }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 4 }))]);
+    await waitForPages(app, 4);
+    await app.getByTestId('page-card').nth(1).click();
+    // The first read runs out of memory; the next one works.
+    await app.evaluate(() => {
+      const real = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = () => {
+        Blob.prototype.arrayBuffer = real;
+        return Promise.reject(new RangeError('Array buffer allocation failed'));
+      };
+    });
+    await app.getByRole('button', { name: 'Extract selected as new PDF' }).click();
+    await app.getByRole('button', { name: 'Retry' }).click();
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(pageNumbers(text)).toEqual(['2']);
   });
 });

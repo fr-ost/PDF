@@ -33,20 +33,23 @@ type SavePicker = (options: { suggestedName?: string; types?: { description: str
   createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }>;
 }>;
 
-/** Returns false if the user cancelled the save dialog. */
+/** Returns false if the user cancelled the save dialog. Throws if the file can't be written to the chosen place. */
 export async function saveOutput(output: Pick<OutputFile, 'name' | 'blob'>): Promise<boolean> {
   const picker = (globalThis as unknown as { showSaveFilePicker?: SavePicker }).showSaveFilePicker;
   if (getSettings().askWhereToSave && picker) {
+    let handle: Awaited<ReturnType<SavePicker>> | undefined;
     try {
       const ext = output.name.split('.').pop() ?? 'pdf';
-      const handle = await picker({ suggestedName: output.name, types: [{ description: ext.toUpperCase(), accept: { [output.blob.type || 'application/octet-stream']: [`.${ext}`] } }] });
+      handle = await picker({ suggestedName: output.name, types: [{ description: ext.toUpperCase(), accept: { [output.blob.type || 'application/octet-stream']: [`.${ext}`] } }] });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return false;
+      // Fall back to a normal download if the picker is unavailable.
+    }
+    if (handle) {
       const writable = await handle.createWritable();
       await writable.write(output.blob);
       await writable.close();
       return true;
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') return false;
-      // Fall back to a normal download if the picker is unavailable.
     }
   }
   const url = URL.createObjectURL(output.blob);

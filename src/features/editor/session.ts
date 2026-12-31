@@ -1,12 +1,11 @@
 /** A document that is open in the editor, with everything that works on it. */
-import type { PdfSource } from '../../pdf/engines/load';
 import { PDFWorker, openPdfDocument, type PDFDocumentProxy } from '../../pdf/renderers/pdfjs';
 import { WorkerConnection, runInWorker, type RunOptions } from '../../pdf/workers/client';
 import type { EditorAsset } from '../../pdf/engines/annotations';
 import { changesOf } from './edits';
 import { Editor } from './editor';
 import { LiveFonts } from './liveFonts';
-import { OpenDocument, type Engines } from './openDocument';
+import { OpenDocument, type Engines, type OpenedFile } from './openDocument';
 import type { View } from './useStage';
 
 export interface Session {
@@ -31,8 +30,8 @@ export function startEngines(): Engines {
   };
 }
 
-export async function openSession(source: PdfSource, original: PDFDocumentProxy, engines: Engines): Promise<Session> {
-  const document = await OpenDocument.open(source, original, engines);
+export async function openSession(file: OpenedFile, original: PDFDocumentProxy, engines: Engines): Promise<Session> {
+  const document = await OpenDocument.open(file, original, engines);
   return { document, editor: new Editor(document), fonts: new LiveFonts(engines), view: { page: 0 } };
 }
 
@@ -42,7 +41,7 @@ export function closeSession({ document, fonts }: Session): void {
 }
 
 /** Writes all changes into a new file. */
-export async function saveSession({ document, editor }: Session, source: PdfSource, options: RunOptions): Promise<Uint8Array> {
+export async function saveSession({ document, editor }: Session, options: RunOptions): Promise<Uint8Array> {
   const { objects, pages } = editor.state.edits;
   const changes = Object.fromEntries(Object.entries(pages).map(([page, edits]) => [page, changesOf(edits)]));
   const used = new Set([
@@ -55,5 +54,5 @@ export async function saveSession({ document, editor }: Session, source: PdfSour
     assets[id] = { kind, bytes: bytes.slice(), width, height };
   }
   const usedCodes = await document.engines.worker.run('editUsedCodes', undefined, options);
-  return runInWorker('editorExport', { source, edits: { objects: [...objects], assets, pages: changes, usedCodes } }, options);
+  return runInWorker('editorExport', { source: await document.source(), edits: { objects: [...objects], assets, pages: changes, usedCodes } }, options);
 }

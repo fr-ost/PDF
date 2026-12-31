@@ -198,6 +198,8 @@ export function CommandPalette() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
+                // While text is composed (Japanese, Chinese, …), these keys belong to the list of suggestions.
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
                   setActive((a) => Math.min(results.length - 1, a + 1));

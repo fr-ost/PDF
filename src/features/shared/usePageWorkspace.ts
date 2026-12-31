@@ -28,19 +28,19 @@ export function usePageWorkspace(entries: FileEntry[]) {
   // Until the user edits the page list, it always mirrors the file order
   // (files may finish loading in any order).
   const touched = useRef(false);
+  // Files whose pages were added already: pages that are missing now were deleted by the user.
+  const known = useRef(new Set<string>());
 
   // Keep pages in sync with the files: add pages of new files, drop pages of removed files.
   useEffect(() => {
-    setPages((current) => {
-      if (!touched.current) return ready.flatMap(pagesFor);
-      const ids = new Set(ready.map((e) => e.id));
-      const kept = current.filter((p) => ids.has(p.fileId));
-      const present = new Set(kept.map((p) => p.fileId));
-      const added = ready.filter((e) => !present.has(e.id)).flatMap(pagesFor);
-      return [...kept, ...added];
-    });
+    const ids = new Set(ready.map((e) => e.id));
+    const added = ready.filter((e) => !known.current.has(e.id));
+    known.current = ids;
+    // Without files there are no edits to keep: the next files start in their own order.
+    if (ids.size === 0) touched.current = false;
+    const edited = touched.current;
+    setPages((current) => (edited ? [...current.filter((p) => ids.has(p.fileId)), ...added.flatMap(pagesFor)] : ready.flatMap(pagesFor)));
     setSelected((sel) => {
-      const ids = new Set(ready.map((e) => e.id));
       const next = new Set([...sel].filter((k) => ids.has(k.split(':')[0]!)));
       return next.size === sel.size ? sel : next;
     });

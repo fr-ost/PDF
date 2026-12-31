@@ -13,6 +13,9 @@ import type { WorkerConnection } from '../../pdf/workers/client';
 import type { EditorDocument } from './editor';
 import type { PageModel } from './shownText';
 
+/** What is known about a file besides its content. */
+export type OpenedFile = Omit<PdfSource, 'bytes'>;
+
 /** What does the work for an open document. */
 export interface Engines {
   worker: Pick<WorkerConnection, 'run'>;
@@ -47,15 +50,17 @@ export class OpenDocument implements EditorDocument {
 
   private constructor(
     readonly engines: Engines,
+    private readonly file: OpenedFile,
     private readonly original: PDFDocumentProxy,
     /** Size of every page as it is shown, in points. */
     readonly sizes: readonly { width: number; height: number }[],
   ) {}
 
-  /** `original` stays open when this document is closed. */
-  static async open(source: PdfSource, original: PDFDocumentProxy, engines: Engines): Promise<OpenDocument> {
+  /** `original` is the file in PDF.js. It stays open when this document is closed. */
+  static async open(file: OpenedFile, original: PDFDocumentProxy, engines: Engines): Promise<OpenDocument> {
     try {
-      const document = new OpenDocument(engines, original, await engines.worker.run('editOpen', { source }));
+      const source = { ...file, bytes: await original.getData() };
+      const document = new OpenDocument(engines, file, original, await engines.worker.run('editOpen', { source }));
       document.book.add(await engines.worker.run('editFaces', undefined));
       return document;
     } catch (error) {
@@ -67,6 +72,11 @@ export class OpenDocument implements EditorDocument {
   close(): void {
     this.engines.close();
     for (const { url } of this.pictures.values()) URL.revokeObjectURL(url);
+  }
+
+  /** The file that was opened. On disk it may have been changed, moved or deleted since. */
+  async source(): Promise<PdfSource> {
+    return { ...this.file, bytes: await this.original.getData() };
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {

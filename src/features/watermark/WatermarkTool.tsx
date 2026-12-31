@@ -19,6 +19,7 @@ import { FONT_ASCENT, FONT_FAMILIES, findUnsupportedChars, type FontFamily } fro
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { cssFont, measureTextWidth } from '../../utils/measureText';
 import { outputName } from '../../utils/filenames';
+import { pluralize } from '../../utils/format';
 import { PositionGrid, PreviewPager } from '../shared/PreviewPager';
 import { loadImageAsset, type ImageAsset } from '../shared/imageAsset';
 
@@ -82,7 +83,7 @@ export default function WatermarkTool({ tool, initialFiles }: ToolProps) {
       tool={tool}
       files={files}
       task={task}
-      primary={{ label: 'Add watermark', onClick: () => void apply(), disabled: !canApply, hint: targetPages.length ? `${targetPages.length} of ${pageCount} pages` : 'Choose which pages to watermark.' }}
+      primary={{ label: 'Add watermark', onClick: () => void apply(), disabled: !canApply, hint: targetPages.length ? `${targetPages.length} of ${pluralize(pageCount, 'page')}` : 'Choose which pages to watermark.' }}
       result={task.result ? <ResultPanel outputs={task.result} onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }} /> : null}
       options={
         <>
@@ -106,7 +107,7 @@ export default function WatermarkTool({ tool, initialFiles }: ToolProps) {
             </>
           ) : (
             <>
-              <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" className="sr-only" aria-label="Choose watermark image" onChange={async (e) => {
+              <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" className="sr-only" tabIndex={-1} aria-label="Choose watermark image" onChange={async (e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;

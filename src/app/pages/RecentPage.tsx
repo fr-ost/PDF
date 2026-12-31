@@ -43,6 +43,7 @@ export function RecentPage() {
             {history.map((entry) => {
               const tool = getTool(entry.toolId);
               const Icon = tool?.icon ?? History;
+              const what = [entry.toolName, entry.inputs[0]?.name].filter(Boolean).join(', ');
               return (
                 <li key={entry.id} className="flex items-center gap-4 px-4 py-3.5 transition-colors hover:bg-surface-2/50" style={tool ? accentStyle(tool.category) : undefined}>
                   <div className={tool ? 'tint-tile flex h-9 w-9 shrink-0 items-center justify-center rounded-xl' : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-fg-muted'}>
@@ -63,11 +64,11 @@ export function RecentPage() {
                     </p>
                   </div>
                   {tool ? (
-                    <a href={routeHref({ name: 'tool', id: tool.id })} className="hidden rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary-soft sm:block">
+                    <a href={routeHref({ name: 'tool', id: tool.id })} aria-label={`Open tool: ${tool.name}`} className="hidden rounded-md px-2.5 py-1.5 text-xs font-medium text-primary hover:bg-primary-soft sm:block">
                       Open tool
                     </a>
                   ) : null}
-                  <IconButton icon={Trash2} label="Remove from history" variant="danger-ghost" size="sm" onClick={() => void removeHistoryEntry(entry.id)} />
+                  <IconButton icon={Trash2} label={`Remove from history: ${what}`} variant="danger-ghost" size="sm" onClick={() => void removeHistoryEntry(entry.id)} />
                 </li>
               );
             })}

@@ -26,13 +26,17 @@ const FIELDS: { key: keyof Pick<EditableMetadata, 'title' | 'author' | 'subject'
   { key: 'producer', label: 'PDF producer' },
 ];
 
+/** Keeps the year at four digits; browsers allow six, but dates in a PDF don't. */
+const LATEST = '9999-12-31T23:59';
+
 /** ISO string → value for <input type="datetime-local"> (local time). */
 function toLocalInput(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const pad = (n: number, length = 2) => String(n).padStart(length, '0');
+  // The field reports every digit of a year that is being typed: 2, 20, 202, 2026.
+  return `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function fromLocalInput(value: string): string | null {
   if (!value) return null;
@@ -149,9 +153,9 @@ export default function MetadataTool({ tool, initialFiles }: ToolProps) {
               )}
             </Field>
           ))}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Created" htmlFor="meta-created"><TextInput id="meta-created" type="datetime-local" value={toLocalInput(values.creationDate)} onChange={(e) => set('creationDate', fromLocalInput(e.target.value))} /></Field>
-            <Field label="Modified" htmlFor="meta-modified"><TextInput id="meta-modified" type="datetime-local" value={toLocalInput(values.modificationDate)} onChange={(e) => set('modificationDate', fromLocalInput(e.target.value))} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+            <Field label="Created" htmlFor="meta-created"><TextInput id="meta-created" type="datetime-local" max={LATEST} value={toLocalInput(values.creationDate)} onChange={(e) => set('creationDate', fromLocalInput(e.target.value))} /></Field>
+            <Field label="Modified" htmlFor="meta-modified"><TextInput id="meta-modified" type="datetime-local" max={LATEST} value={toLocalInput(values.modificationDate)} onChange={(e) => set('modificationDate', fromLocalInput(e.target.value))} /></Field>
           </div>
           <p className="text-xs text-fg-subtle">Leave a field empty to remove it. If the file contains XMP metadata, it is updated to match.</p>
         </Card>

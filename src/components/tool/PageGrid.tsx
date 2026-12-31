@@ -20,6 +20,7 @@ import {
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Check } from 'lucide-react';
+import { useFocusAfterRemoval } from '../../hooks/useFocus';
 import { cn } from '../../utils/cn';
 import { PageThumbnail, THUMB_WIDTH } from './PageThumbnail';
 
@@ -27,6 +28,8 @@ export interface GridPage {
   key: string;
   docId: string;
   pageIndex: number;
+  /** Place in the grid, counted from 1. */
+  position: number;
   rotation: number;
   label: string;
   /** Optional colour stripe identifying the source file. */
@@ -83,6 +86,7 @@ function sameCard(a: CardProps, b: CardProps): boolean {
     p.key === q.key &&
     p.docId === q.docId &&
     p.pageIndex === q.pageIndex &&
+    p.position === q.position &&
     p.rotation === q.rotation &&
     p.label === q.label &&
     p.color === q.color &&
@@ -105,7 +109,8 @@ const PageCard = memo(function PageCard({ page, selected, sortable, selectable, 
     onSelect(page.key, e.shiftKey ? 'range' : 'toggle');
   };
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' && selectable) {
+    // In a sortable grid, Space picks the page up instead.
+    if (selectable && (e.key === 'Enter' || (e.key === ' ' && !sortable))) {
       e.preventDefault();
       onSelect(page.key, e.shiftKey ? 'range' : 'toggle');
       return;
@@ -158,7 +163,7 @@ const PageCard = memo(function PageCard({ page, selected, sortable, selectable, 
             ) : null}
             {page.badge ? <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">{page.badge}</div> : null}
           </div>
-          <span className="mt-1.5 truncate text-center text-xs font-medium text-fg-muted">{page.label}</span>
+          <span className="mt-1.5 truncate text-center text-xs font-medium text-fg-muted" title={page.label}>{page.label}</span>
         </div>
         {actions ? (
           <div className="absolute right-3.5 top-3.5 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 group-data-[selected]:opacity-100 [@media(hover:none)]:opacity-100">
@@ -219,6 +224,8 @@ export function PageGrid({
     setAnchor(key);
     onSelect(next);
   }, []);
+  const list = useRef<HTMLDivElement>(null);
+  useFocusAfterRemoval(list, pages.length);
   const hasActions = !!actions;
   const renderActions = useMemo(() => (hasActions ? (page: GridPage) => latest.current.actions?.(page) : undefined), [hasActions]);
 
@@ -246,7 +253,7 @@ export function PageGrid({
   const dragCount = activeKey && selected.has(activeKey) ? selected.size : 1;
 
   const grid = (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbWidth}px, 1fr))` }} data-testid="page-grid">
+    <div ref={list} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbWidth}px, 1fr))` }} data-testid="page-grid">
       {pages.map((page) => (
         <PageCard key={page.key} page={page} selected={selected.has(page.key)} sortable={sortable} selectable={selectable && !!onSelect} thumbWidth={thumbWidth} onSelect={handleSelect} actions={renderActions} />
       ))}

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { describeError } from '../../pdf/errors';
 import { getDocumentProxy } from '../../pdf/renderers/documents';
-import { toSource } from '../../components/tool/helpers';
 import type { FileEntry } from '../../hooks/useFileList';
 import { hasChanges } from './edits';
 import type { Editor, EditorState } from './editor';
@@ -28,7 +27,7 @@ export function useSession(entry: FileEntry | undefined): { session?: Session; e
     (async () => {
       const original = await getDocumentProxy(entry.id);
       if (!original) throw new Error('The document is no longer open.');
-      session = await openSession(await toSource(entry), original, engines);
+      session = await openSession({ name: entry.name, ...(entry.password && { password: entry.password }) }, original, engines);
       if (isLeft) closeSession(session);
       else setOpened({ session });
     })().catch((error: unknown) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeSplitGroups, formatPageList, parsePageRanges } from '../../src/pdf/pageRanges';
+import { computeSplitGroups, formatPageList, pageListForName, parsePageRanges } from '../../src/pdf/pageRanges';
 
 describe('parsePageRanges', () => {
   it('parses singles, ranges and open ranges', () => {
@@ -41,6 +41,19 @@ describe('formatPageList', () => {
   it('compresses consecutive pages', () => {
     expect(formatPageList([0, 1, 2, 4, 6, 7])).toBe('1-3, 5, 7-8');
     expect(formatPageList([])).toBe('');
+  });
+  it('keeps the order of the pages', () => {
+    expect(formatPageList([4, 3, 2])).toBe('5-3');
+    expect(formatPageList([5, 6, 3, 2, 0])).toBe('6-7, 4-3, 1');
+  });
+});
+
+describe('pageListForName', () => {
+  it('names the pages, and only counts the rest of a long list', () => {
+    expect(pageListForName([0, 1, 2, 4])).toBe('1-3_5');
+    expect(pageListForName([2, 1, 0])).toBe('3-1');
+    expect(pageListForName(Array.from({ length: 50 }, (_, i) => i * 2))).toBe('1_3_5_7_9-and-45-more');
+    expect(pageListForName([9999, 10000, ...Array.from({ length: 20 }, (_, i) => i * 3)])).toBe('10000-10001-and-20-more');
   });
 });
 

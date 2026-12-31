@@ -1,4 +1,4 @@
-import { addFiles, expect, expectNoErrors, openTool, pdfFile, settled, test } from './fixtures';
+import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, settled, test } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 
 test.describe('application shell', () => {
@@ -98,13 +98,16 @@ test.describe('application shell', () => {
   test('history records tasks without content and can be cleared', async ({ app, errors }) => {
     await openTool(app, 'merge');
     await addFiles(app, [pdfFile('history-a.pdf', await makeTextPdf({ pages: 1 })), pdfFile('history-b.pdf', await makeTextPdf({ pages: 1 }))]);
-    await app.getByTestId('primary-action').click();
-    await expect(app.getByTestId('result-panel')).toBeVisible();
+    await runPrimary(app);
+    await downloadResult(app);
     await app.evaluate(() => (location.hash = '#/recent'));
     await expect(app.getByText('history-a.pdf, history-b.pdf', { exact: false })).toBeVisible();
     const stored = await app.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
     expect(stored).toContain('history-a.pdf');
     expect(stored).not.toContain('%PDF');
+    // Every row names what its buttons are for.
+    await expect(app.getByRole('link', { name: 'Open tool: Merge PDF' })).toBeVisible();
+    await expect(app.getByRole('button', { name: 'Remove from history: Merge PDF, history-a.pdf' })).toBeVisible();
     await app.getByRole('button', { name: 'Clear history' }).click();
     await app.getByRole('dialog').getByRole('button', { name: 'Clear history' }).click();
     await expect(app.getByText('No recent tasks')).toBeVisible();

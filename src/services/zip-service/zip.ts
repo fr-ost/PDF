@@ -4,24 +4,11 @@
  * compressed, so entries are stored without recompression for speed.
  */
 import { zipSync, type Zippable } from 'fflate';
+import { uniqueNames } from '../../utils/filenames';
 
 export interface ZipEntry {
   name: string;
   bytes: Uint8Array;
-}
-
-/** Makes names unique inside an archive: "a.pdf", "a (2).pdf", … */
-export function uniqueNames(names: string[]): string[] {
-  const used = new Set<string>();
-  return names.map((name) => {
-    let candidate = name;
-    const dot = name.lastIndexOf('.');
-    const stem = dot > 0 ? name.slice(0, dot) : name;
-    const ext = dot > 0 ? name.slice(dot) : '';
-    for (let i = 2; used.has(candidate.toLowerCase()); i++) candidate = `${stem} (${i})${ext}`;
-    used.add(candidate.toLowerCase());
-    return candidate;
-  });
 }
 
 export function createZip(entries: ZipEntry[]): Uint8Array {

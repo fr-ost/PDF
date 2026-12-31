@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Lock, LockOpen } from 'lucide-react';
 import type { ToolProps } from '../registry';
+import { notAllowed } from './permissions';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { ResultPanel } from '../../components/tool/TaskPanels';
 import { PageThumbnail } from '../../components/tool/PageThumbnail';
@@ -43,6 +44,7 @@ export default function UnlockTool({ tool, initialFiles }: ToolProps) {
   }, [entry]);
 
   const restrictionsOnly = info?.encrypted && !info.needsPassword;
+  const restrictions = info?.permissions ? notAllowed(info.permissions) : [];
   const password = restrictionsOnly ? ownerPassword : entry?.password;
 
   const apply = () =>
@@ -73,11 +75,23 @@ export default function UnlockTool({ tool, initialFiles }: ToolProps) {
           ) : null}
           {restrictionsOnly ? (
             <>
-              <Alert tone="info" icon={Lock} title="Restrictions set by the author">This PDF opens without a password but limits actions such as printing or copying. To remove the restrictions, enter the owner (permissions) password.</Alert>
+              {restrictions.length ? (
+                <Alert tone="info" icon={Lock} title="Restrictions set by the author">This PDF opens without a password but limits what you can do with it. To remove the restrictions, enter the owner (permissions) password.</Alert>
+              ) : (
+                <Alert tone="info" icon={Lock} title="Opens without a password">This PDF is encrypted, but anyone can open it. To remove the encryption, enter the owner (permissions) password.</Alert>
+              )}
               <Field label="Owner password" htmlFor="owner-password">
                 <TextInput id="owner-password" type="password" autoComplete="off" value={ownerPassword} onChange={(e) => setOwnerPassword(e.target.value)} />
               </Field>
             </>
+          ) : null}
+          {restrictions.length ? (
+            <div className="text-sm">
+              <p id="not-allowed" className="font-medium">Not allowed by the author</p>
+              <ul aria-labelledby="not-allowed" className="mt-1.5 list-disc space-y-0.5 pl-5 text-fg-muted">
+                {restrictions.map((label) => <li key={label}>{label}</li>)}
+              </ul>
+            </div>
           ) : null}
           {info?.encrypted ? <p className="text-xs text-fg-subtle">Encryption: {info.algorithm}. Only remove protection from documents you own or are authorised to change.</p> : null}
         </>
