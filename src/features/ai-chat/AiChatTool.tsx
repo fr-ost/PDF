@@ -11,7 +11,7 @@ import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageThumbnail } from '../../components/tool/PageThumbnail';
 import { recordHistory, useToolFiles } from '../../components/tool/helpers';
-import { IconButton, Button } from '../../components/ui/Button';
+import { IconButton } from '../../components/ui/Button';
 import { Alert, Skeleton } from '../../components/ui/Feedback';
 import { ConfirmDialog, Dialog } from '../../components/ui/Dialog';
 import { useToast } from '../../components/ui/Toast';
@@ -62,7 +62,6 @@ const isAiMode = (status: AiState) => status === 'available' || status === 'down
 export default function AiChatTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const toast = useToast();
-  const first = files.entries[0];
   const entry = files.ready[0];
   const pageCount = entry?.pageCount ?? 0;
   const { text, progress, error: textError } = useDocumentText(entry?.id);
@@ -325,16 +324,10 @@ export default function AiChatTool({ tool, initialFiles }: ToolProps) {
   return (
     <ToolShell tool={tool} files={files} layout="full" emptyHint="Ask questions and get answers with page references. Your PDF stays private.">
       {!entry ? (
-        first?.status === 'error' ? (
-          <Alert tone="danger" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={files.clear}>Choose another file</Button>}>
-            {first.error}
-          </Alert>
-        ) : (
-          <div className={cn('grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[288px_minmax(0,1fr)]', panelHeight)}>
-            <Skeleton className="hidden h-full rounded-[22px] lg:block" />
-            <Skeleton className="h-full rounded-[22px]" />
-          </div>
-        )
+        <div className={cn('grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[288px_minmax(0,1fr)]', panelHeight)}>
+          <Skeleton className="hidden h-full rounded-[22px] lg:block" />
+          <Skeleton className="h-full rounded-[22px]" />
+        </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[288px_minmax(0,1fr)]">
           <DocumentRail docId={entry.id} name={entry.name} pageCount={pageCount} words={text?.words ?? null} focus={focus} onSelect={(page) => setFocus({ page, nonce: performance.now() })} className={cn('hidden lg:flex', panelHeight)} />

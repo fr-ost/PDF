@@ -9,6 +9,7 @@ import { SOURCE_COLORS, recordHistory, toSource, useToolFiles } from '../../comp
 import { Button, IconButton } from '../../components/ui/Button';
 import { Field, TextInput } from '../../components/ui/Form';
 import { ConfirmDialog } from '../../components/ui/Dialog';
+import { Alert } from '../../components/ui/Feedback';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
@@ -75,6 +76,13 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
         </>
       }
     >
+      {files.entries.map((e) =>
+        e.status === 'error' ? (
+          <Alert key={e.id} tone="danger" className="mb-4" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={() => files.remove(e.id)}>Remove</Button>}>
+            {e.error}
+          </Alert>
+        ) : null,
+      )}
       <SelectionBar keys={keys} selected={ws.selected} onChange={ws.setSelected}>
         <Button size="sm" variant="ghost" icon={RotateCcw} disabled={!ws.selected.size} onClick={() => ws.rotate(ws.selected, -90)}>Left</Button>
         <Button size="sm" variant="ghost" icon={RotateCw} disabled={!ws.selected.size} onClick={() => ws.rotate(ws.selected, 90)}>Right</Button>

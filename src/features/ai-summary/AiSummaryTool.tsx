@@ -304,10 +304,6 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
             ) : null}
           </Card>
         </div>
-      ) : files.entries[0]?.status === 'error' ? (
-        <Alert tone="danger" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={files.clear}>Choose another file</Button>}>
-          {files.entries[0].error}
-        </Alert>
       ) : null}
     </ToolShell>
   );

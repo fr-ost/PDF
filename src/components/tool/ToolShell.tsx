@@ -128,24 +128,27 @@ export function ToolShell({
   task ??= IDLE_TASK;
   const hasFiles = files.entries.length > 0;
   const showResult = task.status === 'success' && !!result;
+  // Tools for one file have nothing to work on when that file can't be opened.
+  const unreadable = tool.multiple ? undefined : files.entries.find((e) => e.status === 'error');
+  const working = hasFiles && !showResult && !unreadable;
   const asideRef = useRef<HTMLElement>(null);
-  useFitToViewport(asideRef, hasFiles && !showResult && layout === 'split');
+  useFitToViewport(asideRef, working && layout === 'split');
   const footer = task.status === 'error' || task.status === 'running' || !!primary;
   const footerRef = useRef<HTMLDivElement>(null);
   const [footerInView, setFooterInView] = useState(true);
   useEffect(() => {
     const el = footerRef.current;
-    if (!el || !hasFiles || showResult || layout !== 'split') return;
+    if (!el || !working || layout !== 'split') return;
     const observer = new IntersectionObserver(([item]) => setFooterInView(!!item?.isIntersecting), { rootMargin: '0px 0px -8px 0px' });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasFiles, showResult, layout, footer]);
-  const floating = !footerInView && !!primary && hasFiles && !showResult && layout === 'split' && task.status !== 'running';
+  }, [working, layout, footer]);
+  const floating = !footerInView && !!primary && working && layout === 'split' && task.status !== 'running';
 
   useEffect(() => {
-    setLeaveGuard(hasFiles && !showResult ? 'Your selected files and changes in this tool will be discarded.' : null);
+    setLeaveGuard(working ? 'Your selected files and changes in this tool will be discarded.' : null);
     return () => setLeaveGuard(null);
-  }, [hasFiles, showResult]);
+  }, [working]);
 
   return (
     <div className={cn('mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-10', floating && 'pb-28 lg:pb-8')} data-tool={tool.id}>
@@ -183,6 +186,10 @@ export function ToolShell({
           result
         ) : !hasFiles ? (
           <div className="enter" style={{ ['--i' as string]: 1 }}>{intake ?? <Dropzone accept={[tool.accepts]} multiple={tool.multiple} onFiles={(f) => void files.add(f)} hint={emptyHint} />}</div>
+        ) : unreadable ? (
+          <Alert tone="danger" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={files.clear}>Choose another file</Button>}>
+            {unreadable.error}
+          </Alert>
         ) : layout === 'full' ? (
           <div className="enter" style={{ ['--i' as string]: 1 }}>{children}</div>
         ) : (

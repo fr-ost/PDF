@@ -1,5 +1,6 @@
 import { addFiles, expect, openTool, pdfFile, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
+import { TOOLS } from '../../src/features/registry';
 
 async function dropFiles(page: import('@playwright/test').Page, selector: string, files: { name: string; type: string; bytes: number[] }[]) {
   const dataTransfer = await page.evaluateHandle((list) => {
@@ -37,6 +38,33 @@ test.describe('file handling and errors', () => {
     await expect(app.getByTestId('primary-action')).toBeDisabled();
     await app.getByRole('button', { name: 'Remove broken.pdf' }).click();
     await expect(app.getByTestId('file-tile')).toHaveCount(1);
+  });
+
+  test('a damaged PDF is explained in every tool that takes one file', async ({ app }) => {
+    const good = await makeTextPdf({ pages: 2 });
+    const broken = pdfFile('broken.pdf', Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from(good.slice(400, 900))]));
+    for (const tool of TOOLS.filter((t) => t.accepts === 'pdf' && !t.multiple)) {
+      await openTool(app, tool.id);
+      await addFiles(app, [broken]);
+      const alert = app.getByRole('alert').filter({ hasText: 'This file can’t be opened' });
+      await expect(alert, tool.id).toContainText('“broken.pdf” appears to be damaged or incomplete.');
+      await expect(app.getByTestId('primary-action')).toHaveCount(0);
+      await alert.getByRole('button', { name: 'Choose another file' }).click();
+      await expect(app.getByTestId('dropzone')).toBeVisible();
+    }
+  });
+
+  test('Organize explains a damaged PDF and works on with the others', async ({ app }) => {
+    const good = await makeTextPdf({ pages: 2 });
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('broken.pdf', Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from(good.slice(400, 900))])), pdfFile('good.pdf', good)]);
+    await waitForPages(app, 2);
+    const alert = app.getByRole('alert').filter({ hasText: '“broken.pdf” appears to be damaged or incomplete.' });
+    await expect(alert).toBeVisible();
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    await alert.getByRole('button', { name: 'Remove' }).click();
+    await expect(alert).toHaveCount(0);
+    await waitForPages(app, 2);
   });
 
   test('accepts files dropped on the drop zone', async ({ app }) => {
