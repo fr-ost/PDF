@@ -1,5 +1,5 @@
 /** Saving what was done in the editor: changed text and pictures, and everything that was added. */
-import { PDFDocument, PDFName, type PDFContext } from '@cantoo/pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFString, type PDFContext, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { pointsToSvgPath, type EditorObject, type TextObject } from '@/pdf/engines/annotations';
 import { exportEdits } from '@/pdf/engines/editorExport';
@@ -8,6 +8,7 @@ import { openPage, original, pageWith, plain, replace, texts } from '../helpers/
 import { makeJpeg, makePng, makeTextPdf, source } from '../helpers/fixtures';
 import { extractText, openWithPdfjs, renderPage } from '../helpers/pdfjs';
 import { PNG_1X1 } from '../helpers/pictures';
+import { helvetica, latin1, rawPdf } from '../helpers/rawPdf';
 import { loadCMap, loadFontFile } from '../helpers/textEngine';
 
 const files = { loadCMap, loadFontFile };
@@ -222,5 +223,75 @@ describe('changes of what was there', () => {
 
   it('says which picture is missing instead of leaving it out', async () => {
     await expect(add(await makeTextPdf({ pages: 1 }), [{ id: 'i', page: 0, type: 'image', x: 0, y: 0, w: 10, h: 10, assetId: 'gone', opacity: 1 }])).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
+});
+
+describe('the structure for reading aloud', () => {
+  const string = (text: string): PDFString => PDFString.of(text);
+
+  /** Gives a document elements: `build` gets a function that makes one and returns the list for the marks 0, 1, 2 … */
+  function tag(doc: PDFDocument, build: (element: (type: string, parent: PDFRef, entries?: Record<string, unknown>) => PDFRef, root: PDFRef) => PDFRef[]): PDFDocument {
+    const { context } = doc;
+    const literal = (value: Record<string, unknown>): PDFObject => context.obj(value as Parameters<typeof context.obj>[0]) as PDFObject;
+    const root = context.nextRef();
+    const marks = build((type, parent, entries = {}) => context.register(literal({ Type: 'StructElem', S: type, P: parent, ...entries })), root);
+    const leaf = context.register(literal({ Limits: [7, 7], Nums: [7, marks] }));
+    context.assign(root, literal({ Type: 'StructTreeRoot', ParentTree: { Kids: [context.register(literal({ Limits: [0, 7], Kids: [leaf] }))] } }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), root);
+    return doc;
+  }
+  /** What the elements say themselves. */
+  const said = async (bytes: Uint8Array): Promise<string[]> =>
+    (await PDFDocument.load(bytes, { updateMetadata: false })).context.enumerateIndirectObjects().flatMap(([, object]) =>
+      object instanceof PDFDict && object.has(PDFName.of('S')) ? object.entries().flatMap(([key, value]) => (value instanceof PDFString ? [`${key.decodeText()}: ${value.decodeText()}`] : [])) : [],
+    );
+
+  /** Writes "Public" where "Secret" stood. */
+  async function publish(doc: PDFDocument): Promise<Uint8Array> {
+    const bytes = await doc.save();
+    const block = (await open(bytes)).infos.find(({ chars }) => plain(chars).includes('Secret'))!;
+    const out = await exportEdits(source(bytes), { objects: [], assets: {}, pages: { 0: { blocks: [{ id: block.id, edit: replace(original(block), 'Secret', 'Public') }], images: [] } } }, files);
+    expect((await extractText(out))[0]).toContain('Public price');
+    return out;
+  }
+
+  it('does not keep the replaced text', async () => {
+    const content = '/Span <</MCID 0>> BDC BT /F1 10 Tf 50 700 Td (Secret price) Tj ET EMC /P <</MCID 1>> BDC BT /F1 10 Tf 50 600 Td (Other words) Tj ET EMC';
+    const doc = tag(await pageWith(content, { extra: { StructParents: 7 } }), (element, root) => {
+      const section = element('Sect', root, { ActualText: string('Secret price, other words'), T: string('Prices') });
+      const paragraph = element('P', section, { E: string('Secret'), Alt: string('Secret') });
+      return [element('Span', paragraph, { ActualText: string('Secret price') }), element('P', section, { ActualText: string('Other words') })];
+    });
+    expect(await said(await publish(doc))).toEqual(['T: Prices', 'ActualText: Other words']);
+  });
+
+  it('keeps the description of a picture with changed lettering', async () => {
+    const doc = tag(await pageWith('/P <</MCID 0>> BDC BT /F1 10 Tf 50 700 Td (Secret price) Tj ET EMC', { extra: { StructParents: 7 } }), (element, root) => [
+      element('P', element('Figure', root, { Alt: string('A chart') }), { Alt: string('Secret price') }),
+    ]);
+    expect(await said(await publish(doc))).toEqual(['Alt: A chart']);
+  });
+
+  it('is found for text in forms, too', async () => {
+    const doc = tag(
+      await rawPdf((c) => {
+        const form = c.register(
+          c.flateStream(latin1('/P <</MCID 0>> BDC BT /F1 10 Tf 50 700 Td (Secret price) Tj ET EMC'), { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 612, 792], StructParents: 7, Resources: { Font: { F1: helvetica(c) } } }),
+        );
+        return [{ content: '/Fm Do', resources: { XObject: { Fm: form } } }];
+      }),
+      (element, root) => [element('P', root, { ActualText: string('Secret price') })],
+    );
+    expect(await said(await publish(doc))).toEqual([]);
+  });
+
+  it('may be damaged', async () => {
+    const doc = await pageWith('/P <</MCID 0>> BDC BT /F1 10 Tf 50 700 Td (Secret price) Tj ET EMC', { extra: { StructParents: 7 } });
+    const { context } = doc;
+    const loop = context.nextRef();
+    const element = context.register(context.obj({ Type: 'StructElem', S: 'P', P: loop, ActualText: string('Secret price') }));
+    context.assign(loop, context.obj({ Type: 'StructElem', S: 'Sect', P: element, Kids: [loop], Nums: [7, [element], 8] }));
+    doc.catalog.set(PDFName.of('StructTreeRoot'), context.register(context.obj({ ParentTree: loop })));
+    expect(await said(await publish(doc))).toEqual([]);
   });
 });

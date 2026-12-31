@@ -6,6 +6,7 @@ import { FontStore } from '../text/content';
 import { TextPainter } from '../text/drawAdded';
 import { changePage } from '../text/rewrite';
 import { embedPicture, type EngineFiles } from '../text/session';
+import { forgetText, type MarkedPassage } from '../text/structure';
 import { arrowHeadPath, arrowShaftEnd, linkTarget, markPath, markupBox, pointsToSvgPath, signatureToPoints, type DocumentEdits, type EditorObject, type LinkObject, type TextObject } from './annotations';
 import type { ProgressFn } from './assemble';
 import { clamp, parseHexColor, withDisplaySpace } from './drawing';
@@ -33,11 +34,13 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
   let done = 0;
 
   const fonts = new FontStore(files.loadCMap, usedCodes);
+  const passages: MarkedPassage[] = [];
   for (const [page, change] of changed) {
     for (const { replacement } of change.images ?? []) if (replacement) await embed(replacement.picture);
-    await changePage(doc, Number(page), change, fonts, bundled, pictures);
+    passages.push(...(await changePage(doc, Number(page), change, fonts, bundled, pictures)));
     progress(++done / steps);
   }
+  forgetText(doc, passages);
   for (const [index, list] of byPage) {
     for (const object of list) {
       if (object.type === 'image') await embed(object.assetId);

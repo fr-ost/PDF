@@ -23,7 +23,7 @@ import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type D
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
 import { getDict, getName, getNumber, getNumbers, lookup, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
-import { StructureTree } from './structure';
+import type { MarkedPassage } from './structure';
 import { StringBuilder, Typesetter, fillOperator } from './typesetting';
 import { UnitWriter, num, operandText, rewriteForm } from './units';
 
@@ -39,7 +39,7 @@ export async function changePage(
   bundled: BundledFonts,
   /** New pictures that are already part of the document. */
   pictures: ReadonlyMap<string, PDFRef> = new Map(),
-): Promise<void> {
+): Promise<MarkedPassage[]> {
   const { box } = getPageGeometry(doc.getPage(index));
   const content = await readPageContent(doc, index, fonts);
   const rewriter = new PageRewriter(doc, index, content, box, fonts, bundled);
@@ -56,6 +56,7 @@ export async function changePage(
     if (change) rewriter.changeImage(image, change, pictures);
   }
   rewriter.finish();
+  return rewriter.changedPassages();
 }
 
 /** The fonts of a page in the order they appear. */
@@ -675,7 +676,6 @@ class PageRewriter {
     }
     for (const [show, plan] of this.plans) this.writer(show.unit).replace(show.op, this.rewriteShow(show, plan));
     this.eraseRules();
-    this.stripStructure();
     this.moveLinks();
     this.dropUnused();
 
@@ -765,15 +765,14 @@ class PageRewriter {
     this.writer(mark.unit).replace(mark.op, entries.length ? `${label} <<${entries.join(' ')}>> BDC` : `${label} BMC`);
   }
 
-  /** The same goes for the structure of the document. */
-  private stripStructure(): void {
-    const structure = new StructureTree(this.doc);
-    const passages = new Set<MarkedContent>();
-    for (const show of this.plans.keys()) for (let mark = show.state.marked; mark; mark = mark.parent) passages.add(mark);
-    for (const { unit, mcid } of passages) {
+  /** Passages with new text that the structure of the document knows about. */
+  changedPassages(): MarkedPassage[] {
+    const marks = new Set<MarkedContent>();
+    for (const show of this.plans.keys()) for (let mark = show.state.marked; mark; mark = mark.parent) marks.add(mark);
+    return [...marks].flatMap(({ unit, mcid }) => {
       const parents = getNumber(unit.stream?.dict ?? this.doc.getPage(this.index).node, 'StructParents');
-      if (parents !== undefined && mcid !== undefined) structure.forgetText(parents, mcid);
-    }
+      return parents === undefined || mcid === undefined ? [] : [{ parents, mcid }];
+    });
   }
 
   /** Links lie on top of the text as separate areas. They go where their text goes. */
