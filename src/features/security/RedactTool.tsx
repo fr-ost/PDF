@@ -25,9 +25,11 @@ import { useHotkeys } from '../../hooks/useHotkeys';
 import { runInWorker } from '../../pdf/workers/client';
 import { PdfToolError } from '../../pdf/errors';
 import { getDocumentProxy } from '../../pdf/renderers/documents';
-import { destroyPdfDocument, openPdfDocument, type PDFDocumentProxy } from '../../pdf/renderers/pdfjs';
+import { OPS, destroyPdfDocument, openPdfDocument } from '../../pdf/renderers/pdfjs';
 import { canvasToBlob, releaseCanvas, renderPageToCanvas, safeScale } from '../../pdf/renderers/render';
-import { boxIntersects, findTextBoxes, pageTextContains, partitionTextItems, textItemGeometry, type RedactionBox, type TextItemLike } from '../../pdf/redaction';
+import { findOnPage, pageTextItems } from '../../pdf/pageSearch';
+import { boxIntersects, partitionTextItems, textItemGeometry, type RedactionBox } from '../../pdf/redaction';
+import { textFinder } from '../../pdf/textSearch';
 import type { RedactedPageInput } from '../../pdf/engines/redact';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { outputName } from '../../utils/filenames';
@@ -39,17 +41,6 @@ interface Verification {
   leaks: number;
   checkedPages: number;
   termsOnOtherPages: { term: string; pages: number[] }[];
-}
-
-async function pageTextItems(doc: PDFDocumentProxy, index: number): Promise<{ items: TextItemLike[]; transform: number[]; width: number; height: number }> {
-  const page = await doc.getPage(index + 1);
-  const viewport = page.getViewport({ scale: 1 });
-  const content = await page.getTextContent();
-  const styles = content.styles as Record<string, { vertical?: boolean }>;
-  const items = content.items
-    .filter((i): i is typeof i & TextItemLike & { fontName: string } => 'str' in i && 'transform' in i)
-    .map((i) => ({ str: i.str, transform: i.transform, width: i.width, height: i.height, hasEOL: i.hasEOL, vertical: !!styles[i.fontName]?.vertical }));
-  return { items, transform: viewport.transform, width: viewport.width, height: viewport.height };
 }
 
 export default function RedactTool({ tool, initialFiles }: ToolProps) {
@@ -66,7 +57,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [found, setFound] = useState<{ query: string; boxes: Omit<RedactionBox, 'id' | 'source'>[] } | null>(null);
+  const [found, setFound] = useState<{ query: string; matches: number; boxes: Omit<RedactionBox, 'id' | 'source'>[] } | null>(null);
   const [terms, setTerms] = useState<string[]>([]);
   const [fill, setFill] = useState<'#000000' | '#ffffff'>('#000000');
   const [dpi, setDpi] = useState(200);
@@ -166,15 +157,18 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const search = async () => {
     const doc = entry ? await getDocumentProxy(entry.id) : undefined;
     if (!doc || !query.trim() || searching) return;
-    // The field is read-only while searching, so results always match the query shown.
+    // The search can't be changed while it runs, so results always match the query shown.
     setSearching(true);
     try {
+      const find = textFinder(query, { caseSensitive, wholeWord });
       const results: Omit<RedactionBox, 'id' | 'source'>[] = [];
+      let count = 0;
       for (let i = 0; i < doc.numPages; i++) {
-        const { items, transform } = await pageTextItems(doc, i);
-        for (const b of findTextBoxes(items, query, transform, { caseSensitive, wholeWord })) results.push({ page: i, ...b });
+        const [matches = []] = await findOnPage(await doc.getPage(i + 1), OPS, [find]);
+        count += matches.length;
+        for (const area of matches.flat()) results.push({ page: i, ...area });
       }
-      setFound({ query: query.trim(), boxes: results });
+      setFound({ query: query.trim(), matches: count, boxes: results });
     } finally {
       setSearching(false);
     }
@@ -211,7 +205,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
         }
         const blob = await canvasToBlob(canvas, 'image/jpeg', 0.9);
         releaseCanvas(canvas);
-        const textItems = keepText ? partitionTextItems((await pageTextItems(doc, index)).items, pageBoxList, vp.transform, vp.height).keep : [];
+        const textItems = keepText ? partitionTextItems(await pageTextItems(pdfPage), pageBoxList, vp.transform, vp.height).keep : [];
         pdfPage.cleanup();
         inputs.push({ pageIndex: index, image: { kind: 'jpeg', bytes: new Uint8Array(await blob.arrayBuffer()) }, width: vp.width, height: vp.height, textItems });
       }
@@ -224,21 +218,21 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
       const termsOnOtherPages: Verification['termsOnOtherPages'] = [];
       try {
         for (const index of redactedPages) {
-          const { items, transform } = await pageTextItems(out, index);
+          const outPage = await out.getPage(index + 1);
+          const { transform } = outPage.getViewport({ scale: 1 });
           const pageBoxList = boxes.filter((b) => b.page === index);
-          for (const item of items) {
+          for (const item of await pageTextItems(outPage)) {
             if (item.str.trim() && pageBoxList.some((b) => boxIntersects(textItemGeometry(item, transform).bbox, b, 0))) leaks++;
           }
         }
-        for (const term of terms) {
-          const pages: number[] = [];
-          for (let i = 0; i < out.numPages; i++) {
-            const { items, transform } = await pageTextItems(out, i);
-            // Same matching as the search (also across text items), so nothing slips through.
-            if (pageTextContains(items, term, transform, { caseSensitive, wholeWord: false })) pages.push(i);
-          }
-          if (pages.length) termsOnOtherPages.push({ term, pages });
+        // Same matching as the search (also across text items), so nothing slips through.
+        const finders = terms.map((term) => textFinder(term, { caseSensitive, wholeWord: false }));
+        const pages = terms.map((): number[] => []);
+        for (let i = 0; i < out.numPages && terms.length > 0; i++) {
+          const matches = await findOnPage(await out.getPage(i + 1), OPS, finders);
+          matches.forEach((list, k) => list.length > 0 && pages[k]!.push(i));
         }
+        terms.forEach((term, k) => pages[k]!.length > 0 && termsOnOtherPages.push({ term, pages: pages[k]! }));
       } finally {
         await destroyPdfDocument(out);
       }
@@ -278,14 +272,14 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
               </div>
             </Field>
             <div className="flex gap-4">
-              <Checkbox label="Match case" checked={caseSensitive} onChange={setCaseSensitive} />
-              <Checkbox label="Whole words" checked={wholeWord} onChange={setWholeWord} />
+              <Checkbox label="Match case" checked={caseSensitive} disabled={searching} onChange={(on) => { setCaseSensitive(on); setFound(null); }} />
+              <Checkbox label="Whole words" checked={wholeWord} disabled={searching} onChange={(on) => { setWholeWord(on); setFound(null); }} />
             </div>
             {searching ? <p className="flex items-center gap-2 text-xs text-fg-muted"><Spinner size={12} /> Searching all pages…</p> : null}
             {found ? (
               found.boxes.length ? (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm" data-testid="search-results">
-                  <span>{pluralize(found.boxes.length, 'match', 'matches')} on {pluralize(new Set(found.boxes.map((b) => b.page)).size, 'page')}</span>
+                  <span>{pluralize(found.matches, 'match', 'matches')} on {pluralize(new Set(found.boxes.map((b) => b.page)).size, 'page')}</span>
                   <Button size="sm" variant="primary" onClick={addFound}>Mark all</Button>
                 </div>
               ) : (

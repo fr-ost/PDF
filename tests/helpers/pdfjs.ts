@@ -2,6 +2,9 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { createCanvas } from '@napi-rs/canvas';
 import { resolve } from 'node:path';
+import { findOnPage } from '../../src/pdf/pageSearch';
+import type { Area } from '../../src/pdf/redaction';
+import { textFinder, type SearchOptions } from '../../src/pdf/textSearch';
 
 const root = resolve(import.meta.dirname, '../../node_modules/pdfjs-dist');
 
@@ -26,6 +29,14 @@ export async function extractText(bytes: Uint8Array, password?: string): Promise
   }
   await doc.loadingTask.destroy();
   return out;
+}
+
+/** Searches a page as the Redact tool does: the areas of each match, in points from the top left. */
+export async function findInPdf(bytes: Uint8Array, query: string, options: Partial<SearchOptions> = {}, pageNumber = 1): Promise<Area[][]> {
+  const doc = await openWithPdfjs(bytes);
+  const [matches] = await findOnPage(await doc.getPage(pageNumber), pdfjs.OPS, [textFinder(query, { caseSensitive: false, wholeWord: false, ...options })]);
+  await doc.loadingTask.destroy();
+  return matches!;
 }
 
 export async function pageInfo(bytes: Uint8Array): Promise<{ width: number; height: number; rotation: number }[]> {
