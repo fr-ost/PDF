@@ -1,5 +1,6 @@
 import { unzipSync } from 'fflate';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test, waitForPages } from './fixtures';
+import { fileWith, marksIn } from '../helpers/bookmarks';
 import { makeTextPdf } from '../helpers/fixtures';
 import { extractText, pageInfo } from '../helpers/pdfjs';
 import { protectPdf } from '../../src/pdf/engines/security';
@@ -20,6 +21,21 @@ test.describe('organize tools', () => {
     expect(text).toHaveLength(3);
     expect(text[0]).toContain('Second 1');
     expect(text[2]).toContain('First 2');
+    expectNoErrors(errors);
+  });
+
+  test('merged files keep their bookmarks, below one for each file if wanted', async ({ app, errors }) => {
+    const files = [pdfFile('Report 2025.pdf', await fileWith(2, [['Intro', 0], ['Results', 1]])), pdfFile('Zusatz für Žofie.PDF', await fileWith(1, []))];
+    const perFile = app.getByRole('checkbox', { name: 'Add a bookmark for each file' });
+    await openTool(app, 'merge');
+    await addFiles(app, files);
+    await expect(perFile).not.toBeChecked();
+    await runPrimary(app);
+    expect(await marksIn((await downloadResult(app)).bytes)).toEqual([['Intro', 0], ['Results', 1]]);
+    await app.getByRole('button', { name: 'Back to options' }).click();
+    await perFile.check();
+    await runPrimary(app);
+    expect(await marksIn((await downloadResult(app)).bytes)).toEqual([['Report 2025', 0, [['Intro', 0], ['Results', 1]]], ['Zusatz für Žofie', 2]]);
     expectNoErrors(errors);
   });
 

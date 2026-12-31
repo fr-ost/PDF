@@ -52,7 +52,7 @@ function editing(): EditSession {
 
 export const workerMethods = {
   assembleInPlace: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleInPlace(a.sources, a.plan, engineFiles, r),
-  assembleNew: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleNew(a.sources, a.plan, engineFiles, r),
+  assembleNew: ({ sources, plan, ...options }: { sources: PdfSource[]; plan: PagePlanItem[]; titles?: string[] | undefined }, r: ProgressFn) => assembleNew(sources, plan, engineFiles, r, options),
   split: (a: { source: PdfSource; groups: number[][]; names: string[] }, r: ProgressFn) => splitDocument(a.source, a.groups, a.names, engineFiles, r),
   imagesToPdf: (a: { images: RawImageInput[]; options: ImagesToPdfOptions }, r: ProgressFn) => embedImagesToPdf(a.images, a.options, r),
   rasterToPdf: (a: { pages: RasterPage[] }, r: ProgressFn) => rasterPagesToPdf(a.pages, r),

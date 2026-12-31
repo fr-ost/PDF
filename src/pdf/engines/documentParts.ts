@@ -1,5 +1,5 @@
-/** Document-level parts that pages depend on: layer visibility and page labels. */
-import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
+/** Document-level parts that go along with pages: layer visibility, page labels and attached files. */
+import { PDFArray, PDFDict, PDFHexString, PDFName, PDFNumber, PDFObjectCopier, PDFString, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 
 const N = (name: string): PDFName => PDFName.of(name);
 
@@ -79,19 +79,10 @@ export function renumberPageLabels(pages: LabelledPage[]): (target: PDFDocument)
   for (const { doc } of pages) {
     if (ranges.has(doc)) continue;
     const list: [number, PDFDict][] = [];
-    const seen = new Set<PDFObject>();
-    const walk = (node: PDFObject | undefined) => {
-      if (!(node instanceof PDFDict) || seen.has(node)) return;
-      seen.add(node);
-      const nums = array(node, 'Nums');
-      for (let i = 0; i + 1 < nums.length; i += 2) {
-        const at = nums[i];
-        const label = nums[i + 1] instanceof PDFRef ? doc.context.lookup(nums[i + 1] as PDFRef) : nums[i + 1];
-        if (at instanceof PDFNumber && label instanceof PDFDict) list.push([at.asNumber(), label]);
-      }
-      for (const kid of array(node, 'Kids')) walk(kid instanceof PDFRef ? doc.context.lookup(kid) : kid);
-    };
-    walk(doc.catalog.lookup(KEY));
+    for (const [at, value] of treeEntries(doc.catalog.lookup(KEY), 'Nums')) {
+      const label = doc.context.lookup(value);
+      if (at instanceof PDFNumber && label instanceof PDFDict) list.push([at.asNumber(), label]);
+    }
     ranges.set(doc, list.sort((a, b) => a[0] - b[0]));
   }
   if ([...ranges.values()].every((r) => r.length === 0)) return () => undefined;
@@ -116,4 +107,45 @@ export function renumberPageLabels(pages: LabelledPage[]): (target: PDFDocument)
     });
     target.catalog.set(KEY, ctx.obj({ Nums: nums }));
   };
+}
+
+/** The entries of a tree of names or numbers, in their order. Trees of damaged files can contain themselves. */
+export function* treeEntries(root: PDFObject | undefined, key: 'Names' | 'Nums'): Generator<[PDFObject, PDFObject]> {
+  const seen = new Set<PDFObject>();
+  const open = [root];
+  while (open.length) {
+    const node = open.pop();
+    if (!(node instanceof PDFDict) || seen.has(node)) continue;
+    seen.add(node);
+    const pairs = node.lookup(N(key));
+    if (pairs instanceof PDFArray) for (let i = 0; i + 1 < pairs.size(); i += 2) yield [pairs.lookup(i)!, pairs.get(i + 1)];
+    const kids = node.lookup(N('Kids'));
+    if (kids instanceof PDFArray) open.push(...kids.asArray().map((_, i) => kids.lookup(i)).reverse());
+  }
+}
+
+/** Adds the files attached to a document to those of another one. */
+export function carryAttachments(source: PDFDocument, target: PDFDocument): void {
+  const attached = (doc: PDFDocument): [string, PDFObject][] => {
+    const names = doc.catalog.lookup(N('Names'));
+    const tree = names instanceof PDFDict ? names.lookup(N('EmbeddedFiles')) : undefined;
+    return [...treeEntries(tree, 'Names')].flatMap(([name, file]) => (name instanceof PDFString || name instanceof PDFHexString ? [[name.decodeText(), file]] : []));
+  };
+  const added = attached(source);
+  if (!added.length) return;
+  const { catalog, context } = target;
+  const copier = PDFObjectCopier.for(source.context, context);
+  const files = new Map(attached(target));
+  for (const [name, file] of added) {
+    // Only the name in this list has to be another one. The file itself keeps its name.
+    let free = name;
+    for (let n = 2; files.has(free); n++) free = `${name} (${n})`;
+    files.set(free, copier.copy(file));
+  }
+  // Readers look names up by their bytes, so the list has to be in this order.
+  const list = [...files].map(([name, file]) => ({ name: PDFHexString.fromText(name), file })).sort((a, b) => (a.name.asString() < b.name.asString() ? -1 : 1));
+  const existing = catalog.lookup(N('Names'));
+  const names = existing instanceof PDFDict ? existing : context.obj({});
+  names.set(N('EmbeddedFiles'), context.obj({ Names: list.flatMap(({ name, file }) => [name, file]) }));
+  if (names !== existing) catalog.set(N('Names'), names);
 }

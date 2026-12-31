@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ArrowDownAZ } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
@@ -7,6 +8,7 @@ import { ResultPanel } from '../../components/tool/TaskPanels';
 import { OutputNameField, recordHistory, toSource, useOutputName, useToolFiles } from '../../components/tool/helpers';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Feedback';
+import { Checkbox } from '../../components/ui/Form';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
@@ -19,12 +21,13 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
   const ready = files.ready;
   const totalPages = ready.reduce((n, e) => n + (e.pageCount ?? 0), 0);
   const name = useOutputName(files, ready[0] ? `${baseName(ready[0].name)}-merged` : 'merged');
+  const [marksFiles, setMarksFiles] = useState(false);
 
   const merge = () =>
     task.run(async ({ signal, progress }) => {
       const sources = await Promise.all(ready.map(toSource));
       const plan = ready.flatMap((entry, source) => Array.from({ length: entry.pageCount ?? 0 }, (_, page) => ({ source, page })));
-      const bytes = await runInWorker('assembleNew', { sources, plan }, { signal, onProgress: progress });
+      const bytes = await runInWorker('assembleNew', { sources, plan, titles: marksFiles ? ready.map((entry) => entry.name.replace(/\.pdf$/i, '')) : undefined }, { signal, onProgress: progress });
       const outputs = [makeOutput(`${name.value}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
       recordHistory(tool, ready, outputs);
       return outputs;
@@ -43,7 +46,8 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
       options={
         <>
           <OutputNameField id="merge-name" name={name} />
-          <Alert tone="info">Pages keep their original size and orientation, and form fields can still be filled in. Bookmarks are not carried over.</Alert>
+          <Checkbox checked={marksFiles} onChange={setMarksFiles} label="Add a bookmark for each file" description="Named after the file, above its bookmarks." />
+          <Alert tone="info">Pages keep their original size and orientation. Bookmarks are kept, and form fields can still be filled in.</Alert>
         </>
       }
     >

@@ -21,6 +21,7 @@
  */
 import { PDFArray, PDFDict, PDFHexString, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
 import { inherited, lineOf } from '../forms/fields';
+import { treeEntries } from './documentParts';
 
 const N = {
   Type: PDFName.of('Type'),
@@ -110,21 +111,10 @@ export function destinationResolver(doc: PDFDocument): DestinationResolver {
     const dests = doc.catalog.lookup(PDFName.of('Dests'));
     if (dests instanceof PDFDict) for (const [name, value] of dests.entries()) found.set(text(name)!, value);
     const names = doc.catalog.lookup(PDFName.of('Names'));
-    const seen = new Set<PDFObject>();
-    const walk = (node: PDFObject | undefined): void => {
-      if (!(node instanceof PDFDict) || seen.has(node)) return;
-      seen.add(node);
-      const pairs = node.lookup(PDFName.of('Names'));
-      if (pairs instanceof PDFArray) {
-        for (let i = 0; i + 1 < pairs.size(); i += 2) {
-          const key = text(pairs.lookup(i)!);
-          if (key !== undefined && !found.has(key)) found.set(key, pairs.get(i + 1));
-        }
-      }
-      const kids = node.lookup(N.Kids);
-      if (kids instanceof PDFArray) for (let i = 0; i < kids.size(); i++) walk(kids.lookup(i));
-    };
-    if (names instanceof PDFDict) walk(names.lookup(PDFName.of('Dests')));
+    for (const [name, value] of treeEntries(names instanceof PDFDict ? names.lookup(PDFName.of('Dests')) : undefined, 'Names')) {
+      const key = text(name);
+      if (key !== undefined && !found.has(key)) found.set(key, value);
+    }
     return found;
   };
   return (dest) => {
@@ -137,6 +127,20 @@ export function destinationResolver(doc: PDFDocument): DestinationResolver {
     if (value instanceof PDFDict) value = value.lookup(N.D);
     return value instanceof PDFArray ? value : undefined;
   };
+}
+
+/** All bookmarks of a document. Lists in damaged files can lead back to themselves. */
+export function eachBookmark(doc: PDFDocument, visit: (item: PDFDict) => void): void {
+  const root = doc.catalog.lookup(N.Outlines);
+  const seen = new Set<PDFObject>();
+  const parents = root instanceof PDFDict ? [root] : [];
+  for (const parent of parents) {
+    for (let item = parent.lookup(N.First); item instanceof PDFDict && !seen.has(item); item = item.lookup(N.Next)) {
+      seen.add(item);
+      visit(item);
+      parents.push(item);
+    }
+  }
 }
 
 /** Page targeted by a destination or a GoTo action. */

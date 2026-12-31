@@ -10,8 +10,10 @@
  *    reordering, rotation and deletion. Pages from other sources are copied
  *    in. Removed pages are pruned from the file completely.
  *  - `assembleNew` builds a fresh document from copied pages. Used for split
- *    parts and extracted pages, which should not inherit the whole source
- *    document's outline or forms.
+ *    parts, extracted pages and merged files.
+ *
+ * Fields, bookmarks and layers of copied pages come along (see carryForm,
+ * carryBookmarks and documentParts).
  */
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, degrees, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
@@ -20,12 +22,13 @@ import { drawAnswers } from '../forms/fill';
 import { BundledFonts } from '../text/bundledFonts';
 import { FontStore } from '../text/content';
 import type { EngineFiles } from '../text/session';
+import { addBookmarks, carryBookmarks, pageBookmark } from './carryBookmarks';
 import { CarriedForm, carriedWidget, fieldNames, hasFields } from './carryForm';
 import { normalizeRotation, pageRotation } from './geometry';
 import { inheritAuthorRestrictions, loadPdf, savePdf, type PdfSource } from './load';
 import { emptyPage, repeatPage, setPageOrder } from './pageTree';
-import { destinationResolver, pruneDocument, type DestinationResolver } from './prune';
-import { carryLayers, renumberPageLabels, type LabelledPage } from './documentParts';
+import { destinationResolver, eachBookmark, pruneDocument, type DestinationResolver } from './prune';
+import { carryAttachments, carryLayers, renumberPageLabels, type LabelledPage } from './documentParts';
 
 export interface PagePlanItem {
   /** Index into the sources array. */
@@ -302,6 +305,62 @@ function relinkCopiedPages(pages: PDFPage[], sourceIndices: number[], replyTarge
   }
 }
 
+/**
+ * Brings along what belongs to the files themselves: bookmarks, and attached
+ * files where all pages come. With titles, the bookmarks go below one for each
+ * file. The target can be one of the files, which has its own already.
+ */
+function bringDocumentParts(target: PDFDocument, plan: PagePlanItem[], docs: Map<number, PDFDocument>, pages: PDFPage[], titles?: readonly string[]): void {
+  const bookmarks = [...docs].flatMap(([index, doc]) => {
+    if (doc === target) return [];
+    const shown = new Map<PDFRef, PDFPage>();
+    plan.forEach(({ source, page, isBlank }, place) => {
+      if (source !== index || isBlank) return;
+      const { ref } = doc.getPage(page);
+      if (!shown.has(ref)) shown.set(ref, pages[place]!);
+    });
+    const isWhole = doc.getPages().every(({ ref }) => shown.has(ref));
+    if (isWhole) carryAttachments(doc, target);
+    const own = carryBookmarks(doc, target, shown, isWhole);
+    const [title, [first]] = [titles?.[index], shown.values()];
+    return title === undefined || !first ? own : [pageBookmark(title, first, own)];
+  });
+  addBookmarks(target, bookmarks);
+}
+
+/**
+ * Prepares a document whose pages will move: destinations that give a page by
+ * its number get the page itself. Returns what makes a document that opens at
+ * its first page do so again.
+ */
+function pinDestinations(doc: PDFDocument): () => void {
+  const pages = doc.getPages();
+  const resolve = destinationResolver(doc);
+  const pin = (dest: PDFObject | undefined): PDFArray | undefined => {
+    const list = resolve(dest);
+    const number = list?.get(0);
+    if (number instanceof PDFNumber) list!.set(0, pages[number.asNumber()]?.ref ?? PDFNull);
+    return list;
+  };
+  const pinIn = (dict: PDFDict): void => {
+    pin(dict.lookup(K.Dest));
+    const action = dict.lookup(K.A);
+    if (action instanceof PDFDict && action.get(K.S) === K.GoTo) pin(action.lookup(K.D));
+  };
+  for (const page of pages) {
+    const annots = page.node.lookup(K.Annots);
+    if (annots instanceof PDFArray) for (let i = 0; i < annots.size(); i++) {
+      const annot = annots.lookup(i);
+      if (annot instanceof PDFDict) pinIn(annot);
+    }
+  }
+  eachBookmark(doc, pinIn);
+  const open = doc.catalog.lookup(PDFName.of('OpenAction'));
+  const start = pin(open instanceof PDFDict ? (open.get(K.S) === K.GoTo ? open.lookup(K.D) : undefined) : open);
+  if (!start || start.get(0) !== pages[0]!.ref) return () => undefined;
+  return () => start.set(0, doc.getPage(0).ref);
+}
+
 export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[], files: EngineFiles, progress: ProgressFn = noop): Promise<Uint8Array> {
   const used = new Set(plan.map((p) => p.source));
   const docs = await loadSources(sources, used, progress);
@@ -316,10 +375,13 @@ export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[]
 
   progress(0.5, 'Arranging pages');
   await drawForms(docs, plan, files, base);
+  const setStart = pinDestinations(base);
   const pages = await collectPages(base, plan, docs, baseIndex, true);
   setPageOrder(base, pages.map((p) => p.ref));
   plan.forEach((item, idx) => applyRotation(pages[idx]!, item.rotate));
+  setStart();
   setLabels(base);
+  bringDocumentParts(base, plan, docs, pages);
   // Pages imported from restricted files bring their restrictions along.
   inheritAuthorRestrictions(base, docs.values());
 
@@ -347,26 +409,34 @@ async function drawForms(docs: Map<number, PDFDocument>, plan: PagePlanItem[], f
   }
 }
 
-/** Builds a new document from sources that are loaded, and whose forms are drawn. `keepsFields`: whether they can still be filled in. */
-export async function assembleNewFromDocs(docs: Map<number, PDFDocument>, plan: PagePlanItem[], keepsFields = true): Promise<PDFDocument> {
+export interface NewDocumentOptions {
+  /** The pages are only looked at: fields and bookmarks can stay behind. */
+  isPreview?: boolean;
+  /** What each file is called. Adds a bookmark for each, above its own ones. */
+  titles?: readonly string[] | undefined;
+}
+
+/** Builds a new document from sources that are loaded, and whose forms are drawn. */
+export async function assembleNewFromDocs(docs: Map<number, PDFDocument>, plan: PagePlanItem[], { isPreview = false, titles }: NewDocumentOptions = {}): Promise<PDFDocument> {
   const target = await PDFDocument.create({ updateMetadata: false });
   inheritAuthorRestrictions(target, new Set(plan.map((item) => docs.get(item.source)!)));
-  const pages = await collectPages(target, plan, docs, undefined, keepsFields);
+  const pages = await collectPages(target, plan, docs, undefined, !isPreview);
   plan.forEach((item, idx) => {
     target.addPage(pages[idx]!);
     applyRotation(pages[idx]!, item.rotate);
   });
+  if (!isPreview) bringDocumentParts(target, plan, docs, pages, titles);
   pruneDocument(target);
   return target;
 }
 
-export async function assembleNew(sources: PdfSource[], plan: PagePlanItem[], files: EngineFiles, progress: ProgressFn = noop): Promise<Uint8Array> {
+export async function assembleNew(sources: PdfSource[], plan: PagePlanItem[], files: EngineFiles, progress: ProgressFn = noop, options?: NewDocumentOptions): Promise<Uint8Array> {
   const used = new Set(plan.map((p) => p.source));
   const docs = await loadSources(sources, used, progress);
   validatePlan(plan, docs, sources);
   progress(0.5, 'Combining pages');
   await drawForms(docs, plan, files);
-  const target = await assembleNewFromDocs(docs, plan);
+  const target = await assembleNewFromDocs(docs, plan, options);
   progress(0.85, 'Saving');
   const out = await savePdf(target);
   progress(1);
