@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeError, PdfToolError } from '../pdf/errors';
 import { loadDocument, releaseDocument } from '../pdf/renderers/documents';
-import { screenFiles, type FileKind, type Rejection, LARGE_FILE_BYTES } from '../services/file-service/files';
+import { screenFiles, type FileKind, type Rejection, LARGE_FILE_BYTES, MAX_FILES } from '../services/file-service/files';
 
 export interface FileEntry {
   id: string;
@@ -110,11 +110,10 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
     [update],
   );
 
-  const add = useCallback(
+  const take = useCallback(
     async (files: File[]) => {
-      if (files.length === 0) return;
-      const limit = multiple ? Math.max(0, (max ?? 200) - entriesRef.current.length) : 1;
-      const { accepted, rejected } = await screenFiles(multiple ? files : files.slice(0, 1), accept, limit);
+      const limit = multiple ? (max ?? MAX_FILES) : 1;
+      const { accepted, rejected } = await screenFiles(files, accept, limit, multiple ? limit - entriesRef.current.length : 1);
       setRejections(rejected);
       if (accepted.length === 0) return;
       const created: FileEntry[] = accepted.map(({ file, kind }) => ({
@@ -140,6 +139,17 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
       created.forEach((entry) => void inspect(entry));
     },
     [accept, inspect, max, multiple],
+  );
+
+  // One batch after the other: each has to know how much room the last one left.
+  const lastBatch = useRef(Promise.resolve());
+  const add = useCallback(
+    (files: File[]): Promise<void> => {
+      if (files.length === 0) return Promise.resolve();
+      const run = () => take(files);
+      return (lastBatch.current = lastBatch.current.then(run, run));
+    },
+    [take],
   );
 
   const unlock = useCallback(

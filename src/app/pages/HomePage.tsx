@@ -8,7 +8,7 @@ import { TextInput } from '../../components/ui/Form';
 import { Alert, Kbd } from '../../components/ui/Feedback';
 import { detectKind } from '../../services/file-service/files';
 import { handOffFiles, navigate, routeHref, type Category } from '../router';
-import { pluralize } from '../../utils/format';
+import { pluralize, quoteNames } from '../../utils/format';
 import { cn } from '../../utils/cn';
 import { ToolCard, trackSpotlight } from './ToolCard';
 import { isMac, openCommandPalette } from '../shell/CommandPalette';
@@ -83,7 +83,7 @@ function FeaturedAi() {
 export function HomePage() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [chooser, setChooser] = useState<{ files: File[]; tools: ToolDefinition[]; title: string } | null>(null);
+  const [chooser, setChooser] = useState<{ files: File[]; tools: ToolDefinition[]; title: string; note?: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -108,15 +108,18 @@ export function HomePage() {
       return;
     }
     if (images.length > 0 && pdfs.length === 0) {
-      openTool(TOOLS.find((t) => t.id === 'images-to-pdf')!, images);
+      // All of them: the tool says which ones are not images.
+      openTool(TOOLS.find((t) => t.id === 'images-to-pdf')!, files);
       return;
     }
+    const others = files.filter((_, i) => kinds[i] !== 'pdf').map((f) => f.name);
+    const note = others.length ? { note: `${quoteNames(others)} ${others.length === 1 ? 'is not a PDF and is' : 'are not PDFs and are'} left out.` } : {};
     if (pdfs.length > 1) {
       const ids = ['merge', 'organize'];
-      setChooser({ files: pdfs, title: `What would you like to do with ${pluralize(pdfs.length, 'PDF')}?`, tools: ids.map((id) => TOOLS.find((t) => t.id === id)!) });
+      setChooser({ files: pdfs, title: `What would you like to do with ${pluralize(pdfs.length, 'PDF')}?`, tools: ids.map((id) => TOOLS.find((t) => t.id === id)!), ...note });
       return;
     }
-    setChooser({ files: pdfs, title: `What would you like to do with “${pdfs[0]!.name}”?`, tools: TOOLS.filter((t) => t.accepts === 'pdf') });
+    setChooser({ files: pdfs, title: `What would you like to do with “${pdfs[0]!.name}”?`, tools: TOOLS.filter((t) => t.accepts === 'pdf'), ...note });
   };
 
   const visibleCategories = filter === 'all' ? CATEGORIES : [filter];
@@ -237,7 +240,7 @@ export function HomePage() {
         )}
       </div>
 
-      <Dialog open={!!chooser} onClose={() => setChooser(null)} title={chooser?.title ?? ''} size="lg">
+      <Dialog open={!!chooser} onClose={() => setChooser(null)} title={chooser?.title ?? ''} description={chooser?.note} size="lg">
         <div className="grid gap-2 pb-2 sm:grid-cols-2">
           {chooser?.tools.map((t) => {
             const Icon = t.icon;

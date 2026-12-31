@@ -1,5 +1,5 @@
 import { addFiles, expect, openTool, pdfFile, test, waitForPages } from './fixtures';
-import { makeTextPdf } from '../helpers/fixtures';
+import { makePng, makeTextPdf } from '../helpers/fixtures';
 import { TOOLS } from '../../src/features/registry';
 
 async function dropFiles(page: import('@playwright/test').Page, selector: string, files: { name: string; type: string; bytes: number[] }[]) {
@@ -95,6 +95,34 @@ test.describe('file handling and errors', () => {
     await expect(app.getByText('What would you like to do with “q.pdf”?')).toBeVisible();
     await app.getByTestId('choose-compress').click();
     await expect(app.locator('h1')).toHaveText('Compress PDF');
+  });
+
+  test('a tool for one file takes the first PDF that was dropped and names the other files', async ({ app }) => {
+    await openTool(app, 'split');
+    await dropFiles(app, '[data-testid=dropzone]', [
+      { name: 'photo.png', type: 'image/png', bytes: Array.from(makePng(20, 20, (ctx) => ctx.fillRect(0, 0, 9, 9))) },
+      { name: 'first.pdf', type: 'application/pdf', bytes: Array.from(await makeTextPdf({ pages: 3 })) },
+      { name: 'second.pdf', type: 'application/pdf', bytes: Array.from(await makeTextPdf({ pages: 1 })) },
+    ]);
+    await waitForPages(app, 3);
+    const notice = app.getByRole('status').filter({ hasText: '2 files were not added' });
+    await expect(notice).toContainText('photo.png: This tool needs a PDF file.');
+    await expect(notice).toContainText('second.pdf: This tool takes one file at a time.');
+  });
+
+  test('the home screen names the files it leaves out', async ({ app }) => {
+    const photo = { name: 'photo.png', type: 'image/png', bytes: Array.from(makePng(20, 20, (ctx) => ctx.fillRect(0, 0, 9, 9))) };
+    const notes = { name: 'notes.txt', type: 'text/plain', bytes: [104, 105] };
+    await dropFiles(app, '[data-testid=dropzone]', [photo, { name: 'report.pdf', type: 'application/pdf', bytes: Array.from(await makeTextPdf({ pages: 1 })) }, notes]);
+    const chooser = app.getByRole('dialog');
+    await expect(chooser).toContainText('What would you like to do with “report.pdf”?');
+    await expect(chooser).toContainText('“photo.png” and “notes.txt” are not PDFs and are left out.');
+    await app.keyboard.press('Escape');
+    // Without a PDF among them, the images go straight to their tool.
+    await dropFiles(app, '[data-testid=dropzone]', [photo, notes]);
+    await expect(app.locator('h1')).toHaveText('Images to PDF');
+    await expect(app.getByTestId('file-tile')).toHaveCount(1);
+    await expect(app.getByText('“notes.txt” was not added')).toBeVisible();
   });
 });
 

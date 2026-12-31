@@ -31,12 +31,16 @@ export const ACCEPT_ATTR: Record<FileKind, string> = {
   image: 'image/jpeg,image/png,image/webp,image/gif,image/bmp,image/avif,.jpg,.jpeg,.png,.webp,.gif,.bmp,.avif',
 };
 
-export async function screenFiles(files: File[], accept: FileKind[], limit = MAX_FILES): Promise<{ accepted: { file: File; kind: FileKind }[]; rejected: Rejection[] }> {
+/**
+ * Sorts out the files a tool can use; every other file gets a reason.
+ * The tool takes `max` files altogether, `room` of them now.
+ */
+export async function screenFiles(files: File[], accept: FileKind[], max = MAX_FILES, room = max): Promise<{ accepted: { file: File; kind: FileKind }[]; rejected: Rejection[] }> {
   const accepted: { file: File; kind: FileKind }[] = [];
   const rejected: Rejection[] = [];
   for (const file of files) {
-    if (accepted.length >= limit) {
-      rejected.push({ name: file.name, reason: `Only ${limit} file${limit === 1 ? '' : 's'} can be added here.` });
+    if (accepted.length >= room) {
+      rejected.push({ name: file.name, reason: `This tool takes ${max === 1 ? 'one file' : `up to ${max} files`} at a time.` });
       continue;
     }
     if (file.size === 0) {

@@ -167,6 +167,7 @@ export function ToolShell({
                 {r.reason}
               </li>
             ))}
+            {files.rejections.length > 5 ? <li>And {files.rejections.length - 5} more.</li> : null}
           </ul>
         </Alert>
       ) : null}
