@@ -204,6 +204,8 @@ test.describe('while a job runs', () => {
     await app.getByTestId('floating-action').getByRole('button').click();
     await expect(app.getByTestId('task-progress')).toBeInViewport({ ratio: 1 });
     await expect(app.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+    // Its text is above the pages of the document, so nothing may shine through.
+    await expect(app.getByTestId('floating-action')).toHaveCSS('background-color', /^rgb\(/);
     expectNoErrors(errors);
   });
 

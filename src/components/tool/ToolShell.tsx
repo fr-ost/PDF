@@ -167,7 +167,7 @@ export function ToolShell({
   // Each step of the work replaces the one before it, often together with the focused button.
   const step = showResult ? 'result' : !hasFiles ? 'empty' : unreadable ? 'unreadable' : task.status;
   const viewRef = useRef<HTMLDivElement>(null);
-  const floatingRef = useRef<HTMLDivElement>(null);
+  const floatingRef = useRef<HTMLElement>(null);
   useFocusOnStep(step, (before) => (before === 'empty' ? null : (floatingRef.current ?? footerRef.current)) ?? viewRef.current);
 
   // A finished result has its own guard (see ResultPanel).
@@ -249,7 +249,7 @@ export function ToolShell({
       {floating
         ? createPortal(
             // Below lg the options panel comes after the workspace; keep the action within reach.
-            <div ref={floatingRef} tabIndex={-1} role="group" aria-label={task.status === 'running' ? 'Progress' : tool.name} className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 outline-none lg:hidden" data-testid="floating-action">
+            <section ref={floatingRef} tabIndex={-1} aria-label={task.status === 'running' ? 'Progress' : tool.name} className="fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line bg-surface px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 outline-none lg:hidden" data-testid="floating-action">
               {progress}
               {primary && task.status !== 'running' ? (
                 <>
@@ -259,7 +259,7 @@ export function ToolShell({
                   </Button>
                 </>
               ) : null}
-            </div>,
+            </section>,
             document.body,
           )
         : null}

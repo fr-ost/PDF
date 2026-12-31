@@ -77,7 +77,7 @@ export function PasswordNote({ tool, files }: { tool: ToolDefinition; files: Fil
   return (
     <p className="flex items-start gap-2 text-[12.5px] text-fg-muted">
       <LockOpen size={14} className="mt-0.5 shrink-0" aria-hidden />
-      <span>New files will have no password. Protect PDF can add one.</span>
+      <span className="text-balance">New files will have no password. Protect PDF can add one.</span>
     </p>
   );
 }
