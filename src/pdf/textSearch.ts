@@ -105,3 +105,14 @@ export function textFinder(query: string, options: SearchOptions): TextFinder {
     return Array.from(folded.text.matchAll(pattern), ({ 0: match, index }) => ({ start: folded.origin(index).start, end: folded.origin(index + match.length - 1).end }));
   };
 }
+
+/** An address as people write it: with spaces and accents instead of codes. */
+export function readableAddress(address: string): string {
+  return address.replace(/\+/g, ' ').replace(/(?:%[0-9a-f]{2})+/gi, (codes) => {
+    try {
+      return decodeURIComponent(codes);
+    } catch {
+      return codes;
+    }
+  });
+}

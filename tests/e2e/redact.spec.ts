@@ -23,6 +23,16 @@ async function search(app: Page, word: string, result: string): Promise<void> {
   await expect(app.getByTestId('search-results')).toContainText(result);
 }
 
+/** Removes the only box on the second page again. */
+async function unmarkSecondPage(app: Page): Promise<void> {
+  await app.getByRole('button', { name: 'Next page' }).click();
+  await expect(app.getByText('Page 2 of 2')).toBeVisible();
+  await app.getByRole('button', { name: 'Select and move boxes' }).click();
+  await app.getByTestId('redaction-box').click();
+  await app.keyboard.press('Delete');
+  await expect(app.getByTestId('redaction-box')).toHaveCount(0);
+}
+
 async function redact(app: Page): Promise<void> {
   await runPrimary(app);
   await app.getByRole('dialog').getByRole('button', { name: 'Redact' }).click();
@@ -72,5 +82,59 @@ test.describe('searching for text to redact', () => {
     await search(app, 'Smith', '2 matches on 2 pages');
     await app.getByLabel('Whole words').check();
     await expect(app.getByTestId('search-results')).toHaveCount(0);
+  });
+});
+
+test.describe('checking the redacted file', () => {
+  test('a name that is still in a form field is reported with its page', async ({ app }) => {
+    const { doc } = await letter('Contact: Jane Roe', 'Name:');
+    const field = doc.getForm().createTextField('name');
+    field.setText('Jane Roe');
+    field.addToPage(doc.getPage(1), { x: 80, y: 192, width: 200, height: 24 });
+    await openForRedaction(app, doc);
+    await search(app, 'Jane Roe', '2 matches on 2 pages');
+    await app.getByRole('button', { name: 'Mark all' }).click();
+    await unmarkSecondPage(app);
+    await redact(app);
+    await expect(app.getByText('“Jane Roe” can still be found')).toBeVisible();
+    await expect(app.getByText('It is still on page 2 (in the text or in a note, link or form field).')).toBeVisible();
+    await expect(app.getByText('Verified')).toHaveCount(0);
+  });
+
+  test('a word that was found without “Match case” is also checked without it', async ({ app }) => {
+    const { doc } = await letter('Letter to John Smith', 'Copy: SMITH, project ACME');
+    await openForRedaction(app, doc);
+    await search(app, 'smith', '2 matches on 2 pages');
+    await app.getByRole('button', { name: 'Mark all' }).click();
+    await unmarkSecondPage(app);
+    await app.getByLabel('Match case').check(); // for the next search
+    await redact(app);
+    await expect(app.getByText('“smith” can still be found')).toBeVisible();
+    await expect(app.getByText('Verified')).toHaveCount(0);
+  });
+
+  test('hidden information is searched as well, and removed if wanted', async ({ app }) => {
+    const { doc } = await letter('Letter to John Smith', 'Appendix');
+    doc.setTitle('Smith, John');
+    await openForRedaction(app, doc);
+    await search(app, 'Smith', '1 match on 1 page');
+    await app.getByRole('button', { name: 'Mark all' }).click();
+    await app.getByLabel('Remove hidden information').uncheck();
+    await redact(app);
+    await expect(app.getByText('It is still in the document properties. Turn on “Remove hidden information”')).toBeVisible();
+    await app.getByRole('button', { name: 'Back to options' }).click();
+    await app.getByLabel('Remove hidden information').check();
+    await redact(app);
+    await expect(app.getByText('Verified')).toBeVisible();
+  });
+
+  test('without a search, only the marked areas count as checked', async ({ app, errors }) => {
+    const { doc } = await letter('Letter to John Smith');
+    await openForRedaction(app, doc);
+    await app.getByRole('button', { name: 'Redact whole page' }).click();
+    await redact(app);
+    await expect(app.getByText('Marked areas checked')).toBeVisible();
+    await expect(app.getByText('Verified')).toHaveCount(0);
+    expectNoErrors(errors);
   });
 });

@@ -6,6 +6,7 @@ import { assembleInPlace, assembleNew, splitDocument, type PagePlanItem, type Pr
 import { compressPdf, type CompressOptions } from '../engines/compress';
 import { applyEditorObjects } from '../engines/editorExport';
 import type { EditorAsset, EditorObject } from '../engines/annotations';
+import { findInFile, type SearchWord } from '../engines/fileSearch';
 import { imagesToPdf, rasterPagesToPdf, type EmbeddableImage, type ImagesToPdfOptions, type RasterPage } from '../engines/imagesToPdf';
 import type { PdfSource } from '../engines/load';
 import { readMetadata, writeMetadata, type EditableMetadata } from '../engines/metadata';
@@ -56,6 +57,7 @@ export const workerMethods = {
   readMetadata: (a: { source: PdfSource }) => readMetadata(a.source),
   writeMetadata: (a: { source: PdfSource; values: EditableMetadata | null }) => writeMetadata(a.source, a.values),
   redact: (a: { source: PdfSource; pages: RedactedPageInput[]; options: RedactOptions }, r: ProgressFn) => redactPdf(a.source, a.pages, a.options, r),
+  findInFile: (a: { source: PdfSource; words: SearchWord[] }) => findInFile(a.source, a.words),
   zip: (a: { entries: ZipEntry[] }) => Promise.resolve(createZip(a.entries)),
 };
 
