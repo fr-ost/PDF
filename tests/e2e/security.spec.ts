@@ -138,4 +138,39 @@ test.describe('security tools', () => {
     expect(stripped.getAuthor()).toBeUndefined();
     expectNoErrors(errors);
   });
+
+  test('a metadata date can be typed over the old one', async ({ app, errors }) => {
+    await openTool(app, 'metadata');
+    await addFiles(app, [pdfFile('paper.pdf', await makeTextPdf({ pages: 1 }))]);
+    const created = app.getByLabel('Created');
+    await created.fill('2026-03-15T13:54');
+    await created.focus();
+    await app.keyboard.type('05052019'); // day and month alike, because their order depends on the language
+    await expect(created).toHaveValue('2019-05-05T13:54');
+    await app.keyboard.type('10'); // a year has four digits, so this is the hour
+    await expect(created).toHaveValue(/^2019-05-05T(10|22):54$/);
+    await runPrimary(app);
+    const saved = await PDFDocument.load((await downloadResult(app)).bytes, { updateMetadata: false });
+    expect(saved.getCreationDate()?.getFullYear()).toBe(2019);
+    expectNoErrors(errors);
+  });
+
+  test('the metadata date fields are wide enough for a date and time', async ({ app }) => {
+    await openTool(app, 'metadata');
+    await addFiles(app, [pdfFile('paper.pdf', await makeTextPdf({ pages: 1 }))]);
+    await expect(app.getByLabel('Created')).toBeVisible();
+    for (const width of [390, 640, 1023, 1024, 1279, 1280]) {
+      await app.setViewportSize({ width, height: 800 });
+      const missing = await app.getByLabel('Created').evaluate((field) => {
+        // A copy without a fixed width shows how much room the text needs.
+        const copy = field.cloneNode() as HTMLInputElement;
+        copy.style.cssText = 'width: auto; position: absolute; visibility: hidden';
+        field.parentElement!.append(copy);
+        const needed = copy.getBoundingClientRect().width;
+        copy.remove();
+        return Math.round(needed - field.getBoundingClientRect().width);
+      });
+      expect(missing, `${width} px`).toBeLessThanOrEqual(0);
+    }
+  });
 });
