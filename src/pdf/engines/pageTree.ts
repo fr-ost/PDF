@@ -62,7 +62,8 @@ export function setPageOrder(doc: PDFDocument, pageRefs: PDFRef[]): void {
  * Makes the library see the pages that viewers see. Viewers take any
  * dictionary without /Kids for a page and any with /Kids for a group of pages,
  * whatever their /Type says; the library goes by /Type and skips the rest,
- * which shifts every page number after it.
+ * which shifts every page number after it. A page that is listed twice becomes
+ * two pages, so that each can be changed on its own.
  */
 export function normalizePageTree(doc: PDFDocument): void {
   const ctx = doc.context;
@@ -83,10 +84,10 @@ export function normalizePageTree(doc: PDFDocument): void {
     if (target instanceof PDFInvalidObject) throw new Error('a page cannot be read');
     if (!(target instanceof PDFDict)) return undefined; // a page that no longer exists
     const ref = value instanceof PDFRef ? value : ctx.register(target);
-    if (seen.has(ref.toString())) return ref;
-    seen.add(ref.toString());
     const kids = target.lookup(KIDS);
     const isNode = kids instanceof PDFArray;
+    if (seen.has(ref.toString())) return isNode ? ref : ctx.register(target.clone());
+    seen.add(ref.toString());
     const Right = isNode ? PDFPageTree : PDFPageLeaf;
     let dict: PDFDict = target;
     if (!(target instanceof Right) || target.get(TYPE) !== PDFName.of(isNode ? 'Pages' : 'Page')) {
