@@ -156,10 +156,10 @@ describe('finding a word in annotations', () => {
     ['choice in a form field', '/Subtype /Widget /FT /Ch /T (a) /Opt [(Jane Doe) [(2) (John Smith)]]'],
     ['tooltip of a form field', '/Subtype /Widget /FT /Tx /T (a) /TU (Address of John Smith)'],
     ['note', '/Subtype /Highlight /QuadPoints [100 140 300 140 100 120 300 120] /Contents (Ask John Smith)'],
-    ['address of a link', '/Subtype /Link /A << /S /URI /URI (mailto:john@smith.example) >>'],
+    ['address of a link', '/Subtype /Link /A << /S /URI /URI (https://example.com/search?q=John%20Smith) >>'],
     ['name of a pinned file', '/Subtype /FileAttachment /FS << /Type /Filespec /F (john smith.txt) >>'],
   ])('covers the annotation for a word in the %s', async (_, annotation) => {
-    expect(await findInPdf(withAnnotation(annotation), annotation.includes('mailto') ? 'john@smith.example' : 'John Smith')).toEqual([[COVERED]]);
+    expect(await findInPdf(withAnnotation(annotation), 'John Smith')).toEqual([[COVERED]]);
   });
 
   it('counts a note and its pop-up window once', async () => {

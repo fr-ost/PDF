@@ -5,7 +5,7 @@
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { pageGlyphs, type Glyph, type Operators } from './glyphs';
 import { textItemGeometry, type Area, type TextGeometry, type TextItemLike } from './redaction';
-import type { TextFinder, TextMatch } from './textSearch';
+import { readableAddress, type TextFinder, type TextMatch } from './textSearch';
 
 /** The runs of text that a page draws. */
 export async function pageTextItems(page: PDFPageProxy): Promise<TextItemLike[]> {
@@ -142,7 +142,7 @@ interface Annotation {
   fieldValue?: string | string[] | null;
   options?: { displayValue: string }[];
   alternativeText?: string;
-  url?: string;
+  /** The address of a link as it is in the file. */
   unsafeUrl?: string;
   file?: { filename?: string; description?: string };
 }
@@ -150,7 +150,7 @@ interface Annotation {
 /** Words that an annotation holds besides those it draws: the text of a note, the value of a field, the address of a link. */
 function annotationTexts(a: Annotation): string[] {
   const values = a.fieldType === 'Btn' ? [] : [a.fieldValue].flat();
-  const texts = [...values, ...(a.options ?? []).map((o) => o.displayValue), a.alternativeText, a.contentsObj?.str, a.richText?.str, a.url ?? a.unsafeUrl, a.file?.filename, a.file?.description];
+  const texts = [...values, ...(a.options ?? []).map((o) => o.displayValue), a.alternativeText, a.contentsObj?.str, a.richText?.str, a.unsafeUrl, readableAddress(a.unsafeUrl ?? ''), a.file?.filename, a.file?.description];
   return texts.filter((text) => typeof text === 'string');
 }
 
