@@ -20,6 +20,7 @@ import {
 import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Check } from 'lucide-react';
+import { useFocusAfterRemoval } from '../../hooks/useFocus';
 import { cn } from '../../utils/cn';
 import { PageThumbnail, THUMB_WIDTH } from './PageThumbnail';
 
@@ -220,6 +221,8 @@ export function PageGrid({
     setAnchor(key);
     onSelect(next);
   }, []);
+  const list = useRef<HTMLDivElement>(null);
+  useFocusAfterRemoval(list, pages.length);
   const hasActions = !!actions;
   const renderActions = useMemo(() => (hasActions ? (page: GridPage) => latest.current.actions?.(page) : undefined), [hasActions]);
 
@@ -247,7 +250,7 @@ export function PageGrid({
   const dragCount = activeKey && selected.has(activeKey) ? selected.size : 1;
 
   const grid = (
-    <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbWidth}px, 1fr))` }} data-testid="page-grid">
+    <div ref={list} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbWidth}px, 1fr))` }} data-testid="page-grid">
       {pages.map((page) => (
         <PageCard key={page.key} page={page} selected={selected.has(page.key)} sortable={sortable} selectable={selectable && !!onSelect} thumbWidth={thumbWidth} onSelect={handleSelect} actions={renderActions} />
       ))}

@@ -1,29 +1,9 @@
 import type { Page } from '@playwright/test';
-import { addFiles, expect, expectNoErrors, openTool, pdfFile, runPrimary, settled, test, waitForPages } from './fixtures';
+import { addFiles, expect, expectNoErrors, holdReads, openTool, pdfFile, runPrimary, settled, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 import { protectPdf } from '../../src/pdf/engines/security';
 
 const ALL_PERMISSIONS = { printing: 'high' as const, copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true };
-
-/** Jobs started from now on wait before they read their files. Returns the way to let them go on. */
-async function holdJobs(app: Page): Promise<() => Promise<void>> {
-  await app.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    const held = new Promise<void>((resolve) => {
-      Object.assign(window, {
-        release: () => {
-          Blob.prototype.arrayBuffer = read;
-          resolve();
-        },
-      });
-    });
-    Blob.prototype.arrayBuffer = async function (this: Blob) {
-      await held;
-      return read.call(this);
-    };
-  });
-  return () => app.evaluate(() => (window as unknown as { release: () => void }).release());
-}
 
 test.describe('interaction details', () => {
   test('the password prompt focuses the password field', async ({ app, errors }) => {
@@ -94,7 +74,7 @@ test.describe('interaction details', () => {
     await openTool(app, 'compress');
     await addFiles(app, [pdfFile('work.pdf', await makeTextPdf({ pages: 2 }))]);
     await expect(app.getByTestId('primary-action')).toBeEnabled();
-    const release = await holdJobs(app);
+    const release = await holdReads(app);
     await runPrimary(app);
     await app.getByRole('link', { name: 'Settings' }).click();
     const question = app.getByRole('dialog').filter({ hasText: 'Leave this tool?' });
@@ -177,7 +157,7 @@ test.describe('double clicks', () => {
     await openTool(app, 'split');
     await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 40 }))]);
     await expect(app.getByTestId('primary-action')).toHaveText('Split into 40 files');
-    await holdJobs(app);
+    await holdReads(app);
     await doubleClickPrimary(app, 0.9, () => expect(app.getByTestId('task-progress')).toBeVisible(), 'Cancel');
     expect(await app.getByTestId('task-progress').count()).toBe(1);
     expectNoErrors(errors);
@@ -220,7 +200,7 @@ test.describe('while a job runs', () => {
 
   test('its progress and Cancel come into view on phones', async ({ app, errors }) => {
     await openLongDocument(app, 390);
-    await holdJobs(app);
+    await holdReads(app);
     await app.getByTestId('floating-action').getByRole('button').click();
     await expect(app.getByTestId('task-progress')).toBeInViewport({ ratio: 1 });
     await expect(app.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
@@ -240,7 +220,7 @@ test.describe('while a job runs', () => {
     await openTool(app, 'merge');
     await addFiles(app, files);
     await expect(app.getByTestId('primary-action')).toBeEnabled();
-    const release = await holdJobs(app);
+    const release = await holdReads(app);
     await runPrimary(app);
     await expect(app.getByTestId('task-progress')).toBeVisible();
     await expect(app.getByRole('button', { name: 'Add more' })).toBeDisabled();

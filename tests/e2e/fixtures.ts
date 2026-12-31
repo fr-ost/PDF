@@ -106,6 +106,26 @@ export async function runPrimary(page: Page): Promise<void> {
   await button.click();
 }
 
+/** Files are not read until the returned function is called, so jobs and password checks started meanwhile wait. */
+export async function holdReads(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    const held = new Promise<void>((resolve) => {
+      Object.assign(window, {
+        release: () => {
+          Blob.prototype.arrayBuffer = read;
+          resolve();
+        },
+      });
+    });
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      await held;
+      return read.call(this);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { release: () => void }).release());
+}
+
 /** Clicks the single-file Download button and returns the saved bytes. */
 export async function downloadResult(page: Page, testId = 'download-button'): Promise<{ name: string; bytes: Uint8Array }> {
   await expect(page.getByTestId('result-panel')).toBeVisible({ timeout: 90_000 });

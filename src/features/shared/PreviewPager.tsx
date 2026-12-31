@@ -5,11 +5,11 @@ import { chooseWithArrowKeys } from '../../utils/arrowKeys';
 export function PreviewPager({ index, count, onChange }: { index: number; count: number; onChange: (i: number) => void }) {
   return (
     <div className="flex items-center justify-center gap-2">
-      <IconButton icon={ChevronLeft} label="Previous page" size="sm" variant="secondary" disabled={index <= 0} onClick={() => onChange(index - 1)} />
+      <IconButton icon={ChevronLeft} label="Previous page" size="sm" variant="secondary" atEnd={index <= 0} onClick={() => onChange(index - 1)} />
       <span className="min-w-24 text-center text-xs font-medium tabular-nums text-fg-muted">
         Page {index + 1} of {count}
       </span>
-      <IconButton icon={ChevronRight} label="Next page" size="sm" variant="secondary" disabled={index >= count - 1} onClick={() => onChange(index + 1)} />
+      <IconButton icon={ChevronRight} label="Next page" size="sm" variant="secondary" atEnd={index >= count - 1} onClick={() => onChange(index + 1)} />
     </div>
   );
 }

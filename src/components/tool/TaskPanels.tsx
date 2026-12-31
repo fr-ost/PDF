@@ -5,6 +5,7 @@ import { openPdfDocument, destroyPdfDocument } from '../../pdf/renderers/pdfjs';
 import { renderPageToCanvas } from '../../pdf/renderers/render';
 import { openInViewer, saveOutput, type OutputFile } from '../../services/export-service/download';
 import { runInWorker } from '../../pdf/workers/client';
+import { takeLostFocus } from '../../hooks/useFocus';
 import { formatBytes, pluralize } from '../../utils/format';
 import { onFirstClick } from '../../utils/onFirstClick';
 import { Button } from '../ui/Button';
@@ -166,6 +167,10 @@ export function ResultPanel({
   const [askStartOver, setAskStartOver] = useState(false);
   const single = outputs.length === 1 ? outputs[0] : undefined;
 
+  // Announces the end of the job to screen readers, and brings the result into view on phones.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => takeLostFocus(heading.current), []);
+
   // The results exist only here until they are downloaded.
   const unsaved = outputs.filter((o) => !saved.has(o.id)).length;
   const which = single ? `“${single.name}”` : `${unsaved === outputs.length ? `The ${unsaved}` : `${unsaved} of the ${outputs.length}`} new files`;
@@ -206,7 +211,7 @@ export function ResultPanel({
           <div className="flex items-center gap-3.5">
             <SuccessBadge />
             <div>
-              <h2 className="text-xl font-semibold tracking-[-0.02em] text-fg">{title}</h2>
+              <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold tracking-[-0.02em] text-fg outline-none">{title}</h2>
               <p className="mt-0.5 text-sm text-fg-muted">
                 {outputs.length === 1 ? 'Processed entirely on your device.' : `${pluralize(outputs.length, 'file')} processed entirely on your device.`}
               </p>

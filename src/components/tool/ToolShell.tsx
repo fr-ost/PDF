@@ -9,6 +9,7 @@ import { CATEGORY_INFO, type ToolDefinition } from '../../features/registry';
 import { accentStyle } from '../../features/categories';
 import { prefersReducedMotion, routeHref, setLeaveGuard } from '../../app/router';
 import type { FileListApi } from '../../hooks/useFileList';
+import { useFocusOnStep } from '../../hooks/useFocus';
 import type { TaskStatus } from '../../hooks/useTask';
 import { Button } from '../ui/Button';
 import { cn } from '../../utils/cn';
@@ -163,6 +164,12 @@ export function ToolShell({
     if (grown) footerRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
   }, [grown]);
 
+  // Each step of the work replaces the one before it, often together with the focused button.
+  const step = showResult ? 'result' : !hasFiles ? 'empty' : unreadable ? 'unreadable' : task.status;
+  const viewRef = useRef<HTMLDivElement>(null);
+  const floatingRef = useRef<HTMLDivElement>(null);
+  useFocusOnStep(step, (before) => (before === 'empty' ? null : (floatingRef.current ?? footerRef.current)) ?? viewRef.current);
+
   // A finished result has its own guard (see ResultPanel).
   useEffect(() => {
     if (!working) return;
@@ -202,7 +209,7 @@ export function ToolShell({
         </Alert>
       ) : null}
 
-      <div className="mt-6">
+      <div ref={viewRef} tabIndex={-1} role="group" aria-label={tool.name} className="mt-6 outline-none">
         {showResult ? (
           result
         ) : !hasFiles ? (
@@ -221,7 +228,7 @@ export function ToolShell({
               <Card className="flex flex-col overflow-hidden lg:max-h-[var(--panel-max,calc(100vh-3rem))]">
                 {options ? <div className="scroll-fade min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">{options}</div> : null}
                 {footer ? (
-                <div ref={footerRef} className="shrink-0 scroll-my-4 space-y-3 border-t border-line bg-surface-2/40 p-5 first:border-t-0 dark:bg-surface-2/30">
+                <div ref={footerRef} tabIndex={-1} role="group" aria-label={task.status === 'running' ? 'Progress' : tool.name} className="shrink-0 scroll-my-4 space-y-3 border-t border-line bg-surface-2/40 p-5 outline-none first:border-t-0 dark:bg-surface-2/30">
                   {floating ? null : progress}
                   {primary && task.status !== 'running' ? (
                     <>
@@ -241,7 +248,7 @@ export function ToolShell({
       {floating
         ? createPortal(
             // Below lg the options panel comes after the workspace; keep the action within reach.
-            <div className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 lg:hidden" data-testid="floating-action">
+            <div ref={floatingRef} tabIndex={-1} role="group" aria-label={task.status === 'running' ? 'Progress' : tool.name} className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 outline-none lg:hidden" data-testid="floating-action">
               {progress}
               {primary && task.status !== 'running' ? (
                 <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>

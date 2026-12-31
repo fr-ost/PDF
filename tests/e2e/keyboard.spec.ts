@@ -1,5 +1,5 @@
-import type { Locator } from '@playwright/test';
-import { addFiles, expect, expectNoErrors, openTool, pdfFile, test, waitForPages } from './fixtures';
+import type { Locator, Page } from '@playwright/test';
+import { addFiles, downloadResult, expect, expectNoErrors, holdReads, openTool, pdfFile, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 
 const onePage = async () => [pdfFile('doc.pdf', await makeTextPdf({ pages: 1 }))];
@@ -79,6 +79,72 @@ test.describe('keyboard', () => {
     await app.keyboard.press('Tab');
     await expect(app.getByRole('button', { name: 'Choose image' })).toBeFocused();
     expectNoErrors(errors);
+  });
+
+  test.describe('the focus is never dropped', () => {
+    /** Expects the focus to be somewhere in the page, with the given control next in line. */
+    async function expectNext(app: Page, control: Locator): Promise<void> {
+      await expect.poll(() => app.evaluate(() => document.activeElement === document.body)).toBe(false);
+      await app.keyboard.press('Tab');
+      await expect(control).toBeFocused();
+    }
+    const enter = (control: Locator) => control.press('Enter');
+
+    test('when a job starts, ends or is cancelled', async ({ app, errors }) => {
+      const primary = app.getByTestId('primary-action');
+      await openTool(app, 'compress');
+      await addFiles(app, await onePage());
+      await expect(primary).toBeEnabled();
+      const release = await holdReads(app);
+      await enter(primary);
+      const cancel = app.getByRole('button', { name: 'Cancel' });
+      await expectNext(app, cancel);
+      await enter(cancel);
+      await expectNext(app, primary);
+      await enter(primary);
+      await release();
+      // The title is read out, and the first button follows.
+      await expect(app.getByRole('heading', { name: 'Compression finished' })).toBeFocused();
+      await expectNext(app, app.getByTestId('download-button'));
+      await enter(app.getByRole('button', { name: 'Back to options' }));
+      await expectNext(app, primary);
+      await enter(primary);
+      await downloadResult(app);
+      await enter(app.getByTestId('start-over'));
+      await expectNext(app, app.getByRole('button', { name: 'Choose file' }));
+      expectNoErrors(errors);
+    });
+
+    test('when files are moved to an end of the list or removed', async ({ app, errors }) => {
+      await openTool(app, 'merge');
+      await addFiles(app, await Promise.all(['a.pdf', 'b.pdf', 'c.pdf'].map(async (name) => pdfFile(name, await makeTextPdf({ pages: 1 })))));
+      const tiles = app.getByTestId('file-tile');
+      const later = app.getByRole('button', { name: 'Move a.pdf later' });
+      await later.focus();
+      for (const position of [1, 2, 2]) {
+        await app.keyboard.press('Enter');
+        await expect(tiles.nth(position)).toContainText('a.pdf');
+        await expect(later).toBeFocused();
+      }
+      await enter(app.getByRole('button', { name: 'Remove b.pdf' }));
+      await expect(tiles.filter({ hasText: 'c.pdf' })).toBeFocused();
+      await enter(app.getByRole('button', { name: 'Remove a.pdf' }));
+      await expect(tiles.filter({ hasText: 'c.pdf' })).toBeFocused();
+      await enter(app.getByRole('button', { name: 'Remove c.pdf' }));
+      await expectNext(app, app.getByRole('button', { name: 'Choose files' }));
+      expectNoErrors(errors);
+    });
+
+    test('when pages are deleted one by one', async ({ app, errors }) => {
+      await openTool(app, 'organize');
+      await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 3 }))]);
+      await waitForPages(app, 3);
+      for (const next of [1, 0]) {
+        await enter(app.getByRole('button', { name: 'Delete page 2' }));
+        await expect(app.getByTestId('page-card').nth(next)).toBeFocused();
+      }
+      expectNoErrors(errors);
+    });
   });
 
   test('Enter that accepts composed text does not run a command', async ({ app, errors }) => {

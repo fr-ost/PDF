@@ -59,10 +59,12 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   size?: 'sm' | 'md';
   variant?: 'ghost' | 'secondary' | 'danger-ghost' | 'solid';
   active?: boolean;
+  /** Disabled for now but still focusable, for buttons that reach an end while they are used (next page, move up). */
+  atEnd?: boolean;
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon: Icon, label, size = 'md', variant = 'ghost', active, className, type = 'button', ...rest },
+  { icon: Icon, label, size = 'md', variant = 'ghost', active, atEnd, className, type = 'button', onClick, ...rest },
   ref,
 ) {
   return (
@@ -70,9 +72,11 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       aria-label={label}
+      aria-disabled={atEnd || undefined}
       title={label}
+      onClick={atEnd ? undefined : onClick}
       className={cn(
-        'btn-press inline-flex shrink-0 items-center justify-center rounded-lg transition-[background,color,box-shadow,transform] duration-200 disabled:cursor-not-allowed disabled:opacity-35',
+        'btn-press inline-flex shrink-0 items-center justify-center rounded-lg transition-[background,color,box-shadow,transform] duration-200 disabled:cursor-not-allowed disabled:opacity-35 aria-disabled:cursor-not-allowed aria-disabled:opacity-35',
         size === 'sm' ? 'h-7 w-7' : 'h-9 w-9',
         variant === 'ghost' && 'text-fg-muted hover:bg-surface-2 hover:text-fg',
         variant === 'secondary' && 'border border-line bg-surface text-fg-muted shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-surface-2 hover:text-fg dark:bg-surface-2',

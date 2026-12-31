@@ -9,6 +9,7 @@ import { OutputNameField, SOURCE_COLORS, recordHistory, toSource, useOutputName,
 import { Button, IconButton } from '../../components/ui/Button';
 import { ConfirmDialog } from '../../components/ui/Dialog';
 import { Alert } from '../../components/ui/Feedback';
+import { useFocusAfterRemoval } from '../../hooks/useFocus';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
@@ -23,6 +24,8 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
   const ws = usePageWorkspace(files.entries);
   const task = useTask<OutputFile[]>();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const fileList = useRef<HTMLUListElement>(null);
+  useFocusAfterRemoval(fileList, files.entries.length);
   const keys = ws.pages.map((p) => p.key);
   const first = ws.ready[0];
   const name = useOutputName(files, first ? `${baseName(first.name)}-organized` : 'organized');
@@ -54,9 +57,9 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
         <>
           <div>
             <p className="mb-2 text-[13px] font-medium">Files</p>
-            <ul className="space-y-1.5">
+            <ul ref={fileList} className="space-y-1.5">
               {files.entries.map((e, i) => (
-                <li key={e.id} className="flex items-center gap-2 text-sm">
+                <li key={e.id} tabIndex={-1} className="flex items-center gap-2 text-sm">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: SOURCE_COLORS[i % SOURCE_COLORS.length] }} aria-hidden />
                   <span className="min-w-0 flex-1 truncate" title={e.name}>{e.name}</span>
                   <IconButton icon={X} label={`Remove ${e.name}`} size="sm" variant="danger-ghost" onClick={() => files.remove(e.id)} />
