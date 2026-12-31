@@ -59,7 +59,7 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
         </Button>
       </div>
       <FileGrid files={files} />
-      <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more PDFs here" />
+      <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more PDFs here" disabled={task.running} />
     </ToolShell>
   );
 }

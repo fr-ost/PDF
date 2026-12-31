@@ -126,7 +126,7 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
     >
       <p className="mb-3 text-sm text-fg-muted">Drag images to change the page order.</p>
       <FileGrid files={files} />
-      <Dropzone compact accept={['image']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more images here" />
+      <Dropzone compact accept={['image']} multiple onFiles={(f) => void files.add(f)} className="mt-4" title="Drop more images here" disabled={task.running} />
     </ToolShell>
   );
 }

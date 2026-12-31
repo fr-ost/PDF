@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { ChevronRight, X } from 'lucide-react';
 import { CATEGORY_INFO, type ToolDefinition } from '../../features/registry';
 import { accentStyle } from '../../features/categories';
-import { routeHref, setLeaveGuard } from '../../app/router';
+import { prefersReducedMotion, routeHref, setLeaveGuard } from '../../app/router';
 import type { FileListApi } from '../../hooks/useFileList';
 import type { TaskStatus } from '../../hooks/useTask';
 import { Button } from '../ui/Button';
@@ -143,7 +143,25 @@ export function ToolShell({
     observer.observe(el);
     return () => observer.disconnect();
   }, [working, layout, footer]);
-  const floating = !footerInView && !!primary && working && layout === 'split' && task.status !== 'running';
+  // When the last file is removed, its job ends and its error goes: the panel that shows them is gone too.
+  const { reset } = task;
+  const orphaned = !hasFiles && task.status !== 'idle';
+  useEffect(() => {
+    if (orphaned) reset();
+  }, [orphaned, reset]);
+  const floating = !footerInView && footer && working && layout === 'split';
+  // Shown once: in the panel or, while the panel is out of view, in the floating bar.
+  const progress =
+    task.status === 'running' ? (
+      <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} />
+    ) : task.status === 'error' ? (
+      <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onDismiss={task.reset} />
+    ) : null;
+  // They make the panel taller: keep all of it in view.
+  const grown = !!progress && !floating;
+  useEffect(() => {
+    if (grown) footerRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+  }, [grown]);
 
   useEffect(() => {
     setLeaveGuard(working ? 'Your selected files and changes in this tool will be discarded.' : null);
@@ -201,11 +219,9 @@ export function ToolShell({
               <Card className="flex flex-col overflow-hidden lg:max-h-[var(--panel-max,calc(100vh-3rem))]">
                 {options ? <div className="scroll-fade min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain p-5">{options}</div> : null}
                 {footer ? (
-                <div ref={footerRef} className="shrink-0 space-y-3 border-t border-line bg-surface-2/40 p-5 first:border-t-0 dark:bg-surface-2/30">
-                  {task.status === 'error' ? <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onDismiss={task.reset} /> : null}
-                  {task.status === 'running' ? (
-                    <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} />
-                  ) : primary ? (
+                <div ref={footerRef} className="shrink-0 scroll-my-4 space-y-3 border-t border-line bg-surface-2/40 p-5 first:border-t-0 dark:bg-surface-2/30">
+                  {floating ? null : progress}
+                  {primary && task.status !== 'running' ? (
                     <>
                       <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy} data-testid="primary-action">
                         {primary.label}
@@ -220,13 +236,16 @@ export function ToolShell({
           </div>
         )}
       </div>
-      {floating && primary
+      {floating
         ? createPortal(
             // Below lg the options panel comes after the workspace; keep the action within reach.
-            <div className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 lg:hidden" data-testid="floating-action">
-              <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
-                {primary.label}
-              </Button>
+            <div className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 lg:hidden" data-testid="floating-action">
+              {progress}
+              {primary && task.status !== 'running' ? (
+                <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
+                  {primary.label}
+                </Button>
+              ) : null}
             </div>,
             document.body,
           )

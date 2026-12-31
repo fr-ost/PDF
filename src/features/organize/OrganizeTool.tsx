@@ -65,7 +65,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
                 </li>
               ))}
             </ul>
-            <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-3" title="Add PDFs" />
+            <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-3" title="Add PDFs" disabled={task.running} />
           </div>
           <Field label="Output file name" htmlFor="org-name">
             <TextInput id="org-name" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} />

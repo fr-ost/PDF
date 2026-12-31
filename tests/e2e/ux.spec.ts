@@ -164,3 +164,49 @@ test.describe('double clicks', () => {
     expectNoErrors(errors);
   });
 });
+
+test.describe('while a job runs', () => {
+  /** A long document on a narrow window, where the main action floats above the pages. */
+  async function openLongDocument(app: Page, width: number): Promise<void> {
+    await app.setViewportSize({ width, height: 844 });
+    await openTool(app, 'rotate');
+    await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 40 }))]);
+    await waitForPages(app, 40);
+    await app.getByRole('button', { name: 'Rotate Page 1 right' }).click();
+  }
+
+  test('its progress and Cancel come into view on phones', async ({ app, errors }) => {
+    await openLongDocument(app, 390);
+    await holdJobs(app);
+    await app.getByTestId('floating-action').getByRole('button').click();
+    await expect(app.getByTestId('task-progress')).toBeInViewport({ ratio: 1 });
+    await expect(app.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+    expectNoErrors(errors);
+  });
+
+  test('an error comes into view on narrow windows', async ({ app }) => {
+    await openLongDocument(app, 960);
+    await app.evaluate(() => void (Blob.prototype.arrayBuffer = () => Promise.reject(new Error('The file could not be read.'))));
+    await app.getByTestId('floating-action').getByRole('button').click();
+    await expect(app.getByTestId('error-message')).toBeInViewport({ ratio: 1 });
+    await expect(app.getByRole('button', { name: 'Retry' })).toBeInViewport({ ratio: 1 });
+  });
+
+  test('no files can be added, and removing the last one ends the job', async ({ app, errors }) => {
+    const files = [pdfFile('one.pdf', await makeTextPdf({ pages: 1 })), pdfFile('two.pdf', await makeTextPdf({ pages: 1 }))];
+    await openTool(app, 'merge');
+    await addFiles(app, files);
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    const release = await holdJobs(app);
+    await runPrimary(app);
+    await expect(app.getByTestId('task-progress')).toBeVisible();
+    await expect(app.getByRole('button', { name: 'Add more' })).toBeDisabled();
+    for (const name of ['one.pdf', 'two.pdf']) await app.getByRole('button', { name: `Remove ${name}` }).click();
+    await release();
+    // The next files start from the options again, not in the middle of the old job.
+    await addFiles(app, files);
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    await expect(app.getByTestId('task-progress')).toHaveCount(0);
+    expectNoErrors(errors);
+  });
+});
