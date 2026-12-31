@@ -4,6 +4,7 @@ import { PdfToolError } from '../errors';
 import { FONT_ASCENT, toWinAnsi, type FontFamily } from '../winAnsi';
 import type { ProgressFn } from './assemble';
 import { FontCache, clamp, drawOnPage, parseHexColor, sendNewContentToBack } from './drawing';
+import { embedImage } from './embedImage';
 import { loadPdf, savePdf, type PdfSource } from './load';
 import { anchorCenters, originForCenter, type Anchor } from '../placement';
 export { anchorCenters, originForCenter, rotatedHalfExtents, type Anchor } from '../placement';
@@ -43,7 +44,7 @@ export async function addWatermark(source: PdfSource, options: WatermarkOptions,
     if (!text) throw new PdfToolError('INVALID_INPUT', 'Enter the watermark text.');
   } else {
     if (!options.image) throw new PdfToolError('INVALID_INPUT', 'Choose an image for the watermark.');
-    image = options.image.kind === 'png' ? await doc.embedPng(options.image.bytes) : await doc.embedJpg(options.image.bytes);
+    image = await embedImage(doc, options.image.kind, options.image.bytes);
   }
   const font = await fonts.get(options.font, options.bold, options.italic);
   const color = parseHexColor(options.color);

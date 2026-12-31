@@ -2,6 +2,8 @@
  * Image format detection and header parsing (no decoding).
  * Signatures are checked from the actual bytes, never trusted from file names.
  */
+import { unzlibSync } from 'fflate';
+
 export type ImageFormat = 'jpeg' | 'png' | 'webp' | 'gif' | 'bmp' | 'avif';
 
 export function sniffImageFormat(bytes: Uint8Array): ImageFormat | null {
@@ -21,6 +23,72 @@ function ascii(bytes: Uint8Array, offset: number, length: number): string {
   return s;
 }
 
+const viewOf = (bytes: Uint8Array): DataView => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/** A chunk of a PNG file; its content is from `start` to `end`. */
+interface Chunk {
+  type: string;
+  start: number;
+  end: number;
+}
+
+function pngChunks(bytes: Uint8Array): Chunk[] {
+  const view = viewOf(bytes);
+  const chunks: Chunk[] = [];
+  for (let at = 8; at + 12 <= bytes.length; ) {
+    const end = at + 8 + view.getUint32(at);
+    if (end + 4 > bytes.length) break;
+    chunks.push({ type: ascii(bytes, at + 4, 4), start: at + 8, end });
+    at = end + 4;
+  }
+  return chunks;
+}
+
+/** A segment of a JPEG file, whose marker is at `at` and whose content is from `start` to `end`. */
+interface Segment {
+  marker: number;
+  at: number;
+  start: number;
+  end: number;
+}
+
+/** The segments with content that come before the image data. */
+function jpegSegments(bytes: Uint8Array): Segment[] {
+  const view = viewOf(bytes);
+  const segments: Segment[] = [];
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    const marker = bytes[at + 1]!;
+    if (bytes[at] !== 0xff || marker === 0xff) {
+      at++; // padding
+      continue;
+    }
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      at += 2;
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) break;
+    const length = view.getUint16(at + 2);
+    const end = at + 2 + length;
+    if (length < 2 || end > bytes.length) break;
+    segments.push({ marker, at, start: at + 4, end });
+    at = end;
+  }
+  return segments;
+}
+
+const isExif = (bytes: Uint8Array, { marker, start }: Segment): boolean => marker === 0xe1 && ascii(bytes, start, 4) === 'Exif';
+
 export interface ImageHeaderInfo {
   width: number;
   height: number;
@@ -30,40 +98,19 @@ export interface ImageHeaderInfo {
 
 export function readPngHeader(bytes: Uint8Array): ImageHeaderInfo | null {
   if (bytes.length < 24 || ascii(bytes, 12, 4) !== 'IHDR') return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = viewOf(bytes);
   return { width: view.getUint32(16), height: view.getUint32(20), orientation: 1 };
 }
 
 export function readJpegHeader(bytes: Uint8Array): ImageHeaderInfo | null {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let offset = 2;
+  const view = viewOf(bytes);
   let orientation = 1;
   let size: { width: number; height: number } | null = null;
-  while (offset + 4 <= bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset++;
-      continue;
-    }
-    const marker = bytes[offset + 1]!;
-    if (marker === 0xff) {
-      offset++;
-      continue;
-    }
-    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
-      offset += 2;
-      continue;
-    }
-    if (marker === 0xd9 || marker === 0xda) break;
-    const length = view.getUint16(offset + 2);
-    if (length < 2 || offset + 2 + length > bytes.length) break;
-    if (marker === 0xe1 && ascii(bytes, offset + 4, 4) === 'Exif') {
-      orientation = readExifOrientation(view, offset + 10, offset + 2 + length) ?? 1;
-    }
+  for (const segment of jpegSegments(bytes)) {
+    const { marker, start, end } = segment;
+    if (isExif(bytes, segment)) orientation = readExifOrientation(view, start + 6, end) ?? 1;
     const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
-    if (isSof && offset + 9 <= bytes.length) {
-      size = { height: view.getUint16(offset + 5), width: view.getUint16(offset + 7) };
-    }
-    offset += 2 + length;
+    if (isSof && start + 5 <= end) size = { height: view.getUint16(start + 1), width: view.getUint16(start + 3) };
   }
   return size ? { ...size, orientation } : null;
 }
@@ -98,31 +145,44 @@ export function orientationSwapsAxes(orientation: number): boolean {
  * tag; used where the PDF already handles orientation in its placement matrix.
  */
 export function stripExifSegments(bytes: Uint8Array): Uint8Array {
-  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const parts: Uint8Array[] = [bytes.subarray(0, 2)];
-  let offset = 2;
-  let removed = false;
-  while (offset + 4 <= bytes.length && bytes[offset] === 0xff) {
-    const marker = bytes[offset + 1]!;
-    if (marker === 0xff) {
-      offset++; // fill byte
-      continue;
-    }
-    if (marker === 0xda) break; // start of scan: the rest is image data
-    const length = view.getUint16(offset + 2);
-    if (length < 2 || offset + 2 + length > bytes.length) break;
-    if (marker === 0xe1 && ascii(bytes, offset + 4, 4) === 'Exif') removed = true;
-    else parts.push(bytes.subarray(offset, offset + 2 + length));
-    offset += 2 + length;
+  return keepSegments(bytes, (segment) => !isExif(bytes, segment));
+}
+
+function keepSegments(bytes: Uint8Array, keep: (segment: Segment) => boolean): Uint8Array {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return bytes;
+  const segments = jpegSegments(bytes);
+  const imageData = segments.at(-1)?.end ?? 2;
+  const head = concat([bytes.subarray(0, 2), ...segments.filter(keep).map(({ at, end }) => bytes.subarray(at, end))]);
+  return head.length === imageData ? bytes : concat([head, bytes.subarray(imageData)]);
+}
+
+/** A colour profile (ICC) and the colours it is made for: `RGB`, `GRAY` or `CMYK`. */
+export interface ColorProfile {
+  colors: string;
+  bytes: Uint8Array;
+}
+
+/** The colour profile of an image. Phones and Macs use one for colours beyond the usual range. */
+export function readColorProfile(kind: 'jpeg' | 'png', bytes: Uint8Array): ColorProfile | null {
+  const profile = kind === 'jpeg' ? jpegProfile(bytes) : pngProfile(bytes);
+  const isComplete = profile && profile.length >= 128 && ascii(profile, 36, 4) === 'acsp' && viewOf(profile).getUint32(0) <= profile.length;
+  return isComplete ? { colors: ascii(profile, 16, 4).trim(), bytes: profile } : null;
+}
+
+/** Long profiles are cut into numbered segments. */
+function jpegProfile(bytes: Uint8Array): Uint8Array {
+  const parts = jpegSegments(bytes).filter(({ marker, start }) => marker === 0xe2 && ascii(bytes, start, 12) === 'ICC_PROFILE\0');
+  parts.sort((a, b) => bytes[a.start + 12]! - bytes[b.start + 12]!);
+  return concat(parts.map(({ start, end }) => bytes.subarray(start + 14, end)));
+}
+
+/** The compressed profile follows its name, a zero and the number of the compression method. */
+function pngProfile(bytes: Uint8Array): Uint8Array | null {
+  const chunk = pngChunks(bytes).find(({ type }) => type === 'iCCP');
+  if (!chunk) return null;
+  try {
+    return unzlibSync(bytes.subarray(bytes.indexOf(0, chunk.start) + 2, chunk.end));
+  } catch {
+    return null;
   }
-  if (!removed) return bytes;
-  parts.push(bytes.subarray(offset));
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.length;
-  }
-  return out;
 }

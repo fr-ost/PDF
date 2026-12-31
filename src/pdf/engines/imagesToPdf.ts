@@ -2,9 +2,9 @@
  * Images → PDF.
  *
  * JPEG and PNG files are embedded directly (JPEG data is not re-encoded, so
- * there is no generational quality loss). Other formats are converted to PNG
- * or JPEG by the caller before reaching this engine. EXIF orientation is
- * applied losslessly through the placement matrix.
+ * there is no generational quality loss) and keep their colour profiles. Other
+ * formats are converted to PNG or JPEG by the caller before reaching this
+ * engine. EXIF orientation is applied losslessly through the placement matrix.
  */
 import {
   PDFDocument,
@@ -15,6 +15,7 @@ import {
   type PDFImage,
 } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { embedImage } from './embedImage';
 import { savePdf } from './load';
 import type { ProgressFn } from './assemble';
 
@@ -39,7 +40,7 @@ export async function imagesToPdf(images: EmbeddableImage[], options: ImagesToPd
     progress(i / images.length, `Adding ${img.name}`);
     let embedded: PDFImage;
     try {
-      embedded = img.kind === 'jpeg' ? await doc.embedJpg(img.bytes) : await doc.embedPng(img.bytes);
+      embedded = await embedImage(doc, img.kind, img.bytes);
     } catch (err) {
       throw new PdfToolError('INVALID_INPUT', `This image could not be embedded (${err instanceof Error ? err.message : 'unknown error'}).`, img.name);
     }
