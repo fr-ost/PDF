@@ -198,4 +198,23 @@ test.describe('organize tools', () => {
     expect(text.map((t) => /Locked|Plain/.exec(t)?.[0])).toEqual(['Locked', 'Plain']);
     expectNoErrors(errors);
   });
+
+  test('Retry repeats “Extract selected” with the selected pages only', async ({ app }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 4 }))]);
+    await waitForPages(app, 4);
+    await app.getByTestId('page-card').nth(1).click();
+    // The first read runs out of memory; the next one works.
+    await app.evaluate(() => {
+      const real = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = () => {
+        Blob.prototype.arrayBuffer = real;
+        return Promise.reject(new RangeError('Array buffer allocation failed'));
+      };
+    });
+    await app.getByRole('button', { name: 'Extract selected as new PDF' }).click();
+    await app.getByRole('button', { name: 'Retry' }).click();
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(pageNumbers(text)).toEqual(['2']);
+  });
 });

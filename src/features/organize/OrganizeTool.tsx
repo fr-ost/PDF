@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { CopyMinus, RotateCcw, RotateCw, Trash2, Undo2, X } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
@@ -28,8 +28,11 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
   const first = ws.ready[0];
   const defaultName = first ? `${baseName(first.name)}-organized` : 'organized';
 
-  const run = (selectedOnly: boolean) =>
-    task.run(async ({ signal, progress }) => {
+  // Retry repeats the action that failed (save everything or only the selected pages).
+  const lastSelectedOnly = useRef(false);
+  const run = (selectedOnly: boolean) => {
+    lastSelectedOnly.current = selectedOnly;
+    return task.run(async ({ signal, progress }) => {
       const list = selectedOnly ? ws.pages.filter((p) => ws.selected.has(p.key)) : ws.pages;
       const { files: used, plan } = ws.plan(list);
       const sources = await Promise.all(used.map(toSource));
@@ -38,6 +41,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
       recordHistory(tool, used, outputs);
       return outputs;
     });
+  };
 
   return (
     <ToolShell
@@ -45,6 +49,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
       files={files}
       task={task}
       primary={{ label: 'Save PDF', onClick: () => void run(false), disabled: ws.pages.length === 0, hint: `${pluralize(ws.pages.length, 'page')} from ${pluralize(ws.ready.length, 'file')}` }}
+      onRetry={() => void run(lastSelectedOnly.current)}
       result={task.result ? <ResultPanel outputs={task.result} onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }} /> : null}
       options={
         <>
