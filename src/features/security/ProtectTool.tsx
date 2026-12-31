@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import type { ToolProps } from '../registry';
+import { PERMISSION_LABELS } from './permissions';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { ResultPanel } from '../../components/tool/TaskPanels';
 import { PageThumbnail } from '../../components/tool/PageThumbnail';
@@ -28,15 +29,6 @@ export function passwordStrength(pw: string): { score: 0 | 1 | 2 | 3 | 4; label:
   const s = Math.min(4, score) as 0 | 1 | 2 | 3 | 4;
   return { score: s, label: ['Very weak', 'Weak', 'Fair', 'Good', 'Strong'][s]! };
 }
-
-const PERMISSION_LABELS: [keyof Omit<PermissionSettings, 'printing'>, string][] = [
-  ['copying', 'Copy text and images'],
-  ['modifying', 'Edit the document'],
-  ['annotating', 'Add comments and annotations'],
-  ['fillingForms', 'Fill in form fields'],
-  ['documentAssembly', 'Insert, rotate or delete pages'],
-  ['contentAccessibility', 'Accessibility tools (screen readers)'],
-];
 
 export default function ProtectTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);

@@ -10,8 +10,8 @@ import { protectPdf, ALL_PERMISSIONS } from '../../src/pdf/engines/security';
 const fixture = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dirname, '../fixtures', name)));
 
 /** Adds a PDF with a password to the open tool and enters the password. */
-async function addLocked(app: Page): Promise<void> {
-  const locked = await protectPdf({ bytes: await makeTextPdf({ pages: 1 }), name: 'l.pdf' }, { userPassword: 'pw', permissions: ALL_PERMISSIONS });
+async function addLocked(app: Page, permissions = ALL_PERMISSIONS): Promise<void> {
+  const locked = await protectPdf({ bytes: await makeTextPdf({ pages: 1 }), name: 'l.pdf' }, { userPassword: 'pw', permissions });
   await addFiles(app, [pdfFile('secret.pdf', locked)]);
   await app.getByRole('dialog').getByLabel('Password').fill('pw');
   await app.keyboard.press('Enter');
@@ -62,6 +62,7 @@ test.describe('security tools', () => {
     await openTool(app, 'unlock');
     await addFiles(app, [pdfFile('restricted.pdf', fixture('pypdf-owner-only.pdf'))]);
     await expect(app.getByText('Restrictions set by the author')).toBeVisible();
+    await expect(app.getByRole('list', { name: 'Not allowed by the author' })).toContainText('Copy text and images');
     await expect(app.getByTestId('primary-action')).toBeDisabled();
     await app.getByLabel('Owner password').fill('wrong');
     await runPrimary(app);
@@ -111,6 +112,14 @@ test.describe('security tools', () => {
       expectNoErrors(errors);
     });
   }
+
+  test('unlock lists what the author of a PDF does not allow', async ({ app, errors }) => {
+    await openTool(app, 'unlock');
+    await addLocked(app, { ...ALL_PERMISSIONS, printing: 'low', copying: false, documentAssembly: false });
+    await expect(app.getByText('Password accepted')).toBeVisible();
+    await expect(app.getByRole('list', { name: 'Not allowed by the author' }).getByRole('listitem')).toHaveText(['Print in high quality', 'Copy text and images', 'Insert, rotate or delete pages']);
+    expectNoErrors(errors);
+  });
 
   test('redaction removes searched text and verifies the result', async ({ app, errors }) => {
     const doc = await PDFDocument.create();
