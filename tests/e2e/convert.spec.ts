@@ -72,6 +72,24 @@ test.describe('convert tools', () => {
     expectNoErrors(errors);
   });
 
+  test('images to PDF keeps the page of its layout preview in the box', async ({ app, errors }) => {
+    await openTool(app, 'images-to-pdf');
+    await addFiles(app, [{ name: 'wide.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(makeJpeg(400, 300)) }]);
+    const title = app.getByText('Layout preview', { exact: true });
+    for (const orientation of ['Portrait', 'Landscape']) {
+      await app.getByRole('radio', { name: orientation }).click();
+      const { page, room } = await title.evaluate((el) => {
+        const box = el.nextElementSibling!;
+        const { width, height } = box.firstElementChild!.getBoundingClientRect();
+        return { page: { width, height }, room: { width: box.clientWidth - 24, height: box.clientHeight - 24 } };
+      });
+      expect(page.width / page.height).toBeCloseTo(orientation === 'Portrait' ? 210 / 297 : 297 / 210, 1);
+      expect(page.width).toBeLessThanOrEqual(room.width + 0.5);
+      expect(page.height).toBeLessThanOrEqual(room.height + 0.5);
+    }
+    expectNoErrors(errors);
+  });
+
   test('images to PDF rejects non-image files', async ({ app }) => {
     await openTool(app, 'images-to-pdf');
     await addFiles(app, [pdfFile('not-an-image.pdf', await makeTextPdf({ pages: 1 }))]);

@@ -110,8 +110,9 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
           {preview ? (
             <div>
               <p className="mb-1.5 text-[13px] font-medium">Layout preview</p>
+              {/* 136 px high inside the padding: the page takes all of it, or the full width if that comes first. */}
               <div className="flex h-40 items-center justify-center rounded-lg bg-surface-2 p-3" aria-hidden>
-                <div className="page-shadow relative bg-white" style={{ aspectRatio: `${preview.pageWidth} / ${preview.pageHeight}`, height: preview.pageHeight >= preview.pageWidth ? '100%' : undefined, width: preview.pageWidth > preview.pageHeight ? '100%' : undefined }}>
+                <div className="page-shadow relative bg-white" style={{ aspectRatio: `${preview.pageWidth} / ${preview.pageHeight}`, width: `min(100%, ${(136 * preview.pageWidth) / preview.pageHeight}px)` }}>
                   <img src={ready[0]!.previewUrl} alt="" className="absolute object-fill" style={{ left: `${(preview.x / preview.pageWidth) * 100}%`, top: `${((preview.pageHeight - preview.y - preview.height) / preview.pageHeight) * 100}%`, width: `${(preview.width / preview.pageWidth) * 100}%`, height: `${(preview.height / preview.pageHeight) * 100}%` }} />
                 </div>
               </div>
