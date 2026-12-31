@@ -6,6 +6,7 @@ import { renderPageToCanvas } from '../../pdf/renderers/render';
 import { openInViewer, saveOutput, type OutputFile } from '../../services/export-service/download';
 import { runInWorker } from '../../pdf/workers/client';
 import { formatBytes, pluralize } from '../../utils/format';
+import { onFirstClick } from '../../utils/onFirstClick';
 import { Button } from '../ui/Button';
 import { Alert, ProgressBar, Spinner } from '../ui/Feedback';
 import { Card } from '../ui/Card';
@@ -22,7 +23,7 @@ export function TaskProgress({ progress, label, onCancel, title = 'Processing…
       <ProgressBar value={progress} label={title} />
       <div className="flex items-center justify-between gap-3">
         <p className="min-h-4 truncate text-xs text-fg-subtle">{label ?? 'Working on your device — nothing is uploaded.'}</p>
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+        <Button variant="ghost" size="sm" onClick={onFirstClick(onCancel)}>
           Cancel
         </Button>
       </div>
@@ -40,12 +41,12 @@ export function ErrorPanel({ error, onRetry, onDismiss }: { error: unknown; onRe
         onRetry || onDismiss ? (
           <div className="flex gap-1.5">
             {onDismiss ? (
-              <Button size="sm" variant="ghost" onClick={onDismiss}>
+              <Button size="sm" variant="ghost" onClick={onFirstClick(onDismiss)}>
                 Dismiss
               </Button>
             ) : null}
             {onRetry ? (
-              <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onRetry}>
+              <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onFirstClick(onRetry)}>
                 Retry
               </Button>
             ) : null}
@@ -181,11 +182,11 @@ export function ResultPanel({
 
           {single ? (
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Button variant="primary" size="lg" icon={Download} onClick={() => void download(single)} data-testid="download-button">
+              <Button variant="primary" size="lg" icon={Download} onClick={onFirstClick(() => void download(single))} data-testid="download-button">
                 Download
               </Button>
               {single.kind === 'pdf' ? (
-                <Button variant="secondary" size="lg" icon={ExternalLink} onClick={() => openInViewer(single)}>
+                <Button variant="secondary" size="lg" icon={ExternalLink} onClick={onFirstClick(() => openInViewer(single))}>
                   Open
                 </Button>
               ) : null}
@@ -204,7 +205,7 @@ export function ResultPanel({
             </div>
           ) : (
             <div className="mt-6 space-y-3">
-              <Button variant="primary" size="lg" icon={Download} loading={zipping} onClick={() => void downloadAll()} data-testid="download-all-button">
+              <Button variant="primary" size="lg" icon={Download} loading={zipping} onClick={onFirstClick(() => void downloadAll())} data-testid="download-all-button">
                 Download all as ZIP
               </Button>
               <ul className="max-h-80 divide-y divide-line overflow-y-auto rounded-xl border border-line" aria-label="Output files">
@@ -218,7 +219,7 @@ export function ResultPanel({
                         {o.pageCount ? ` · ${pluralize(o.pageCount, 'page')}` : ''}
                       </p>
                     </div>
-                    <Button size="sm" variant="ghost" icon={Download} onClick={() => void download(o)} aria-label={`Download ${o.name}`}>
+                    <Button size="sm" variant="ghost" icon={Download} onClick={onFirstClick(() => void download(o))} aria-label={`Download ${o.name}`}>
                       Save
                     </Button>
                   </li>
@@ -231,11 +232,11 @@ export function ResultPanel({
       </div>
       <div className="relative flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2/40 px-7 py-3.5">
         {onBack ? (
-          <Button variant="ghost" icon={RotateCcw} onClick={onBack}>
+          <Button variant="ghost" icon={RotateCcw} onClick={onFirstClick(onBack)}>
             Back to options
           </Button>
         ) : null}
-        <Button variant="secondary" onClick={onStartOver} data-testid="start-over">
+        <Button variant="secondary" onClick={onFirstClick(onStartOver)} data-testid="start-over">
           Start over
         </Button>
       </div>

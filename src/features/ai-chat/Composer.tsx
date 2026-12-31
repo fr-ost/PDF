@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Square } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { onFirstClick } from '../../utils/onFirstClick';
 
 export interface ComposerHandle {
   focus: () => void;
@@ -62,11 +63,7 @@ export const Composer = forwardRef<ComposerHandle, { disabled: boolean; busy: bo
           <button
             key="stop"
             type="button"
-            onClick={(e) => {
-              // Stop takes Send's place: the second click of a double-click on Send must not stop the answer.
-              if (e.detail > 1) return;
-              onStop();
-            }}
+            onClick={onFirstClick(onStop)}
             aria-label="Stop answering"
             data-testid="chat-stop" className="btn-press grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-fg text-canvas transition-transform">
             <Square size={13} fill="currentColor" aria-hidden />

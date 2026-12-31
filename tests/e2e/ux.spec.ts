@@ -1,8 +1,19 @@
-import { addFiles, expect, expectNoErrors, openTool, pdfFile, settled, test } from './fixtures';
+import type { Page } from '@playwright/test';
+import { addFiles, expect, expectNoErrors, openTool, pdfFile, runPrimary, settled, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 import { protectPdf } from '../../src/pdf/engines/security';
 
 const ALL_PERMISSIONS = { printing: 'high' as const, copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true };
+
+/** Jobs started from now on never finish, because reading a file takes forever. Returns a way back. */
+async function holdJobs(app: Page): Promise<() => Promise<void>> {
+  await app.evaluate(() => {
+    const w = window as unknown as { readAll: typeof Blob.prototype.arrayBuffer };
+    w.readAll = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = () => new Promise(() => undefined);
+  });
+  return () => app.evaluate(() => void (Blob.prototype.arrayBuffer = (window as unknown as { readAll: typeof Blob.prototype.arrayBuffer }).readAll));
+}
 
 test.describe('interaction details', () => {
   test('the password prompt focuses the password field', async ({ app, errors }) => {
@@ -87,6 +98,69 @@ test.describe('interaction details', () => {
     // Near the real button, the floating copy gets out of the way.
     await app.getByTestId('primary-action').scrollIntoViewIfNeeded();
     await expect(floating).toBeHidden();
+    expectNoErrors(errors);
+  });
+});
+
+test.describe('double clicks', () => {
+  /** Double-clicks the main button at the given share of its width; the second click comes once `next` is there. */
+  async function doubleClickPrimary(app: Page, across: number, next: () => Promise<void>, nowUnderPointer: string): Promise<void> {
+    const primary = app.getByTestId('primary-action');
+    await expect(primary).toBeEnabled();
+    const { width, height } = (await primary.boundingBox())!;
+    await app.evaluate(() => addEventListener('click', (e) => Object.assign(window, { clicked: [e.clientX, e.clientY] }), { capture: true, once: true }));
+    await primary.click({ position: { x: width * across, y: height / 2 } });
+    await next();
+    const under = await app.evaluate(() => document.elementFromPoint(...(window as unknown as { clicked: [number, number] }).clicked)?.closest('button, dialog')?.textContent);
+    expect(under).toContain(nowUnderPointer);
+    await app.mouse.down({ clickCount: 2 });
+    await app.mouse.up({ clickCount: 2 });
+  }
+
+  for (const [button, across] of [['Start over', 0.9], ['Back to options', 0.5]] as const) {
+    test(`on the main button do not reach “${button}” of a result that is ready at once`, async ({ app, errors }) => {
+      await app.setViewportSize({ width: 1024, height: 768 });
+      await openTool(app, 'compress');
+      await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 5 }))]);
+      await doubleClickPrimary(app, across, () => expect(app.getByTestId('result-panel')).toBeVisible(), button);
+      expect(await app.getByTestId('result-panel').count()).toBe(1);
+      expect(await app.locator('dialog[open]').count()).toBe(0);
+      expectNoErrors(errors);
+    });
+  }
+
+  test('on the main button do not cancel the job', async ({ app, errors }) => {
+    await app.setViewportSize({ width: 1024, height: 768 });
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 40 }))]);
+    await expect(app.getByTestId('primary-action')).toHaveText('Split into 40 files');
+    await holdJobs(app);
+    await doubleClickPrimary(app, 0.9, () => expect(app.getByTestId('task-progress')).toBeVisible(), 'Cancel');
+    expect(await app.getByTestId('task-progress').count()).toBe(1);
+    expectNoErrors(errors);
+  });
+
+  test('on the main button leave the question open that the first click asked', async ({ app, errors }) => {
+    await openTool(app, 'delete-pages');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByTestId('page-card').first().click();
+    await doubleClickPrimary(app, 0.5, () => expect(app.getByRole('dialog')).toBeVisible(), 'Delete');
+    expect(await app.locator('dialog[open]').count()).toBe(1);
+    expectNoErrors(errors);
+  });
+
+  test('on Download save the file once', async ({ app, errors }) => {
+    await openTool(app, 'watermark');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 2 }))]);
+    await runPrimary(app);
+    const saved: string[] = [];
+    app.on('download', (d) => saved.push(d.suggestedFilename()));
+    await app.getByTestId('download-button').dblclick();
+    await expect.poll(() => saved.length).toBeGreaterThan(0);
+    // A second file would arrive right after the first one; the list view is a later, separate download.
+    await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+    expect(saved).toEqual(['report-watermarked.pdf']);
     expectNoErrors(errors);
   });
 });

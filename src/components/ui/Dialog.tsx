@@ -5,6 +5,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { onFirstClick } from '../../utils/onFirstClick';
 import { Button, IconButton } from './Button';
 
 export function Dialog({ open, onClose, title, description, children, footer, size = 'md', dismissible = true }: { open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; children?: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl'; dismissible?: boolean }) {
@@ -34,7 +35,8 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         downOnBackdrop.current = e.target === ref.current;
       }}
       onClick={(e) => {
-        if (dismissible && e.target === ref.current && downOnBackdrop.current) onClose();
+        // The second click of a double-click must not close the dialog that the first one opened.
+        if (dismissible && e.target === ref.current && downOnBackdrop.current && e.detail <= 1) onClose();
         downOnBackdrop.current = false;
       }}
       className={cn(
@@ -52,7 +54,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
               <h2 className="text-[17px] font-semibold leading-6 tracking-tight">{title}</h2>
               {description ? <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{description}</p> : null}
             </div>
-            {dismissible ? <IconButton icon={X} label="Close" size="sm" onClick={onClose} className="-mr-2 -mt-1" /> : null}
+            {dismissible ? <IconButton icon={X} label="Close" size="sm" onClick={onFirstClick(onClose)} className="-mr-2 -mt-1" /> : null}
           </div>
           {children ? <div className="overflow-y-auto px-6 py-3">{children}</div> : null}
           {footer ? <div className="flex flex-wrap justify-end gap-2 px-6 pb-6 pt-3">{footer}</div> : null}
@@ -72,10 +74,10 @@ export function ConfirmDialog({ open, onCancel, onConfirm, title, message, confi
       footer={
         <>
           {/* Destructive confirmations start on Cancel; others on the confirm button. */}
-          <Button variant="secondary" onClick={onCancel} data-autofocus={tone === 'danger' ? true : undefined}>
+          <Button variant="secondary" onClick={onFirstClick(onCancel)} data-autofocus={tone === 'danger' ? true : undefined}>
             Cancel
           </Button>
-          <Button variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onConfirm} data-autofocus={tone === 'danger' ? undefined : true}>
+          <Button variant={tone === 'danger' ? 'danger' : 'primary'} onClick={onFirstClick(onConfirm)} data-autofocus={tone === 'danger' ? undefined : true}>
             {confirmLabel}
           </Button>
         </>
