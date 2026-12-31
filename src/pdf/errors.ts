@@ -13,6 +13,7 @@ export type PdfErrorCode =
   | 'INVALID_INPUT'
   | 'CANCELLED'
   | 'OUT_OF_MEMORY'
+  | 'FILE_CHANGED'
   | 'UNKNOWN';
 
 export class PdfToolError extends Error {
@@ -43,6 +44,10 @@ export function serializeError(err: unknown): SerializedError {
   if (err instanceof DOMException && err.name === 'AbortError') {
     return { code: 'CANCELLED', message: 'Processing was cancelled.' };
   }
+  // A file is only readable as long as it is the one on disk that was chosen.
+  if (err instanceof DOMException && (err.name === 'NotReadableError' || err.name === 'NotFoundError')) {
+    return { code: 'FILE_CHANGED', message: 'The file can no longer be read.' };
+  }
   const message = err instanceof Error ? err.message : String(err);
   return { code: 'UNKNOWN', message: message || 'An unexpected error occurred.' };
 }
@@ -53,6 +58,11 @@ export function deserializeError(data: SerializedError): PdfToolError {
 
 export function isCancelled(err: unknown): boolean {
   return err instanceof PdfToolError && err.code === 'CANCELLED';
+}
+
+/** Trying again can't help: the file itself has to be added again. */
+export function isFileChanged(err: unknown): boolean {
+  return serializeError(err).code === 'FILE_CHANGED';
 }
 
 export interface UserFacingError {
@@ -84,6 +94,8 @@ export function describeError(err: unknown): UserFacingError {
       return { title: 'Cancelled', message: 'Processing was cancelled. Your files were not changed.', recovery: 'Start again whenever you’re ready.' };
     case 'OUT_OF_MEMORY':
       return { title: 'Not enough memory', message: 'The browser ran out of memory while processing. Your original files are untouched.', recovery: 'Close other tabs, use fewer or smaller files, or lower the output resolution.' };
+    case 'FILE_CHANGED':
+      return { title: 'The file can no longer be read', message: `${file} was probably changed, moved or deleted after you added it.`, recovery: 'Add it again to use its current version.' };
     default:
       return { title: 'Something went wrong', message: e.message || 'An unexpected error occurred.', recovery: 'Try again. If the problem continues, the file may use a feature that isn’t supported yet.' };
   }

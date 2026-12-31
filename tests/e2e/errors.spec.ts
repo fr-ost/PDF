@@ -1,4 +1,7 @@
-import { addFiles, expect, openTool, pdfFile, test, waitForPages } from './fixtures';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { addFiles, downloadResult, expect, openTool, pdfFile, runPrimary, test, waitForPages } from './fixtures';
 import { makePng, makeTextPdf } from '../helpers/fixtures';
 import { TOOLS } from '../../src/features/registry';
 
@@ -65,6 +68,36 @@ test.describe('file handling and errors', () => {
     await alert.getByRole('button', { name: 'Remove' }).click();
     await expect(alert).toHaveCount(0);
     await waitForPages(app, 2);
+  });
+
+  test('a file that was changed or deleted after it was added is named, and can be chosen again', async ({ app }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'unique-pdf-changed-'));
+    try {
+      const path = join(dir, 'report.pdf');
+      const add = async () => {
+        writeFileSync(path, await makeTextPdf({ pages: 2 }));
+        await app.setInputFiles('[data-testid=file-input]', path);
+        await waitForPages(app, 2);
+      };
+      const message = app.getByTestId('error-message');
+      await openTool(app, 'rotate');
+      for (const change of [() => appendFileSync(path, '\n% saved again\n'), () => rmSync(path)]) {
+        await add();
+        await app.getByRole('button', { name: 'Rotate 180°' }).click();
+        change();
+        await runPrimary(app);
+        await expect(message).toHaveText('“report.pdf” was probably changed, moved or deleted after you added it.');
+        await expect(app.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+        await app.getByRole('button', { name: 'Choose the file again' }).click();
+        await expect(app.getByTestId('dropzone')).toBeVisible();
+      }
+      await add();
+      await app.getByRole('button', { name: 'Rotate 180°' }).click();
+      await runPrimary(app);
+      await downloadResult(app);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('accepts files dropped on the drop zone', async ({ app }) => {

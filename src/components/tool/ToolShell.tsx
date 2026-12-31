@@ -155,7 +155,7 @@ export function ToolShell({
     task.status === 'running' ? (
       <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} />
     ) : task.status === 'error' ? (
-      <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onDismiss={task.reset} />
+      <ErrorPanel error={task.error} onRetry={onRetry ?? primary?.onClick} onReplace={tool.multiple ? undefined : files.clear} onDismiss={task.reset} />
     ) : null;
   // They make the panel taller: keep all of it in view.
   const grown = !!progress && !floating;

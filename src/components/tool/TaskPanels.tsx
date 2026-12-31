@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, ExternalLink, FileArchive, FileText, Image as ImageIcon, RefreshCw, RotateCcw, ScrollText } from 'lucide-react';
-import { describeError } from '../../pdf/errors';
+import { describeError, isFileChanged } from '../../pdf/errors';
 import { openPdfDocument, destroyPdfDocument } from '../../pdf/renderers/pdfjs';
 import { renderPageToCanvas } from '../../pdf/renderers/render';
 import { openInViewer, saveOutput, type OutputFile } from '../../services/export-service/download';
@@ -33,21 +33,28 @@ export function TaskProgress({ progress, label, onCancel, title = 'Processing…
   );
 }
 
-export function ErrorPanel({ error, onRetry, onDismiss }: { error: unknown; onRetry?: () => void; onDismiss?: () => void }) {
+/** `onReplace` lets the user choose the file again when it is no longer the one on disk that was added. */
+export function ErrorPanel({ error, onRetry, onReplace, onDismiss }: { error: unknown; onRetry?: () => void; onReplace?: () => void; onDismiss?: () => void }) {
   const info = describeError(error);
+  const changed = isFileChanged(error);
   return (
     <Alert
       tone="danger"
       title={info.title}
       action={
-        onRetry || onDismiss ? (
+        onRetry || onReplace || onDismiss ? (
           <div className="flex gap-1.5">
             {onDismiss ? (
               <Button size="sm" variant="ghost" onClick={onFirstClick(onDismiss)}>
                 Dismiss
               </Button>
             ) : null}
-            {onRetry ? (
+            {changed && onReplace ? (
+              <Button size="sm" variant="secondary" onClick={onFirstClick(onReplace)}>
+                Choose the file again
+              </Button>
+            ) : null}
+            {onRetry && !changed ? (
               <Button size="sm" variant="secondary" icon={RefreshCw} onClick={onFirstClick(onRetry)}>
                 Retry
               </Button>

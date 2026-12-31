@@ -4,6 +4,7 @@
  */
 import { hasPdfHeader } from '../../pdf/sniff';
 import { sniffImageFormat } from '../../pdf/engines/imageFormats';
+import { deserializeError, serializeError } from '../../pdf/errors';
 import { formatBytes } from '../../utils/format';
 
 export type FileKind = 'pdf' | 'image';
@@ -68,6 +69,11 @@ export async function screenFiles(files: File[], accept: FileKind[], max = MAX_F
   return { accepted, rejected };
 }
 
-export async function readBytes(file: Blob): Promise<Uint8Array> {
-  return new Uint8Array(await file.arrayBuffer());
+/** Reads a whole file. Errors name the file, because a tool may read many at once. */
+export async function readBytes(file: File): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await file.arrayBuffer());
+  } catch (err) {
+    throw deserializeError({ ...serializeError(err), fileName: file.name });
+  }
 }
