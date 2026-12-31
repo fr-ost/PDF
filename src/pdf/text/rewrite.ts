@@ -571,7 +571,12 @@ class PageRewriter {
     const edit = change.edit ?? { chars: info.chars.map(({ text, style }, from) => ({ text, style, from })), styles: info.styles };
     const styles: PreparedStyle[] = [];
     for (const style of edit.styles) styles.push(await this.prepareStyle(block, info, style, styles.length));
-    for (const char of edit.chars) await this.typesetter.prepare(styles[char.style]!.font, char.text === SOFT_HYPHEN ? '-' : char.text);
+    for (const { text, style } of edit.chars) {
+      const { font } = styles[style]!;
+      await this.typesetter.prepare(font, text === SOFT_HYPHEN ? '-' : text);
+      // All spaces are as wide as the ordinary one.
+      if (/^\s+$/u.test(text)) await this.typesetter.prepare(font, ' ');
+    }
     const measure = (id: string, text: string): number => {
       const style = styles.find(({ info: { font } }) => font === id);
       return (style && this.typesetter.width(style.font, text)) ?? 0.5 * [...text].length;

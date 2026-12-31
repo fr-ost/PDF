@@ -101,6 +101,8 @@ export interface FontInfo {
   isClose: boolean;
   /** Comes with Unique PDF instead of the document. */
   bundled?: boolean;
+  /** For lines that run from top to bottom. */
+  vertical?: boolean;
 }
 
 /** A character of edited text. */
@@ -160,4 +162,24 @@ export interface ImageChange {
 export interface PageChanges {
   blocks?: BlockChange[];
   images?: ImageChange[];
+}
+
+/** A picture file to put on a page. */
+export interface PictureFile {
+  kind: 'png' | 'jpeg';
+  bytes: Uint8Array;
+}
+
+/** Everything on a page that can be changed. */
+export interface PageText {
+  /** The visible part of the page, in its own coordinates. */
+  box: [number, number, number, number];
+  blocks: BlockInfo[];
+  images: ImageInfo[];
+  /** Fonts of the page in the order they appear. */
+  fonts: string[];
+  /** What is needed to lay out text of this page and was not sent before. */
+  newFonts: FontInfo[];
+  /** The page is a photo or scan of a page, so its text cannot be typed into. */
+  isScan: boolean;
 }

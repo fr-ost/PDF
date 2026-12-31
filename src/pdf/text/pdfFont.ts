@@ -104,6 +104,8 @@ export class PdfFont {
   private readonly differences = new Map<number, string>();
   private readonly baseEncoding: Encoding | undefined;
   private readonly used = new Set<number>();
+  /** See `settle`. */
+  isSettled = false;
   private readonly glyphs = new Map<number, FontGlyph>();
   private loadedProgram: Program | undefined;
   private cidToGid: Uint8Array | undefined | null = null;
@@ -182,13 +184,23 @@ export class PdfFont {
 
   /** Remembers that the document draws this code, which proves that it works. */
   markUsed(code: number): void {
-    if (this.used.has(code)) return;
+    if (this.isSettled || this.used.has(code)) return;
     this.used.add(code);
     if (this.kind === 'composite' && !this.toUnicode.has(code)) this.reverse = undefined;
   }
 
   get usedCodes(): number[] {
     return [...this.used];
+  }
+
+  /**
+   * From now on the font writes the same letters with the same codes, whatever
+   * else is found on other pages. `codes` are those that are known to work.
+   */
+  settle(codes: Iterable<number> = this.used): void {
+    if (this.isSettled) return;
+    for (const code of [...codes]) this.markUsed(code);
+    this.isSettled = true;
   }
 
   private textOf(code: number): string | undefined {
@@ -497,7 +509,7 @@ export class PdfFont {
   }
 
   /** Every text that one glyph of the font can write, with its width in ems. */
-  writableTexts(limit = 30_000): Map<string, number> {
+  writableTexts(limit = 0x10000): Map<string, number> {
     const widths = new Map<string, number>();
     for (const text of this.codesByText.keys()) {
       const code = this.codeFor(text);

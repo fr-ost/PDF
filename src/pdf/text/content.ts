@@ -260,13 +260,23 @@ export class FontStore {
   private readonly fonts = new Map<string, Promise<PdfFont>>();
   private readonly inlineKeys = new WeakMap<PDFDict, string>();
 
-  constructor(private readonly loadCMap: CMapLoader) {}
+  constructor(
+    private readonly loadCMap: CMapLoader,
+    /** What an earlier reading of the document found out, see `usedCodes`. */
+    private readonly known: Readonly<Record<string, readonly number[]>> = {},
+  ) {}
 
   get(object: PDFObject | undefined, dict: PDFDict): Promise<PdfFont> {
     const ref = object instanceof PDFRef ? object : undefined;
     const key = ref ? `${ref.objectNumber}.${ref.generationNumber}` : this.inlineKey(dict);
     let font = this.fonts.get(key);
-    if (!font) this.fonts.set(key, (font = loadPdfFont(key, dict, ref, this.loadCMap)));
+    if (!font) this.fonts.set(key, (font = this.load(key, dict, ref)));
+    return font;
+  }
+
+  private async load(key: string, dict: PDFDict, ref: PDFRef | undefined): Promise<PdfFont> {
+    const font = await loadPdfFont(key, dict, ref, this.loadCMap);
+    if (Object.hasOwn(this.known, key)) font.settle(this.known[key]);
     return font;
   }
 
@@ -280,10 +290,10 @@ export class FontStore {
     return dict instanceof PDFDict && getName(dict, 'Type') === 'Font' ? this.get(ref, dict) : undefined;
   }
 
-  /** The codes each font is known to draw. */
+  /** The codes that settled fonts are known to draw. With them, another store chooses the same codes. */
   async usedCodes(): Promise<Record<string, number[]>> {
     const fonts = await Promise.all(this.fonts.values());
-    return Object.fromEntries(fonts.map((font) => [font.key, font.usedCodes]));
+    return Object.fromEntries(fonts.filter((font) => font.isSettled).map((font) => [font.key, font.usedCodes]));
   }
 
   /** Fonts written directly into the resources are told apart by their content, so the key is the same whenever the file is opened. */
