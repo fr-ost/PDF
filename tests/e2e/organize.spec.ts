@@ -2,6 +2,7 @@ import { unzipSync } from 'fflate';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 import { extractText, pageInfo } from '../helpers/pdfjs';
+import { protectPdf } from '../../src/pdf/engines/security';
 
 const pageNumbers = (texts: string[]) => texts.map((t) => /Page (\d+)/.exec(t)?.[1]);
 
@@ -152,6 +153,49 @@ test.describe('organize tools', () => {
     const text = await extractText(out.bytes);
     expect(text.map((t) => /([AB]) (\d)/.exec(t)?.[0])).toEqual(['A 1', 'B 1', 'B 2']);
     expect((await pageInfo(out.bytes)).map((p) => p.rotation)).toEqual([0, 0, 90]);
+    expectNoErrors(errors);
+  });
+
+  test('organize keeps deleted pages deleted when another file is added', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('a.pdf', await makeTextPdf({ pages: 2, label: 'Alpha' })), pdfFile('b.pdf', await makeTextPdf({ pages: 2, label: 'Beta' }))]);
+    await waitForPages(app, 4);
+    for (const left of [3, 2]) {
+      await app.getByTestId('page-card').nth(2).hover();
+      await app.getByRole('button', { name: 'Delete page 3' }).click();
+      await waitForPages(app, left);
+    }
+    await addFiles(app, [pdfFile('c.pdf', await makeTextPdf({ pages: 1, label: 'Gamma' }))]);
+    await expect(app.getByText('3 pages from 3 files')).toBeVisible();
+    await runPrimary(app);
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(text.map((t) => /Alpha|Beta|Gamma/.exec(t)?.[0])).toEqual(['Alpha', 'Alpha', 'Gamma']);
+    expectNoErrors(errors);
+  });
+
+  test('organize follows the order of new files after starting over', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('first.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    await app.getByTestId('page-card').nth(1).hover();
+    await app.getByRole('button', { name: 'Delete page 2' }).click();
+    await waitForPages(app, 1);
+    await runPrimary(app);
+    await downloadResult(app);
+    await app.getByTestId('start-over').click();
+    // The first file needs a password, so the second one is ready before it.
+    const locked = await protectPdf(
+      { bytes: await makeTextPdf({ pages: 1, label: 'Locked' }), name: 'locked.pdf' },
+      { userPassword: 'open-me', permissions: { printing: 'high', copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true } },
+    );
+    await addFiles(app, [pdfFile('1-locked.pdf', locked), pdfFile('2-plain.pdf', await makeTextPdf({ pages: 1, label: 'Plain' }))]);
+    await waitForPages(app, 1);
+    await app.getByRole('dialog').getByLabel('Password').fill('open-me');
+    await app.keyboard.press('Enter');
+    await waitForPages(app, 2);
+    await runPrimary(app);
+    const text = await extractText((await downloadResult(app)).bytes);
+    expect(text.map((t) => /Locked|Plain/.exec(t)?.[0])).toEqual(['Locked', 'Plain']);
     expectNoErrors(errors);
   });
 });
