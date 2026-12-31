@@ -24,7 +24,7 @@ import { makeOutput, saveOutput } from '../../services/export-service/download';
 import { baseName } from '../../utils/filenames';
 import { pluralize } from '../../utils/format';
 import { SummaryView } from './SummaryView';
-import { useDocumentText } from '../ai-shared/useDocumentText';
+import { hasEnoughText, useDocumentText } from '../ai-shared/useDocumentText';
 import { AiStatusCard } from '../ai-shared/AiStatusCard';
 
 interface SummaryResult {
@@ -77,17 +77,28 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
   const entry = files.ready[0];
   const pageCount = entry?.pageCount ?? 0;
   const runId = useRef(0);
+  const lastGoodLanguage = useRef('en');
   const { text: extracted, progress: extracting, error: extractError } = useDocumentText(entry?.id);
 
   // Availability of the model for the chosen options.
   useEffect(() => {
     let cancelled = false;
     setStatus('checking');
-    void checkAiStatus({ style, length, outputLanguage: language }).then((s) => !cancelled && setStatus(s));
+    void checkAiStatus({ style, length, outputLanguage: language }).then((s) => {
+      if (cancelled) return;
+      const works = s === 'available' || s === 'downloadable' || s === 'downloading';
+      if (!works && language !== lastGoodLanguage.current) {
+        toast.show(`Unique AI can’t write summaries in ${OUTPUT_LANGUAGES.find((l) => l.value === language)?.label ?? language} on this device yet.`, 'error');
+        setLanguage(lastGoodLanguage.current);
+        return;
+      }
+      if (works) lastGoodLanguage.current = language;
+      setStatus(s);
+    });
     return () => {
       cancelled = true;
     };
-  }, [style, length, language]);
+  }, [style, length, language, toast]);
 
   // A new document starts with an empty summary.
   useEffect(() => {
@@ -102,7 +113,8 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
     return parsedRange?.ok ? [...parsedRange.pages].sort((a, b) => a - b).map((i) => extracted.pages[i] ?? '') : [];
   }, [extracted, pagesMode, parsedRange]);
   const selectedText = selectedPages.join('\n\n').trim();
-  const hasText = !!extracted && extracted.words >= 20;
+  const hasText = hasEnoughText(extracted);
+  const checking = status === 'checking';
   const aiReady = status === 'available' || status === 'downloadable' || status === 'downloading';
   const stem = baseName(entry?.name ?? 'document');
 
@@ -116,7 +128,7 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
 
   const runAi = () => {
     const id = ++runId.current;
-    setResult(null);
+    let written = '';
     setStreamText('');
     return task.run(async ({ signal, progress }) => {
       // summarizeDocument calls Chrome's create() synchronously — this must stay
@@ -126,10 +138,17 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
         { style, length, outputLanguage: language, focus, title: entry?.name ?? 'document' },
         {
           onStage: (s) => progress(stageProgress(s), stageLabel(s)),
-          onText: (t) => id === runId.current && setStreamText(t),
+          onText: (t) => {
+            written = t;
+            if (id === runId.current) setStreamText(t);
+          },
         },
         signal,
-      );
+      ).catch((err: unknown) => {
+        // Keep what was written, unless there is a complete summary to go back to.
+        if (!signal.aborted && written) setResult((r) => r ?? { markdown: written, kind: 'ai' });
+        throw err;
+      });
       if (status !== 'available') setStatus('available');
       return finish(markdown, 'ai');
     });
@@ -141,6 +160,7 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
     const count = length === 'short' ? 3 : length === 'medium' ? 6 : 10;
     const sentences = extractiveSummary(selectedText, { sentences: style === 'headline' ? 1 : count });
     setStreamText('');
+    if (!sentences.length) return void toast.show('No key sentences were found in this text.', 'error');
     finish(sentences.map((s) => `* ${s}`).join('\n'), 'quick');
   };
 
@@ -163,9 +183,10 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
   };
 
   const primaryDisabled = !entry || !hasText || !selectedText || status === 'checking';
-  const primary = aiReady
-    ? { label: status === 'available' ? 'Summarize with AI' : 'Set up AI & summarize', onClick: () => void runAi(), disabled: primaryDisabled }
-    : { label: 'Quick summary', onClick: runQuick, disabled: !entry || !hasText || !selectedText, hint: 'Unique AI isn’t available on this device.' };
+  const noTextOnPages = hasText && !!selectedPages.length && !selectedText;
+  const primary = aiReady || checking
+    ? { label: status === 'available' || checking ? 'Summarize with AI' : 'Set up AI & summarize', onClick: () => void runAi(), disabled: primaryDisabled, hint: noTextOnPages ? 'The chosen pages have no selectable text.' : undefined }
+    : { label: 'Quick summary', onClick: runQuick, disabled: !entry || !hasText || !selectedText, hint: noTextOnPages ? 'The chosen pages have no selectable text.' : 'Unique AI isn’t available on this device.' };
 
   return (
     <ToolShell
@@ -230,6 +251,7 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
           </Card>
 
           {extractError ? <Alert tone="danger">{extractError}</Alert> : null}
+          {extracted?.unreadable.length ? <Alert tone="warning">{`Page ${extracted.unreadable.join(', ')} could not be read and is left out.`}</Alert> : null}
           {extracted && !hasText ? (
             <Alert tone="warning" title="No selectable text found">
               This PDF seems to contain scanned images rather than text, so there is nothing to summarize yet. Text recognition (OCR) is on our roadmap.
@@ -282,6 +304,10 @@ export default function AiSummaryTool({ tool, initialFiles }: ToolProps) {
             ) : null}
           </Card>
         </div>
+      ) : files.entries[0]?.status === 'error' ? (
+        <Alert tone="danger" title="This file can’t be opened" action={<Button size="sm" variant="secondary" onClick={files.clear}>Choose another file</Button>}>
+          {files.entries[0].error}
+        </Alert>
       ) : null}
     </ToolShell>
   );

@@ -88,11 +88,18 @@ export async function chunkTexts(parts: string[], maxTokens: number, measure?: M
  */
 export function createStreamAccumulator(): (chunk: string) => string {
   let text = '';
+  let joined = '';
   let chunks = 0;
   let cumulative = false;
   return (chunk: string) => {
     chunks++;
     if (chunks === 2) cumulative = text.length > 0 && chunk.length > text.length && chunk.startsWith(text);
+    else if (cumulative && !chunk.startsWith(text)) {
+      // Only a coincidence ("1", "1 warehouses", …): these are deltas after all.
+      cumulative = false;
+      text = joined;
+    }
+    joined += chunk;
     text = cumulative ? chunk : text + chunk;
     return text;
   };

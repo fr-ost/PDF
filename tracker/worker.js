@@ -122,14 +122,24 @@ async function record(env, req, body, now) {
   const tasks = Math.min(5000, tools.reduce((a, [, n]) => a + n, 0));
   const q = int(body.q, 5000);
   const um = int(body.um, 1440);
-  const firstSeen = now - int(body.ag, 3650) * DAY;
+  const firstSeen = body.ag == null ? 0 : now - int(body.ag, 3650) * DAY; // 0: install date unknown
 
-  const stmts = [
+  const stmts = [];
+  // Counted before the row is written: a repeated report (its answer was lost) must not count again.
+  if (ev === "install") {
+    stmts.push(db.prepare(`INSERT INTO counts (day, ev, n) SELECT ?1, 'install', 1 WHERE NOT EXISTS (SELECT 1 FROM installs WHERE id = ?2)
+                           ON CONFLICT(day, ev) DO UPDATE SET n = n + 1`).bind(day, id));
+  } else if (ev === "update") {
+    stmts.push(db.prepare(`INSERT INTO counts (day, ev, n) SELECT ?1, 'update', 1 WHERE NOT EXISTS (SELECT 1 FROM installs WHERE id = ?2 AND v = ?3)
+                           ON CONFLICT(day, ev) DO UPDATE SET n = n + 1`).bind(day, id, v));
+  }
+  stmts.push(
     db.prepare(`INSERT INTO installs (id, first_seen, last_seen, v, p, l, c, ai, tasks, questions)
                 VALUES (?1, ?2, ?3, NULLIF(?4, ''), COALESCE(NULLIF(?5, ''), 'other'), COALESCE(NULLIF(?6, ''), 'other'), ?7, NULLIF(?8, ''), ?9, ?10)
                 ON CONFLICT(id) DO UPDATE SET last_seen = ?3, v = COALESCE(NULLIF(?4, ''), v), p = COALESCE(NULLIF(?5, ''), p),
                   l = COALESCE(NULLIF(?6, ''), l), c = ?7, ai = COALESCE(NULLIF(?8, ''), ai),
-                  tasks = tasks + ?9, questions = questions + ?10, first_seen = MIN(first_seen, ?2)`)
+                  tasks = tasks + ?9, questions = questions + ?10,
+                  first_seen = CASE WHEN ?2 > 0 AND (first_seen = 0 OR ?2 < first_seen) THEN ?2 ELSE first_seen END`)
       .bind(id, firstSeen, now, v, p, l, c, ai, tasks, q),
     db.prepare(`INSERT INTO daily (day, id, tasks, questions, ui_min, v, p, c)
                 VALUES (?1, ?2, ?3, ?4, ?5,
@@ -138,13 +148,10 @@ async function record(env, req, body, now) {
                 ON CONFLICT(day, id) DO UPDATE SET tasks = tasks + ?3, questions = questions + ?4,
                   ui_min = MIN(1440, ui_min + ?5), v = COALESCE(NULLIF(?6, ''), v), p = COALESCE(NULLIF(?7, ''), p), c = ?8`)
       .bind(day, id, tasks, q, um, v, p, c)
-  ];
+  );
   for (const [tool, n] of tools) {
     stmts.push(db.prepare(`INSERT INTO tool_daily (day, tool, id, n) VALUES (?1, ?2, ?3, ?4)
                            ON CONFLICT(day, tool, id) DO UPDATE SET n = n + ?4`).bind(day, tool, id, n));
-  }
-  if (ev === "install" || ev === "update") {
-    stmts.push(db.prepare(`INSERT INTO counts (day, ev, n) VALUES (?1, ?2, 1) ON CONFLICT(day, ev) DO UPDATE SET n = n + 1`).bind(day, ev));
   }
   if (ev === "install") stmts.push(db.prepare(`UPDATE installs SET uninstalled_at = NULL, uninstall_v = NULL WHERE id = ?1`).bind(id));
   await db.batch(stmts);
@@ -165,13 +172,14 @@ async function recordUninstall(env, url, now) {
   return first;
 }
 
-// Keep the database small: per-day rows older than 400 days go.
+// Keep the database small: per-day rows older than 400 days go (checked once a day per Worker instance).
+let prunedOn = "";
 async function prune(env, now) {
   const cutoff = dayOf(now - 400 * DAY);
   await env.DB.batch([
     env.DB.prepare(`DELETE FROM daily WHERE day < ?1`).bind(cutoff),
     env.DB.prepare(`DELETE FROM tool_daily WHERE day < ?1`).bind(cutoff),
-    env.DB.prepare(`DELETE FROM counts WHERE day < ?1`).bind(dayOf(now - 800 * DAY))
+    env.DB.prepare(`DELETE FROM counts WHERE day < ?1`).bind(cutoff)
   ]);
 }
 
@@ -185,7 +193,7 @@ async function readStats(env, days, now = Date.now()) {
   const d7 = dayOf(now - 6 * DAY), d30 = dayOf(now - 29 * DAY);
   const all = async (sql, ...args) => (await db.prepare(sql).bind(...args).all()).results || [];
   const one = async (sql, ...args) => (await db.prepare(sql).bind(...args).first()) || {};
-  const since = now - days * DAY;
+  const since = Date.parse(from); // the same period as the per-day numbers
 
   const [series, counts, totals, life, todayRow, wau, mau, tools, countries, platforms, versions, languages, ai, lifeBuckets, uninstallVersions, usageBuckets] = await Promise.all([
     all(`SELECT day, COUNT(*) AS users, SUM(tasks) AS tasks, SUM(questions) AS questions, SUM(ui_min) AS ui_min
@@ -194,7 +202,7 @@ async function readStats(env, days, now = Date.now()) {
     one(`SELECT COUNT(*) AS installs, SUM(CASE WHEN uninstalled_at IS NULL THEN 1 ELSE 0 END) AS active,
                 SUM(CASE WHEN uninstalled_at IS NOT NULL THEN 1 ELSE 0 END) AS uninstalled,
                 SUM(tasks) AS tasks, SUM(questions) AS questions FROM installs`),
-    one(`SELECT AVG((uninstalled_at - first_seen) / 86400000.0) AS avg_days FROM installs WHERE uninstalled_at IS NOT NULL`),
+    one(`SELECT AVG((uninstalled_at - first_seen) / 86400000.0) AS avg_days, (SELECT MIN(day) FROM daily) AS start FROM installs WHERE uninstalled_at IS NOT NULL AND first_seen > 0`),
     one(`SELECT COUNT(*) AS users, SUM(tasks) AS tasks, SUM(questions) AS questions, AVG(ui_min) AS ui_avg FROM daily WHERE day = ?1`, today),
     one(`SELECT COUNT(DISTINCT id) AS n FROM daily WHERE day >= ?1`, d7),
     one(`SELECT COUNT(DISTINCT id) AS n FROM daily WHERE day >= ?1`, d30),
@@ -206,7 +214,7 @@ async function readStats(env, days, now = Date.now()) {
     all(`SELECT COALESCE(ai, 'unknown') AS k, COUNT(*) AS n FROM installs WHERE last_seen >= ?1 GROUP BY k ORDER BY n DESC`, since),
     all(`SELECT CASE WHEN d < 1 THEN '< 1 day' WHEN d < 3 THEN '1-3 days' WHEN d < 7 THEN '3-7 days'
                      WHEN d < 30 THEN '1-4 weeks' WHEN d < 90 THEN '1-3 months' ELSE '3+ months' END AS k, COUNT(*) AS n
-         FROM (SELECT (uninstalled_at - first_seen) / 86400000.0 AS d FROM installs WHERE uninstalled_at IS NOT NULL) GROUP BY k`),
+         FROM (SELECT (uninstalled_at - first_seen) / 86400000.0 AS d FROM installs WHERE uninstalled_at IS NOT NULL AND first_seen > 0) GROUP BY k`),
     all(`SELECT COALESCE(uninstall_v, '?') AS k, COUNT(*) AS n FROM installs WHERE uninstalled_at >= ?1 GROUP BY k ORDER BY n DESC LIMIT 10`, since),
     all(`SELECT CASE WHEN ui_min = 0 THEN 'under 1 min' WHEN ui_min < 5 THEN '1-5 min' WHEN ui_min < 15 THEN '5-15 min'
                      WHEN ui_min < 60 THEN '15-60 min' ELSE '1 h+' END AS k, COUNT(*) AS n
@@ -227,6 +235,8 @@ async function readStats(env, days, now = Date.now()) {
   }
   const sum = (k) => daysOut.reduce((a, r) => a + r[k], 0);
   const userDays = sum("users");
+  // Days before the first report don't count in the average.
+  const measured = life.start ? Math.min(days, Math.round((Date.parse(today) - Date.parse(life.start)) / DAY) + 1) : days;
   return {
     ok: true, at: new Date(now).toISOString(), days,
     today: {
@@ -240,7 +250,7 @@ async function readStats(env, days, now = Date.now()) {
     },
     range: {
       tasks: sum("tasks"), questions: sum("questions"), installs: sum("installs"), updates: sum("updates"), uninstalls: sum("uninstalls"),
-      avgUsers: Math.round(userDays / days), uiAvg: userDays ? round1(sum("uiMin") / userDays) : 0
+      avgUsers: Math.round(userDays / Math.max(1, measured)), uiAvg: userDays ? round1(sum("uiMin") / userDays) : 0
     },
     series: daysOut, tools, countries, platforms, versions, languages, ai, lifeBuckets, uninstallVersions, usageBuckets
   };
@@ -277,7 +287,7 @@ export default {
       try { body = JSON.parse(text); } catch { return json({ ok: false, error: "bad json" }, 400); }
       if (!body || typeof body !== "object" || !EVENTS.has(String(body.ev || "")) || !anonId(body.id)) return json({ ok: false, error: "bad event" }, 400);
       try { await record(env, req, body, now); } catch (e) { console.error("record failed", e && e.message); return json({ ok: false, error: "server error" }, 500); }
-      if (Math.random() < 0.005 && ctx) ctx.waitUntil(prune(env, now).catch(() => {}));
+      if (prunedOn !== dayOf(now) && ctx) { prunedOn = dayOf(now); ctx.waitUntil(prune(env, now).catch(() => { prunedOn = ""; })); }
       return json({ ok: true });
     }
     if (path === "/u" && req.method === "GET") {
@@ -427,16 +437,18 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
     "compress": "Compress", "images-to-pdf": "Images to PDF", "pdf-to-images": "PDF to images", "edit": "Edit PDF", "sign": "Sign", "watermark": "Watermark",
     "page-numbers": "Page numbers", "protect": "Protect", "unlock": "Unlock", "redact": "Redact", "ai-chat": "Chat with PDF", "ai-summary": "AI summary", "metadata": "Metadata" };
 
+  var asked = 0;
   function load() {
-    var key = store.get(KEY) || "";
+    var key = store.get(KEY) || "", turn = ++asked; // only the newest request may draw
     fetch("api/stats?days=" + days, { headers: key ? { "x-stats-key": key } : {} })
       .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
       .then(function (res) {
+        if (turn !== asked) return;
         if (res.s === 401) return login(key ? "That key didn't work." : "");
         if (!res.j.ok) { $("#body").innerHTML = '<div class="login"><h2>Not ready yet</h2><p class="err">' + esc(res.j.error) + '</p></div>'; return; }
         last = res.j; render(res.j);
       })
-      .catch(function (e) { $("#body").innerHTML = '<div class="login"><p class="err">Couldn\'t load the numbers: ' + esc(e.message) + '</p></div>'; });
+      .catch(function (e) { if (turn === asked) $("#body").innerHTML = '<div class="login"><p class="err">Couldn\'t load the numbers: ' + esc(e.message) + '</p></div>'; });
   }
 
   function login(msg) {

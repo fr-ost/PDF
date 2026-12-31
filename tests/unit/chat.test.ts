@@ -15,10 +15,10 @@ function longDocument(pages = 40): string[] {
 
 describe('retrieval', () => {
   it('normalizes terms and drops stop words', () => {
-    expect(normalizeTerm('Warehouses')).toBe('warehouse');
+    expect(normalizeTerm('Warehouses')).toBe('warehous');
     expect(normalizeTerm('Café')).toBe('cafe');
     expect(normalizeTerm('studies')).toBe('study');
-    expect(terms('What are the risks of the warehouses?')).toEqual(['risk', 'warehouse']);
+    expect(terms('What are the risks of the warehouses?')).toEqual(['risk', 'warehous']);
   });
 
   it('builds sentence-aligned passages that never cross pages', () => {

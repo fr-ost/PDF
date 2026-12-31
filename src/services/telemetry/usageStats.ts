@@ -118,7 +118,7 @@ export function nextEvent(s: UsageState, env: Environment, now: number): UsageEv
     if (env.platform) event.p = env.platform;
     if (env.language) event.l = env.language;
     if (env.ai) event.ai = env.ai;
-    event.ag = env.installedAt ? Math.max(0, Math.floor((now - env.installedAt) / DAY)) : 0;
+    if (env.installedAt) event.ag = Math.max(0, Math.floor((now - env.installedAt) / DAY));
   }
   if (Object.keys(s.counts.t).length) event.t = { ...s.counts.t };
   if (s.counts.q) event.q = s.counts.q;
@@ -142,6 +142,14 @@ export function afterSent(s: UsageState, event: UsageEvent, env: Environment, no
     lastSent: now,
     counts: { t, q: Math.max(0, s.counts.q - (event.q ?? 0)), um: Math.max(0, s.counts.um - (event.um ?? 0)) },
   };
+}
+
+/** Undoes `afterSent` when the report did not arrive (counters made meanwhile stay). */
+export function afterFailed(s: UsageState, before: UsageState, event: UsageEvent): UsageState {
+  if (s.id !== event.id) return s; // turned off (or off and on again) meanwhile
+  const t = { ...s.counts.t };
+  for (const [k, n] of Object.entries(event.t ?? {})) t[k] = (t[k] ?? 0) + n;
+  return { ...before, counts: { t, q: s.counts.q + (event.q ?? 0), um: s.counts.um + (event.um ?? 0) } };
 }
 
 export function randomId(): string {
@@ -242,6 +250,8 @@ function setUninstallUrl(s: UsageState): void {
 
 // ---- sending --------------------------------------------------------------------
 let sending = false;
+const REQUEST_TIMEOUT = 20_000;
+let request: AbortController | null = null;
 
 /** Sends the next due event, if any. Never throws; failures are retried later. */
 export async function flushUsageStats(now = Date.now()): Promise<void> {
@@ -251,26 +261,31 @@ export async function flushUsageStats(now = Date.now()): Promise<void> {
   sending = true;
   try {
     const env = await environment();
-    await withLock(async () => {
-      const current = sanitizeUsageState((await storageGet(KEY)) ?? state);
-      const event = nextEvent(current, env, now);
-      if (!event) return;
-      const res = await fetch(`${USAGE_STATS_ENDPOINT}/e`, {
-        method: 'POST',
-        // text/plain keeps it a "simple" request (no CORS preflight); the Worker parses JSON.
-        headers: { 'content-type': 'text/plain' },
-        body: JSON.stringify(event),
-        credentials: 'omit',
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-        keepalive: true,
-      });
-      if (!res.ok) return;
-      const latest = sanitizeUsageState((await storageGet(KEY)) ?? current);
-      state = afterSent(latest, event, env, now);
-      emit();
-      await storageSet(KEY, state);
+    // Mark the report as sent before it leaves: when this page closes meanwhile (the popup
+    // does), the request still arrives (keepalive) and must not be sent a second time.
+    let before: UsageState | undefined;
+    let event: UsageEvent | null = null;
+    await update((s) => {
+      before = s;
+      event = nextEvent(s, env, now);
+      return event ? afterSent(s, event, env, now) : s;
     });
+    if (!event || !before) return;
+    const controller = (request = new AbortController());
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT);
+    const ok = await fetch(`${USAGE_STATS_ENDPOINT}/e`, {
+      method: 'POST',
+      // text/plain keeps it a "simple" request (no CORS preflight); the Worker parses JSON.
+      headers: { 'content-type': 'text/plain' },
+      body: JSON.stringify(event),
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      keepalive: true,
+      signal: controller.signal,
+    }).then((res) => res.ok, () => false);
+    clearTimeout(timer);
+    if (!ok) await update((s) => afterFailed(s, before!, event!));
   } catch {
     /* offline or blocked: keep the counters for the next try */
   } finally {
@@ -302,6 +317,7 @@ export async function setUsageStatsConsent(on: boolean): Promise<void> {
   );
   setUninstallUrl(next);
   if (on) void flushUsageStats();
+  else request?.abort();
 }
 
 /** "Not now" on the one-time card: stays off, the card doesn't come back. */
@@ -316,6 +332,7 @@ export async function resetUsageStats(): Promise<void> {
     emit();
     await storageRemove([KEY, INSTALLED_AT_KEY]);
   });
+  request?.abort();
   setUninstallUrl(state);
 }
 

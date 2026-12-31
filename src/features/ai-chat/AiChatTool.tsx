@@ -24,7 +24,7 @@ import { blocksToPlainText, parseSummaryBlocks } from '../../ai/markdown';
 import { makeOutput, saveOutput } from '../../services/export-service/download';
 import { baseName } from '../../utils/filenames';
 import { cn } from '../../utils/cn';
-import { useDocumentText } from '../ai-shared/useDocumentText';
+import { hasEnoughText, useDocumentText } from '../ai-shared/useDocumentText';
 import { AiStatusCard, type AiState } from '../ai-shared/AiStatusCard';
 import { UniqueAiMark } from '../ai-shared/UniqueAiMark';
 import { ChatMessageView, type Message, type Source } from './ChatMessage';
@@ -68,7 +68,7 @@ export default function AiChatTool({ tool, initialFiles }: ToolProps) {
   const { text, progress, error: textError } = useDocumentText(entry?.id);
   const index = useMemo(() => (text ? buildIndex(buildPassages(text.pages)) : null), [text]);
   const suggestions = useMemo(() => (text ? suggestQuestions(text.pages.join('\n')) : []), [text]);
-  const hasText = !!text && text.words >= 20;
+  const hasText = hasEnoughText(text);
 
   const api = useMemo(getLanguageModelApi, []);
   const [language, setLanguage] = useState('en');
@@ -168,7 +168,6 @@ export default function AiChatTool({ tool, initialFiles }: ToolProps) {
   const answer = (question: string, history: ChatTurn[]) => {
     if (!index || !entry) return;
     const id = nextId();
-    void noteAiQuestion();
     if (!aiMode) {
       setMessages((ms) => [...ms, { id, role: 'assistant', kind: 'search', question, content: '', status: 'done', results: searchAnswer(index, question) }]);
       countAnswer();
@@ -224,12 +223,13 @@ export default function AiChatTool({ tool, initialFiles }: ToolProps) {
     stickRef.current = true;
     const history = toHistory(messages);
     setMessages((ms) => [...ms, { id: nextId(), role: 'user', content: question }]);
+    if (aiMode) void noteAiQuestion();
     answer(question, history);
   };
 
   const regenerate = () => {
     const last = messages.at(-1);
-    if (busyId || !last || last.role !== 'assistant' || !last.question) return;
+    if (busyId || status === 'checking' || !last || last.role !== 'assistant' || !last.question) return;
     const before = messages.slice(0, -1);
     setMessages(before);
     stickRef.current = true;

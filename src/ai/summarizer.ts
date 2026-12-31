@@ -66,9 +66,13 @@ function sharedContext(options: SummaryOptions): string | undefined {
   return parts.length ? parts.join(' ') : undefined;
 }
 
-function mapError(err: unknown): unknown {
+/** `started`: part of the summary had already arrived. */
+function mapError(err: unknown, started = false): unknown {
+  if (err instanceof PdfToolError) return err;
   const name = (err as { name?: string })?.name;
   if (name === 'AbortError') return new PdfToolError('CANCELLED', 'Summarizing was cancelled.');
+  if (started && name === 'QuotaExceededError') return new PdfToolError('UNSUPPORTED', 'The summary reached the length limit of Unique AI. Choose a shorter length or fewer pages.');
+  if (started || name === 'NotReadableError' || name === 'NetworkError' || name === 'UnknownError') return new PdfToolError('UNSUPPORTED', 'Unique AI couldn’t finish this summary. Try again, or choose another style or fewer pages.');
   if (name === 'NotAllowedError') return new PdfToolError('UNSUPPORTED', 'Unique AI needs a click to finish its one-time setup. Press the button again.');
   if (name === 'NotSupportedError') return new PdfToolError('UNSUPPORTED', 'Unique AI doesn’t support this combination of language and summary style yet.');
   if (name === 'QuotaExceededError') return new PdfToolError('UNSUPPORTED', 'A section of this document is too long for Unique AI. Try a smaller page range.');
@@ -121,6 +125,7 @@ export async function summarizeDocument(
     throw mapError(err);
   }
 
+  let started = false;
   try {
     onStage({ kind: 'preparing' });
     const quota = final.inputQuota && final.inputQuota > 0 ? final.inputQuota : 4000;
@@ -162,14 +167,17 @@ export async function summarizeDocument(
     const runOptions: SummarizerRunOptions = { ...(signal ? { signal } : {}) };
     let text: string;
     if (typeof final.summarizeStreaming === 'function') {
-      text = await readStream(final.summarizeStreaming(input, runOptions), onText, signal);
+      text = await readStream(final.summarizeStreaming(input, runOptions), (t) => {
+        started = true;
+        onText(t);
+      }, signal);
     } else {
       text = await final.summarize(input, runOptions);
       onText(text);
     }
     return text.trim();
   } catch (err) {
-    throw mapError(err);
+    throw mapError(err, started);
   } finally {
     final.destroy();
   }

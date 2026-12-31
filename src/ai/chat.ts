@@ -125,10 +125,13 @@ export function buildPrompt(o: { fileName: string; pageCount: number; passages: 
   return `Document: "${o.fileName}" (${o.pageCount} ${o.pageCount === 1 ? 'page' : 'pages'}). Below is ${scope}.\n\nExcerpts:\n${excerpts || '(no text)'}\n\n${history}Question: ${o.question}`;
 }
 
-export function mapChatError(err: unknown): unknown {
+/** `started`: part of the answer had already arrived, so the question itself was fine. */
+export function mapChatError(err: unknown, started = false): unknown {
   if (err instanceof PdfToolError) return err;
   const name = (err as { name?: string })?.name;
   if (name === 'AbortError') return new PdfToolError('CANCELLED', 'Stopped.');
+  if (started && name === 'QuotaExceededError') return new PdfToolError('UNSUPPORTED', 'This answer reached the length limit of Unique AI. Ask about a smaller part for more detail.');
+  if (started || name === 'NotReadableError' || name === 'NetworkError') return new PdfToolError('UNSUPPORTED', 'Unique AI couldn’t finish this answer. Try again or rephrase your question.');
   if (name === 'NotAllowedError') return new PdfToolError('UNSUPPORTED', 'Unique AI needs a click to finish its one-time setup. Send your question again.');
   if (name === 'NotSupportedError') return new PdfToolError('UNSUPPORTED', 'Unique AI doesn’t support this language yet. Try English.');
   if (name === 'QuotaExceededError') return new PdfToolError('UNSUPPORTED', 'That question is too long for Unique AI. Try a shorter one.');
@@ -231,17 +234,24 @@ export class DocumentChat {
     }
     callbacks.onStage?.({ kind: 'reading', pages: pagesOf(context.passages) });
 
+    const open = (from: LanguageModelSession) =>
+      from.clone
+        ? from.clone(signal ? { signal } : undefined)
+        : this.api.create({ ...chatCoreOptions(this.language), initialPrompts: [{ role: 'system', content: systemPrompt(this.language) }], ...(signal ? { signal } : {}) });
     let session: LanguageModelSession;
     try {
-      session = base.clone
-        ? await base.clone(signal ? { signal } : undefined)
-        : await this.api.create({ ...chatCoreOptions(this.language), initialPrompts: [{ role: 'system', content: systemPrompt(this.language) }], ...(signal ? { signal } : {}) });
+      session = await open(base).catch(async (err: unknown) => {
+        // Chrome replaced or restarted the model: this base session is lost for good, a new one works.
+        if (!base.clone || !['InvalidStateError', 'OperationError', 'UnknownError'].includes((err as { name?: string })?.name ?? '')) throw err;
+        if (this.base === base) this.base = this.creating = null;
+        return open(await abortable(this.prepare(), signal));
+      });
     } catch (err) {
       throw mapChatError(err);
     }
+    let answer = '';
     try {
       callbacks.onStage?.({ kind: 'writing' });
-      let answer = '';
       if (session.promptStreaming) {
         const reader = session.promptStreaming(prompt, signal ? { signal } : undefined).getReader();
         const accumulate = createStreamAccumulator();
@@ -257,7 +267,7 @@ export class DocumentChat {
       }
       return { answer: answer.trim(), mode: context.mode, passages: context.passages, ranked: context.ranked };
     } catch (err) {
-      throw mapChatError(err);
+      throw mapChatError(err, answer !== '');
     } finally {
       session.destroy();
     }
@@ -285,22 +295,22 @@ export type CitationPiece = { type: 'text'; text: string } | { type: 'cite'; pag
 // A page prefix needs a dot or a space after "p"/"pp", so "(P1)" or "(p53)" are not page references.
 // Also Spanish (pág., página) and Japanese (ページ, 頁) forms, and full-width brackets.
 const PAGE_PREFIX = String.raw`(?:pp?\.\s*|pp?\s+|pages?\s*|pg\.\s*|pg\s+|p[áa]gs?\.\s*|p[áa]ginas?\s*|ページ\s*|頁\s*)`;
-const PAGE_SEPARATOR = String.raw`\s*(?:[-–—~〜,，、;；&]|\band\b|\by\b)\s*`;
+const PAGE_SEPARATOR = String.raw`\s*(?:[,，、]\s*(?:and|y)\b|[-–—~〜～,，、;；&]|\band\b|\by\b)\s*`;
 const CITATION = new RegExp(
-  String.raw`[[(［（]\s*(?:${PAGE_PREFIX}(\d{1,4}(?:${PAGE_SEPARATOR}${PAGE_PREFIX}?\d{1,4})*)|(\d{1,4})\s*(?:ページ|頁))\s*[\])］）]`,
+  String.raw`[[(［（]\s*(?:${PAGE_PREFIX}(\d{1,4}(?:${PAGE_SEPARATOR}${PAGE_PREFIX}?\d{1,4})*)|(\d{1,4}(?:${PAGE_SEPARATOR}\d{1,4})*)\s*(?:ページ|頁))\s*[\])］）]`,
   'gi',
 );
 
 function citationPages(spec: string, pageCount: number): number[] {
   const pages: number[] = [];
   for (const raw of spec.split(/\s*(?:[,，、;；&]|\band\b|\by\b)\s*/i)) {
-    const part = raw.replace(/[^\d\-–—~〜]+/g, ' ');
-    const range = part.match(/(\d{1,4})\s*[-–—~〜]\s*(\d{1,4})/);
+    const part = raw.replace(/[^\d\-–—~〜～]+/g, ' ');
+    const range = part.match(/(\d{1,4})\s*[-–—~〜～]\s*(\d{1,4})/);
     if (range) {
       const from = Number(range[1]);
       const to = Number(range[2]);
       if (to >= from && to - from <= 10) for (let p = from; p <= to; p++) pages.push(p);
-      else pages.push(from);
+      else pages.push(from, ...(to > from ? [to] : [])); // a long range: its first and last page
       continue;
     }
     const single = part.match(/(\d{1,4})/);

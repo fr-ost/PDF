@@ -36,6 +36,7 @@ export function parseInline(text: string): Inline[] {
 export function parseSummaryBlocks(markdown: string): Block[] {
   const blocks: Block[] = [];
   let paragraph: string[] = [];
+  let code = false;
   const flush = () => {
     if (paragraph.length) blocks.push({ kind: 'paragraph', inline: parseInline(paragraph.join(' ')) });
     paragraph = [];
@@ -44,6 +45,20 @@ export function parseSummaryBlocks(markdown: string): Block[] {
     const line = raw.trim();
     if (!line) {
       flush();
+      continue;
+    }
+    if (line.startsWith('```')) {
+      flush();
+      code = !code;
+      continue;
+    }
+    if (code) {
+      blocks.push({ kind: 'paragraph', inline: [{ text: raw, code: true }] });
+      continue;
+    }
+    if (/^\|.*\|$/.test(line)) {
+      flush();
+      if (!/^[|\s:-]+$/.test(line)) blocks.push({ kind: 'paragraph', inline: parseInline(line.slice(1, -1).split('|').map((c) => c.trim()).join(' · ')) });
       continue;
     }
     let m: RegExpExecArray | null;

@@ -3,6 +3,7 @@ import { Check, Copy, RefreshCw, Search, Square, TriangleAlert } from 'lucide-re
 import { parseSummaryBlocks, type Block, type Inline } from '../../ai/markdown';
 import { splitCitations, type ChatStage } from '../../ai/chat';
 import type { ScoredPassage } from '../../ai/retrieval';
+import { STOPWORDS } from '../../ai/extractive';
 import { cn } from '../../utils/cn';
 import { UniqueAiMark } from '../ai-shared/UniqueAiMark';
 
@@ -136,9 +137,10 @@ function escapeRegExp(s: string): string {
 
 /** Highlights the question's words in a passage. */
 function Highlighted({ text, query }: { text: string; query: string }) {
-  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((w) => !['what', 'which', 'when', 'where', 'does', 'that', 'this', 'with', 'about', 'from', 'have', 'there'].includes(w));
+  const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])].filter((w) => !STOPWORDS.has(w));
   if (!words.length) return <>{text}</>;
-  const re = new RegExp(`(${words.map((w) => escapeRegExp(w.length > 4 ? w.slice(0, -1) : w)).join('|')})[\\p{L}\\p{N}]*`, 'giu');
+  // From the start of a word (Chinese and Japanese have no spaces: exactly the word).
+  const re = new RegExp(words.map((w) => (/[\u3040-\u30ff\u3400-\u9fff]/.test(w) ? escapeRegExp(w) : `(?<![\\p{L}\\p{N}])${escapeRegExp(w.length > 4 ? w.slice(0, -1) : w)}[\\p{L}\\p{N}]*`)).join('|'), 'giu');
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(re)) {
@@ -154,7 +156,7 @@ function SearchResults({ results, question, onCite }: { results: ScoredPassage[]
   if (!results.length) return <p className="text-[15px] text-fg-muted">I couldn’t find anything about that in this document.</p>;
   return (
     <div className="space-y-2" data-testid="chat-results">
-      <p className="text-[14px] text-fg-muted">These passages match your question best:</p>
+      <p className="text-[14px] text-fg-muted">{results.some((r) => r.score > 0) ? 'These passages match your question best:' : 'I couldn’t find anything about that in this document. It starts like this:'}</p>
       {results.map(({ passage }) => (
         <button
           key={passage.id}
