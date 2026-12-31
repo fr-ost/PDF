@@ -1,7 +1,8 @@
+import { brotliCompressSync } from 'node:zlib';
 import type { Page } from '@playwright/test';
 import { PDFDocument, StandardFonts, type PDFFont } from '@cantoo/pdf-lib';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
-import { objectPdf, stream } from '../helpers/objectPdf';
+import { objectPdf, plainText, stream } from '../helpers/objectPdf';
 import { extractText, renderPage } from '../helpers/pdfjs';
 
 /** One page of 400 × 300 points for each text, with the text at 30, 100 from the top left. */
@@ -11,6 +12,18 @@ async function letter(...texts: string[]): Promise<{ doc: PDFDocument; font: PDF
   for (const text of texts) doc.addPage([400, 300]).drawText(text, { x: 30, y: 200, size: 12, font });
   return { doc, font };
 }
+
+/** A letter with a second page, whose instructions are object 7. Both pages have the same list of fonts and pictures. */
+const twoPages = (objects: Record<number, string>): Uint8Array => objectPdf({
+  1: '<< /Type /Catalog /Pages 2 0 R >>',
+  2: '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+  3: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources 8 0 R /Contents 6 0 R >>',
+  4: '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources 8 0 R /Contents 7 0 R >>',
+  5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  6: stream('BT /F1 12 Tf 30 200 Td (Letter to John Smith) Tj ET'),
+  8: '<< /Font << /F1 5 0 R >> >>',
+  ...objects,
+});
 
 async function openForRedaction(app: Page, doc: PDFDocument | Uint8Array): Promise<void> {
   await openTool(app, 'redact');
@@ -88,16 +101,7 @@ test.describe('searching for text to redact', () => {
 
 test.describe('checking the redacted file', () => {
   test('pages that cannot be read are named, before and after', async ({ app }) => {
-    const page = (contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /F1 5 0 R >> >> /Contents ${contents} 0 R >>`;
-    await openForRedaction(app, objectPdf({
-      1: '<< /Type /Catalog /Pages 2 0 R >>',
-      2: '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-      3: page(6),
-      4: page(7),
-      5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-      6: stream('BT /F1 12 Tf 30 200 Td (Letter to John Smith) Tj ET'),
-      7: stream('not compressed', '/Filter /BrotliDecode'),
-    }));
+    await openForRedaction(app, twoPages({ 7: stream('not compressed', '/Filter /BrotliDecode') }));
     await search(app, 'Smith', '1 match on 1 page');
     await expect(app.getByText('The text of page 2 could not be read and was not searched.')).toBeVisible();
     await app.getByRole('button', { name: 'Mark all' }).click();
@@ -105,6 +109,25 @@ test.describe('checking the redacted file', () => {
     await expect(app.getByText('The text of page 2 could not be read', { exact: true })).toBeVisible();
     await expect(app.getByText('“Smith” may still be there, but can’t be found in the rest of the new file.')).toBeVisible();
     await expect(app.getByText('Verified')).toHaveCount(0);
+  });
+
+  test('a page that may have pictures of a redacted one has to be marked as well', async ({ app }) => {
+    const compressed = brotliCompressSync(Buffer.from('BT /F1 12 Tf 30 200 Td (Copy for the files) Tj ET')).toString('latin1');
+    await openForRedaction(app, twoPages({
+      6: stream('q 100 0 0 50 30 200 cm /Photo Do Q'),
+      7: stream(compressed, '/Filter /BrotliDecode'),
+      8: '<< /Font << /F1 5 0 R >> /XObject << /Photo 9 0 R >> >>',
+      9: stream('PHOTO!', '/Type /XObject /Subtype /Image /Width 6 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray'),
+    }));
+    await app.getByRole('button', { name: 'Redact whole page' }).click();
+    await runPrimary(app);
+    await app.getByRole('dialog').getByRole('button', { name: 'Redact' }).click();
+    await expect(app.getByTestId('error-message')).toHaveText(/^Page 2 may contain pictures of a redacted page/);
+    await app.getByRole('button', { name: 'Next page' }).click();
+    await expect(app.getByText('Page 2 of 2')).toBeVisible();
+    await app.getByRole('button', { name: 'Redact whole page' }).click();
+    await redact(app);
+    expect(await plainText((await downloadResult(app)).bytes)).not.toContain('PHOTO!');
   });
 
   test('a name that is still in a form field is reported with its page', async ({ app }) => {
