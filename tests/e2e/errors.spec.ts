@@ -124,6 +124,31 @@ test.describe('file handling and errors', () => {
     await expect(app.getByTestId('file-tile')).toHaveCount(1);
     await expect(app.getByText('“notes.txt” was not added')).toBeVisible();
   });
+
+  test('only files light up a drop zone, not dragged text', async ({ app }) => {
+    const drag = (target: string, text: boolean) =>
+      app.evaluate(
+        ({ target, text }) => {
+          const dt = new DataTransfer();
+          if (text) dt.setData('text/plain', 'some selected words');
+          else dt.items.add(new File(['x'], 'a.pdf'));
+          const el = document.querySelector(target)!;
+          el.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+          const over = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+          el.dispatchEvent(over);
+          return over.defaultPrevented;
+        },
+        { target, text },
+      );
+    expect(await drag('[data-testid=dropzone]', true)).toBe(false);
+    await expect(app.getByText('Drop PDFs or images here')).toBeVisible();
+    expect(await drag('[data-testid=tool-card-rotate]', true)).toBe(false);
+    await expect(app.getByTestId('tool-card-rotate')).not.toContainText('Drop to open');
+    expect(await drag('[data-testid=dropzone]', false)).toBe(true);
+    await expect(app.getByText('Release to add files')).toBeVisible();
+    expect(await drag('[data-testid=tool-card-rotate]', false)).toBe(true);
+    await expect(app.getByTestId('tool-card-rotate')).toContainText('Drop to open with these files');
+  });
 });
 
 test('warns before modifying a digitally signed PDF', async ({ app }) => {

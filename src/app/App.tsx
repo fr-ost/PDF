@@ -13,6 +13,7 @@ import { cancelPendingNavigation, confirmPendingNavigation, usePendingNavigation
 import { useApplyTheme } from '../hooks/useTheme';
 import { ToastProvider } from '../components/ui/Toast';
 import { ConfirmDialog } from '../components/ui/Dialog';
+import { isFileDrag } from '../components/tool/Dropzone';
 import { useEffect } from 'react';
 import { CommandPalette, toggleCommandPalette } from './shell/CommandPalette';
 import { CATEGORY_INFO, getTool } from '../features/registry';
@@ -78,7 +79,6 @@ export function App() {
   // A file dropped outside a drop zone would make Chrome open it in place of
   // the app (losing any work). Drop zones handle their own events first.
   useEffect(() => {
-    const isFileDrag = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
     const onDragOver = (e: DragEvent) => {
       if (!isFileDrag(e) || e.defaultPrevented) return;
       e.preventDefault();

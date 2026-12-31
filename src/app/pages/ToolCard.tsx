@@ -4,7 +4,7 @@ import { CATEGORY_INFO, type ToolDefinition } from '../../features/registry';
 import { accentStyle } from '../../features/categories';
 import { handOffFiles, navigate, routeHref } from '../router';
 import { cn } from '../../utils/cn';
-import { filesFromDataTransfer } from '../../components/tool/Dropzone';
+import { filesFromDataTransfer, isFileDrag } from '../../components/tool/Dropzone';
 
 const spotlightFrames = new WeakMap<HTMLElement, { frame: number; x: number; y: number }>();
 
@@ -46,11 +46,13 @@ export function ToolCard({ tool, showCategory, index = 0, headingLevel = 3 }: { 
       onPointerEnter={tool.preload}
       onFocus={tool.preload}
       onDragOver={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         setOver(false);
         const files = filesFromDataTransfer(e.dataTransfer);

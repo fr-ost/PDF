@@ -4,6 +4,11 @@ import { cn } from '../../utils/cn';
 import { ACCEPT_ATTR, type FileKind } from '../../services/file-service/files';
 import { Button } from '../ui/Button';
 
+/** True while files are dragged; selected text and links can't be dropped here. */
+export function isFileDrag(e: { dataTransfer: DataTransfer | null }): boolean {
+  return !!e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files');
+}
+
 export function filesFromDataTransfer(dt: DataTransfer | null): File[] {
   if (!dt) return [];
   return Array.from(dt.files ?? []);
@@ -61,6 +66,7 @@ export function Dropzone({
   const noun = isImage ? (multiple ? 'images' : 'an image') : accept.length > 1 ? 'files' : multiple ? 'PDF files' : 'a PDF file';
 
   const onDrop = (e: DragEvent) => {
+    if (!isFileDrag(e)) return;
     e.preventDefault();
     depth.current = 0;
     setOver(false);
@@ -71,11 +77,13 @@ export function Dropzone({
   return (
     <div
       onDragEnter={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         depth.current++;
         setOver(true);
       }}
       onDragOver={(e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'copy';
       }}
