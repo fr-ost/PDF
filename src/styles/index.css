@@ -296,6 +296,9 @@
 @keyframes caret {
   50% { opacity: 0; }
 }
+@keyframes field-mark {
+  from { opacity: 0; }
+}
 @keyframes shine {
   from { transform: translateX(-120%) skewX(-18deg); }
   to { transform: translateX(260%) skewX(-18deg); }
@@ -635,6 +638,106 @@ html.theme-reveal::view-transition-group(*) {
   .page-caret {
     fill: #111;
     animation: caret-blink 1.06s step-end infinite;
+  }
+  /* Form fields: a tint says what can be filled in, as in other PDF apps. */
+  .page-field {
+    --field-line: color-mix(in srgb, var(--page-accent) 30%, transparent);
+    position: absolute;
+    border-radius: 1px;
+    background: color-mix(in srgb, var(--page-accent) 10%, transparent);
+    outline: 1px solid transparent;
+    transition: outline-color 120ms;
+    pointer-events: auto;
+  }
+  .page-field.is-needed {
+    outline-color: rgb(220 38 38 / 0.55);
+  }
+  .page-field:hover {
+    outline-color: var(--page-accent);
+  }
+  .page-field.is-active,
+  .page-field:focus-within {
+    outline: 2px solid var(--page-accent);
+    background: none;
+  }
+  .page-field.is-fixed,
+  .page-field:has(:disabled) {
+    background: none;
+    outline-color: transparent;
+  }
+  .page-field.is-fixed {
+    pointer-events: none;
+  }
+  .page-field-text,
+  .page-field-box {
+    position: absolute;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    appearance: none;
+    outline: none;
+  }
+  .page-field-text {
+    background-color: color-mix(in srgb, var(--page-accent) 10%, var(--field-paper));
+    opacity: 0;
+    resize: none;
+    tab-size: 4;
+    overflow-wrap: anywhere;
+    scrollbar-width: none;
+  }
+  .page-field.is-own .page-field-text {
+    opacity: 1;
+  }
+  .page-field.is-active .page-field-text {
+    background-color: var(--field-paper);
+  }
+  .page-field.is-bare:not(.is-active) .page-field-text,
+  .page-field:has(:disabled) .page-field-text {
+    background-color: transparent;
+  }
+  select.page-field-text {
+    cursor: pointer;
+  }
+  select.page-field-text option {
+    background-color: #fff;
+    color: #111;
+  }
+  select.page-field-list {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  select.page-field-list option {
+    min-height: 0;
+    height: var(--row);
+    padding: 0 var(--inside);
+    background-color: transparent;
+    color: inherit;
+  }
+  select.page-field-list option:checked {
+    background: #99c1da linear-gradient(#99c1da, #99c1da);
+  }
+  .page-field-box {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+  }
+  .page-field-arrow {
+    position: absolute;
+    top: 50%;
+    right: 2px;
+    translate: 0 -50%;
+    color: var(--page-accent);
+    pointer-events: none;
+  }
+  /* Only pages that take long to draw need it. */
+  .page-field-mark {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    animation: field-mark 160ms step-end;
   }
   .page-match {
     fill: #fde047;

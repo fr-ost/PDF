@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { changesOf, hasChanges } from '@/features/editor/edits';
 import { Editor } from '@/features/editor/editor';
-import { missingLetters, placeOf } from '@/features/editor/fields';
+import { answerFont, answerOf, descriptionOf, isInPicture, missingLetters, placeOf, radioGroups, textIn } from '@/features/editor/fields';
 import type { PageModel } from '@/features/editor/shownText';
 import type { FieldLook, FieldWidget, FormField } from '@/pdf/forms/model';
 import type { Matrix } from '@/pdf/matrix';
@@ -19,11 +19,15 @@ const book = new FontBook();
 book.add([font('form', 'abc山'), font('arimo-regular', 'abcdé', { family: 'Arimo', bundled: true })]);
 
 const field = (name: string, extra: Partial<FormField> = {}): FormField => ({ name, label: name, kind: 'text', value: [], pages: [0], isReadOnly: false, isRequired: false, ...extra });
-const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: [], fonts: [], newFonts: [], isScan: false } });
+const widget = (of: FormField, extra: Partial<FieldWidget> = {}): FieldWidget => ({ field: of, box: [50, 700, 250, 722], turn: 0, look: { font: 'arimo-regular', size: 12, color: '#000000', align: 'left', border: 1 }, ...extra });
+/** The fields of every page. */
+let widgets: FieldWidget[][] = [];
+const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: widgets[index] ?? [], fonts: [], newFonts: [], isScan: false } });
 let editor: Editor;
 let clock = 0;
 beforeEach(() => {
   clock = 0;
+  widgets = [];
   editor = new Editor({ pageCount: 3, page, book }, () => clock);
 });
 const fields = (index: number): unknown => changesOf(editor.state.edits.pages[index]).fields;
@@ -76,6 +80,116 @@ describe('an answer', () => {
   });
 });
 
+describe('the field that is being filled in', () => {
+  const [name, town] = [field('name', { pages: [0, 2] }), field('town', { pages: [1] })];
+  beforeEach(() => {
+    widgets = [[widget(town), widget(name)], [widget(town)], [widget(name)]];
+  });
+
+  it('is the only thing that is chosen', () => {
+    editor.add({ id: 'x', page: 0, type: 'whiteout', x: 0, y: 0, w: 10, h: 10, color: '#ffffff', opacity: 1 });
+    expect(editor.state.selected?.id).toBe('x');
+    editor.enterField({ page: 0, index: 1 });
+    expect([editor.state.selected, editor.state.field]).toEqual([undefined, { page: 0, index: 1 }]);
+    editor.fill(name, ['Ann']);
+    expect(editor.state.field).toEqual({ page: 0, index: 1 });
+    editor.select({ page: 0, kind: 'object', id: 'x' });
+    expect(editor.state.field).toBeUndefined();
+    editor.enterField({ page: 0, index: 1 });
+    editor.setTool('draw');
+    expect(editor.state.field).toBeUndefined();
+  });
+
+  it('is left without touching what came after it', () => {
+    editor.enterField({ page: 0, index: 0 });
+    editor.enterField({ page: 0, index: 1 });
+    // The first field says that it lost the keyboard when the second one already has it.
+    editor.leaveField({ page: 0, index: 0 });
+    expect(editor.state.field).toEqual({ page: 0, index: 1 });
+    editor.leaveField({ page: 0, index: 1 });
+    expect(editor.state.field).toBeUndefined();
+  });
+
+  it('is the one that an undone change belongs to', () => {
+    editor.enterField({ page: 0, index: 1 });
+    editor.fill(name, ['Ann']);
+    editor.enterField({ page: 1, index: 0 });
+    editor.fill(town, ['Oslo']);
+    editor.undo();
+    expect(editor.state.field).toEqual({ page: 1, index: 0, isRevealed: true });
+    editor.undo();
+    expect(editor.state.field).toEqual({ page: 0, index: 1, isRevealed: true });
+    editor.leaveField({ page: 0, index: 1 });
+    expect(editor.state.field).toBeUndefined();
+    editor.enterField({ page: 2, index: 0 });
+    editor.redo();
+    // It is the same field where someone already is.
+    expect(editor.state.field).toEqual({ page: 2, index: 0, isRevealed: true });
+    editor.add({ id: 'x', page: 0, type: 'whiteout', x: 0, y: 0, w: 10, h: 10, color: '#ffffff', opacity: 1 });
+    editor.enterField({ page: 0, index: 0 });
+    editor.undo();
+    expect(editor.state.field).toBeUndefined();
+  });
+});
+
+describe('what the page itself shows', () => {
+  const name = field('name', { value: ['Maria'] });
+  const shown = { fields: { name: ['Anna'] }, isChanged: true };
+
+  it('is an answer once it has been drawn', () => {
+    expect(isInPicture(widget(name), ['Maria'], { fields: {}, isChanged: false })).toBe(true);
+    expect(isInPicture(widget(name), ['Anna'], { fields: {}, isChanged: false })).toBe(false);
+    expect(isInPicture(widget(name), ['Anna'], shown)).toBe(true);
+    expect(isInPicture(widget(name), ['Maria'], shown)).toBe(false);
+    // Nothing is there yet.
+    expect(isInPicture(widget(name), ['Maria'], undefined)).toBe(false);
+  });
+
+  it('is not what the form leaves to other apps, until the page has changed', () => {
+    const undrawn = widget(name, { isUndrawn: true });
+    expect(isInPicture(undrawn, ['Maria'], { fields: {}, isChanged: false })).toBe(false);
+    expect(isInPicture(undrawn, ['Maria'], { fields: { town: ['Oslo'] }, isChanged: true })).toBe(true);
+  });
+});
+
+describe('a control for a field', () => {
+  const country = field('country', { kind: 'choice', isEditable: true, options: [{ value: 'NO', label: 'Norway' }, { value: 'FI', label: 'Finland' }] });
+
+  it('has the text of the answer, and turns text into one', () => {
+    const name = field('name');
+    expect(textIn(name, [])).toBe('');
+    expect(textIn(name, ['Ann'])).toBe('Ann');
+    expect(answerOf(name, 'Ann')).toEqual(['Ann']);
+    // An empty field has no answer, so it is the same as before someone wrote in it.
+    expect(answerOf(name, '')).toEqual([]);
+  });
+
+  it('shows the names of options, and stores what the form knows them by', () => {
+    expect(textIn(country, ['FI'])).toBe('Finland');
+    expect(answerOf(country, 'Finland')).toEqual(['FI']);
+    expect(answerOf(country, 'Bangladesh')).toEqual(['Bangladesh']);
+    expect(textIn(country, ['Bangladesh'])).toBe('Bangladesh');
+  });
+
+  it('is described only by words that are meant for people', () => {
+    expect(descriptionOf(field('form.f1_01', { label: 'f1_01' }))).toBeUndefined();
+    expect(descriptionOf(field('form.f1_01', { label: 'Date of birth' }))).toBe('Date of birth');
+  });
+
+  it('makes text as large as the page does', () => {
+    const { width } = answerFont(book, { font: 'arimo-regular', own: 'form', size: 12, color: '#000000', align: 'left', border: 1 });
+    expect(width('abc')).toBe(1.5);
+    expect(width('山é')).toBe(1);
+  });
+
+  it('lets one button of a group be chosen, or all that stand for the same answer', () => {
+    const size = field('size', { kind: 'radio' });
+    const names = radioGroups(['S', 'M', 'S'].map((state) => widget(size, { state })), 0);
+    expect(names[0]).toBe(names[1]);
+    expect(names[2]).not.toBe(names[0]);
+  });
+});
+
 describe('a page with answers', () => {
   it('is shown as it will be saved', async () => {
     const doc = await makeForm(({ widget }) => [[widget({ T: string('name'), FT: 'Tx', Rect: [50, 700, 250, 722] })]]);
@@ -97,21 +211,21 @@ describe('a page with answers', () => {
 });
 
 describe('the place of a field', () => {
-  const widget = (box: FieldWidget['box'], turn: FieldWidget['turn'] = 0): FieldWidget => ({ field: field('a'), box, turn, look: { font: 'arimo-regular', size: 12, color: '#000000', align: 'left', border: 1 } });
+  const at = (box: FieldWidget['box'], turn: FieldWidget['turn'] = 0): FieldWidget => widget(field('a'), { box, turn });
   /** A page of 600 × 800 points that is turned clockwise. */
   const VIEWS: Record<number, Matrix> = { 0: [1, 0, 0, -1, 0, 800], 90: [0, 1, 1, 0, 0, 0], 180: [-1, 0, 0, 1, 600, 0], 270: [0, -1, -1, 0, 800, 600] };
 
   it('is counted from the top of the page', () => {
-    expect(placeOf(widget([50, 700, 250, 722]), VIEWS[0]!)).toEqual({ x: 150, y: 89, width: 200, height: 22, angle: 0 });
+    expect(placeOf(at([50, 700, 250, 722]), VIEWS[0]!)).toEqual({ x: 150, y: 89, width: 200, height: 22, angle: 0 });
   });
 
   it('turns with the page, and against it when the form says so', () => {
-    expect(placeOf(widget([50, 700, 250, 722]), VIEWS[90]!)).toEqual({ x: 711, y: 150, width: 200, height: 22, angle: 90 });
+    expect(placeOf(at([50, 700, 250, 722]), VIEWS[90]!)).toEqual({ x: 711, y: 150, width: 200, height: 22, angle: 90 });
     // Text that runs up the page is upright again on a page that is turned.
-    expect(placeOf(widget([50, 600, 72, 720], 90), VIEWS[90]!)).toEqual({ x: 660, y: 61, width: 120, height: 22, angle: 0 });
-    expect(placeOf(widget([50, 600, 72, 720], 90), VIEWS[0]!)).toEqual({ x: 61, y: 140, width: 120, height: 22, angle: 270 });
-    expect(placeOf(widget([50, 700, 250, 722]), VIEWS[180]!)).toMatchObject({ angle: 180, width: 200 });
-    expect(placeOf(widget([50, 700, 250, 722], 90), VIEWS[270]!)).toMatchObject({ angle: 180, width: 22, height: 200 });
+    expect(placeOf(at([50, 600, 72, 720], 90), VIEWS[90]!)).toEqual({ x: 660, y: 61, width: 120, height: 22, angle: 0 });
+    expect(placeOf(at([50, 600, 72, 720], 90), VIEWS[0]!)).toEqual({ x: 61, y: 140, width: 120, height: 22, angle: 270 });
+    expect(placeOf(at([50, 700, 250, 722]), VIEWS[180]!)).toMatchObject({ angle: 180, width: 200 });
+    expect(placeOf(at([50, 700, 250, 722], 90), VIEWS[270]!)).toMatchObject({ angle: 180, width: 22, height: 200 });
   });
 });
 

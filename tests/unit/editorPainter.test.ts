@@ -2,7 +2,7 @@
 import { GlobalFonts, createCanvas, type Canvas } from '@napi-rs/canvas';
 import type { PDFContext } from '@cantoo/pdf-lib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { EMPTY_EDITS, withBlock, withImage, type Edits } from '@/features/editor/edits';
+import { EMPTY_EDITS, withBlock, withImage, type Edits, type PageEdits } from '@/features/editor/edits';
 import { LiveFonts } from '@/features/editor/liveFonts';
 import type { OpenDocument } from '@/features/editor/openDocument';
 import { PagePainter, type Live, type Painted, type View } from '@/features/editor/pagePainter';
@@ -25,6 +25,8 @@ interface Setup {
   painter: PagePainter;
   /** What was painted, in order. */
   states: Painted[];
+  /** The changes that the canvas shows. */
+  shown: () => PageEdits | undefined;
   errors: unknown[];
   calls: Call[];
   /** Colour at a point of the displayed page. */
@@ -40,11 +42,15 @@ async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: 
   const model = await document.read(0);
   const canvas = createCanvas(1, 1);
   const states: Painted[] = [];
+  let latest: PageEdits | undefined;
   const errors: unknown[] = [];
   const fonts = new LiveFonts(engines, async (id) => `Test ${id}`);
   await fonts.load(['arimo-regular']);
   const painter = new PagePainter(document, 0, fonts, canvas as unknown as HTMLCanvasElement, {
-    onPaint: (state) => states.push(state),
+    onPaint: (state, edits) => {
+      states.push(state);
+      latest = edits;
+    },
     onError: (error) => errors.push(error),
     makeCanvas: () => createCanvas(1, 1) as unknown as HTMLCanvasElement,
     pause,
@@ -56,7 +62,7 @@ async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: 
     for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! < 380) count++;
     return count;
   };
-  return { document, model, painter, states, errors, calls: engines.calls, at, ink, canvas };
+  return { document, model, painter, states, shown: () => latest, errors, calls: engines.calls, at, ink, canvas };
 }
 
 const until = (check: () => boolean): Promise<void> => vi.waitFor(() => { if (!check()) throw new Error('not yet'); }, { timeout: 5000, interval: 5 });
@@ -187,6 +193,20 @@ describe('the picture of a page', () => {
     // Not every state in between got a page of its own.
     expect(wanted()).toEqual([3, 1]);
     expect(most).toBe(1);
+    painter.close();
+  });
+
+  it('says which changes it shows', async () => {
+    const { painter, states, shown, model } = await setUp(textPage);
+    painter.update({ edits: undefined, scale: SCALE });
+    await until(() => states.length === 1);
+    expect(shown()).toBeUndefined();
+    const { edits, live } = typed(model, '!');
+    await goLive(painter, states, { edits: edits.pages[0], scale: SCALE, live });
+    expect(shown()).toEqual(edits.pages[0]);
+    const last = typed(model, '!?').edits.pages[0];
+    painter.update({ edits: last, scale: SCALE });
+    await until(() => states.at(-1) === 'exact' && shown() === last);
     painter.close();
   });
 

@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
+import { registration } from './editorHelpers';
 import { addFiles, expect, openTool, pdfFile, runPrimary, settled, test } from './fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from './fakeAi';
 import { makeImagePdf, makeProsePdf, makeTextPdf } from '../helpers/fixtures';
@@ -180,6 +181,15 @@ test.describe('accessibility', () => {
         await app.getByTestId(`tool-${tool}`).click();
         await expectAccessible(app, `${theme}: editor, ${tool}`);
       }
+      await goHome(app);
+
+      await openTool(app, 'edit');
+      await addFiles(app, [pdfFile('registration.pdf', await registration())]);
+      await app.getByRole('radio', { name: 'Size: M' }).click();
+      await app.getByRole('textbox', { name: 'Full name' }).first().click();
+      await app.keyboard.type('Mr. 山');
+      await expect(app.getByTestId('context-bar')).toContainText('山');
+      await expectAccessible(app, `${theme}: editor with a form`);
       await goHome(app);
     });
   });

@@ -1,5 +1,6 @@
 /** Documents for the editor and ways to point at what is on their pages. */
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { FLAG, makeForm, string } from '../helpers/forms';
 import { openWithPdfjs } from '../helpers/pdfjs';
 import { addFiles, openTool, pdfFile } from './fixtures';
 
@@ -80,7 +81,7 @@ export const overlayOf = (app: Page, index = 0): Locator => app.locator(`[data-t
 /** Turns points of a page into pixels of its overlay. */
 export async function onPage(app: Page, { x, y }: Point, index = 0): Promise<Point> {
   const overlay = overlayOf(app, index);
-  const [, , width, height] = (await overlay.getAttribute('viewBox'))!.split(' ').map(Number) as [number, number, number, number];
+  const [, , width, height] = (await overlay.locator('svg').first().getAttribute('viewBox'))!.split(' ').map(Number) as [number, number, number, number];
   const box = (await overlay.boundingBox())!;
   return { x: (x / width) * box.width, y: (y / height) * box.height };
 }
@@ -139,4 +140,33 @@ export async function readPages(bytes: Uint8Array): Promise<string[]> {
   } finally {
     await document.loadingTask.destroy();
   }
+}
+
+/** One field of every kind, and a second page that shows the name again. */
+export async function registration(): Promise<Uint8Array> {
+  const doc = await makeForm(({ field, widget, drawing }) => {
+    const MK = { BC: [0.5] };
+    const name = field({ T: string('name'), TU: string('Full name'), FT: 'Tx' });
+    const size = field({ T: string('size'), TU: string('Size'), FT: 'Btn', Ff: FLAG.radio | FLAG.noToggleToOff });
+    const states = (state: string): Record<string, unknown> => ({ AS: 'Off', AP: { N: { [state]: drawing('0 0 1 rg 3 3 8 8 re f', 14, 14), Off: drawing('', 14, 14) } } });
+    const Opt = [['NO', 'Norway'], ['FI', 'Finland'], ['BD', 'Bangladesh']].map((pair) => pair.map(string));
+    return [
+      [
+        widget({ Rect: [72, 700, 312, 720], MK }, name),
+        widget({ T: string('about'), TU: string('About you'), FT: 'Tx', Ff: FLAG.multiline, Rect: [72, 600, 312, 680], MK, DA: string('/Helv 10 Tf 0 g') }),
+        widget({ T: string('code'), TU: string('Code'), FT: 'Tx', Ff: FLAG.comb, MaxLen: 6, Rect: [72, 560, 252, 584], MK }),
+        widget({ T: string('news'), TU: string('Newsletter'), FT: 'Btn', Rect: [72, 520, 86, 534], MK, ...states('Yes') }),
+        ...['S', 'M', 'L'].map((state, i) => widget({ Rect: [72 + 40 * i, 490, 86 + 40 * i, 504], MK, ...states(state) }, size)),
+        widget({ T: string('country'), TU: string('Country'), FT: 'Ch', Ff: FLAG.combo, Opt, Rect: [72, 450, 232, 470], MK }),
+        widget({ T: string('languages'), TU: string('Languages'), FT: 'Ch', Ff: FLAG.multiSelect, Opt: ['Bangla', 'English', 'Finnish'].map(string), Rect: [72, 370, 232, 430], MK }),
+        widget({ T: string('number'), TU: string('Number'), FT: 'Tx', Ff: FLAG.readOnly, V: string('4711'), Rect: [350, 700, 450, 720], MK }),
+        widget({ T: string('grade'), TU: string('Grade'), FT: 'Ch', Ff: FLAG.readOnly, Opt: ['A', 'B'].map(string), V: string('B'), Rect: [350, 600, 450, 640], MK, AP: { N: drawing('0 0 1 rg 2 2 96 18 re f', 100, 40) } }),
+        widget({ T: string('pin'), TU: string('PIN'), FT: 'Tx', Ff: FLAG.password, Rect: [350, 660, 450, 680], MK }),
+      ],
+      [widget({ Rect: [72, 700, 312, 720], MK }, name), widget({ T: string('town'), TU: string('Town'), FT: 'Tx', Rect: [72, 660, 312, 680], MK })],
+      [],
+      [],
+    ];
+  });
+  return doc.save();
 }

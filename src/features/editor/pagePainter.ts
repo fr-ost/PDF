@@ -40,7 +40,8 @@ export interface View {
 export type Painted = 'exact' | 'live';
 
 export interface PainterOptions {
-  onPaint?: (painted: Painted) => void;
+  /** Also gets the changes that the canvas shows now. */
+  onPaint?: (painted: Painted, edits: PageEdits | undefined) => void;
   onError?: (error: unknown) => void;
   makeCanvas?: () => HTMLCanvasElement;
   /** How long nothing may change before the exact picture is made, in milliseconds. */
@@ -200,7 +201,7 @@ export class PagePainter {
     this.liveArea = undefined;
     const { live } = this.view!;
     if (live?.corners && this.view!.edits === edits) this.takeSnapshot(live, scale);
-    this.options.onPaint?.('exact');
+    this.options.onPaint?.('exact', edits);
   }
 
   /** Gives the canvas the size of another one. Returns whether that emptied it. */
@@ -272,7 +273,7 @@ export class PagePainter {
     context.restore();
     this.liveArea = area;
     this.exact = undefined;
-    this.options.onPaint?.('live');
+    this.options.onPaint?.('live', this.view!.edits);
   }
 
   /** Keeps how a picture looks, to show it in other places while it is moved. */

@@ -4,7 +4,7 @@
  * components show its state and pass on what someone does.
  */
 import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
-import type { FieldValue, FormField } from '../../pdf/forms/model';
+import type { FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
 import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
@@ -42,6 +42,16 @@ export interface Typing {
   next?: { text: StyledText; style: number };
 }
 
+/** A form field on a page, by its place among the fields there. */
+export interface FieldSpot {
+  page: number;
+  index: number;
+  /** Its answer has just been undone or redone, so it has to come into sight. */
+  isRevealed?: boolean;
+}
+
+const isSameSpot = (a: FieldSpot | undefined, b: FieldSpot): boolean => a?.page === b.page && a.index === b.index;
+
 export interface EditorState {
   edits: Edits;
   canUndo: boolean;
@@ -52,6 +62,8 @@ export interface EditorState {
   typing?: Typing;
   /** An added text that is still, or again, without letters. */
   draft?: TextObject;
+  /** The form field that is being filled in. */
+  field?: FieldSpot;
   /** Whether something is being moved or resized. */
   isDragging: boolean;
   /** Letters that were just typed and that no font has. */
@@ -230,7 +242,7 @@ export class Editor {
   private go(selected: Item | undefined, typing?: Typing, patch: Partial<EditorState> = {}): void {
     this.step++;
     const { draft } = this.state;
-    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, missing: [], ...patch });
+    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, field: undefined, missing: [], ...patch });
   }
 
   setTool(tool: ToolId): void {
@@ -606,6 +618,26 @@ export class Editor {
     return Object.hasOwn(answers, name) ? answers[name]! : value;
   }
 
+  enterField(spot: FieldSpot): void {
+    if (!isSameSpot(this.state.field, spot)) this.go(undefined, undefined, { field: spot });
+  }
+
+  leaveField(spot: FieldSpot): void {
+    if (isSameSpot(this.state.field, spot)) this.go(undefined);
+  }
+
+  /** Finds a field whose answer has changed, preferably where someone already is. */
+  private spotOf(changes: readonly { page: number; name: string }[]): FieldSpot | undefined {
+    const fieldsOf = (page: number): readonly FieldWidget[] => this.document.page(page)?.text.fields ?? [];
+    const { field: current } = this.state;
+    if (current && changes.some(({ name }) => fieldsOf(current.page)[current.index]?.field.name === name)) return { ...current, isRevealed: true };
+    for (const { page, name } of changes) {
+      const index = fieldsOf(page).findIndex(({ field }) => field.name === name);
+      if (index >= 0) return { page, index, isRevealed: true };
+    }
+    return undefined;
+  }
+
   fill(field: FormField, value: FieldValue): void {
     const isTyped = field.kind === 'text' || !!field.isEditable;
     this.commit(withField(this.state.edits, field, value), isTyped ? `field-${field.name}-${this.step}` : undefined, { selected: undefined, typing: undefined, draft: undefined });
@@ -637,7 +669,8 @@ export class Editor {
     const text = next && this.textOf(next);
     const old = next && oldTexts.get(next);
     const caret = typing && text && old && this.isTypable(next!) ? { offset: endOfChange(old, text) } : undefined;
-    this.state = { ...this.state, selected: next, typing: caret && { anchor: caret.offset, caret } };
+    const field = changed.length ? undefined : this.spotOf(changedAnswers(before, present));
+    this.state = { ...this.state, selected: next, typing: caret && { anchor: caret.offset, caret }, field };
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -705,6 +738,14 @@ function changedItems(before: Edits, after: Edits): Item[] {
     }
   }
   return items;
+}
+
+/** The fields whose answers differ between two states, on every page that shows them. */
+function changedAnswers(before: Edits, after: Edits): { page: number; name: string }[] {
+  return [...new Set([...Object.keys(before.pages), ...Object.keys(after.pages)].map(Number))].sort((a, b) => a - b).flatMap((page) => {
+    const [a, b] = [before.pages[page]?.fields ?? {}, after.pages[page]?.fields ?? {}];
+    return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((name) => a[name] !== b[name]).map((name) => ({ page, name }));
+  });
 }
 
 /** Where the part ends that was changed. */

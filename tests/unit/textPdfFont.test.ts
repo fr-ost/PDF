@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { PDFArray, PDFDict, PDFName, PDFRef, PDFString, type PDFContext, type PDFObject } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
+import { CffFont } from '@/pdf/text/cff';
 import type { CMapLoader } from '@/pdf/text/cmap';
 import { loadPdfFont, type PdfFont } from '@/pdf/text/pdfFont';
-import { makeType1, standardFont } from '../helpers/fonts';
+import { characterMap, makeType1, openType, standardFont } from '../helpers/fonts';
 import { drawnFont, latin1, rawPdf, subsetFont } from '../helpers/rawPdf';
 
 const load: CMapLoader = async (name) =>
@@ -116,6 +117,30 @@ describe('embedded fonts', () => {
     expect(font.encode('iH')!.map((g) => g.code)).toEqual([2, 1]);
     expect(font.encode('A')).toBeUndefined();
     expect(font.family).toBe('CMR10');
+  });
+
+  it('writes a space with the code that the encoding names', async () => {
+    const all = { FirstChar: 0, LastChar: 255, Widths: Array.from({ length: 256 }, () => 500), Encoding: 'WinAnsiEncoding' };
+    const descriptor = { Type: 'FontDescriptor', FontName: 'Garamond', Flags: 34 };
+    const program = await standardFont('FoxitSerif.pfb');
+    const space = CffFont.parse(program)!.glyphByName('space');
+    // As fonts from Adobe have it: a tab is a space too, but only for apps that look here.
+    const wrapped = openType({ 'CFF ': program, cmap: characterMap({ 9: space, 13: space, 32: space }, { 32: space }) });
+    const byName = await open((c) =>
+      type1(c, { BaseFont: 'Garamond', ...all, FontDescriptor: { ...descriptor, FontFile3: c.register(c.flateStream(wrapped, { Subtype: 'OpenType' })) } }),
+    );
+    expect(text(byName, 'a\tb')).toBe('a?b');
+    expect(byName.encode('a b')!.map((g) => g.code)).toEqual([97, 32, 98]);
+
+    // Another way to say it, which is meant for reading.
+    const mapped = await open((c) =>
+      type1(c, {
+        BaseFont: 'Garamond', ...all, ToUnicode: c.register(c.flateStream(latin1('1 begincodespacerange <00> <FF> endcodespacerange 2 beginbfchar <09> <0020> <20> <0020> endbfchar'))),
+        FontDescriptor: { ...descriptor, FontFile3: c.register(c.flateStream(program, { Subtype: 'Type1C' })) },
+      }),
+    );
+    expect(text(mapped, '\t ')).toBe('  ');
+    expect(mapped.encode(' ')![0]!.code).toBe(32);
   });
 
   it('does not trust an encoding that names glyphs the program does not have', async () => {

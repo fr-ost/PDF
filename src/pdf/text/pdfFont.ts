@@ -216,8 +216,10 @@ export class PdfFont {
       const text = glyphNameToText(glyphName, this.isDingbats);
       if (text !== undefined) return text;
     }
-    const { trueType } = this.program;
-    const text = (trueType && trueTypeText(trueType, this.trueTypeGlyph(code))) ?? (glyphName ? numberedGlyphText(glyphName, code) : undefined);
+    const { trueType, cff } = this.program;
+    // Outlines of the Type 1 kind are found by their names, whatever the character table of the file says about the code.
+    const glyph = cff && !trueType?.hasOutlines ? cff.glyphByName(glyphName ?? '') : this.trueTypeGlyph(code);
+    const text = (trueType && trueTypeText(trueType, glyph)) ?? (glyphName ? numberedGlyphText(glyphName, code) : undefined);
     return text ?? (this.kind === 'type3' && this.codesAreLetters ? asciiText(code) : undefined);
   }
 
@@ -505,7 +507,11 @@ export class PdfFont {
     let codes = this.codesByText.get(text);
     if (!codes && text === '\u00a0') codes = this.codesByText.get(' ');
     if (!codes && text === '\u00ad') codes = this.codesByText.get('-');
-    return codes?.find((code) => this.used.has(code)) ?? codes?.find((code) => this.canWrite(code, text));
+    const used = codes?.find((code) => this.used.has(code));
+    if (used !== undefined) return used;
+    const writable = codes?.filter((code) => this.canWrite(code, text));
+    // Apps disagree about what a code shows that the encoding leaves out.
+    return writable?.find((code) => this.kind === 'composite' || this.nameOf(code) !== undefined) ?? writable?.[0];
   }
 
   /** Every text that one glyph of the font can write, with its width in ems. */

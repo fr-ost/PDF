@@ -1,7 +1,9 @@
 /** One page of the document: its picture, what was added to it, and what can be done with both. */
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../../components/ui/Toast';
+import type { Answers } from '../../pdf/forms/model';
 import type { Match } from './editor';
+import type { ShownAnswers } from './fields';
 import { useDocument, useEditorState, useLatest } from './hooks';
 import { ObjectLayers } from './ObjectLayers';
 import { PagePainter, type Live } from './pagePainter';
@@ -11,6 +13,7 @@ import type { Session } from './session';
 
 /** More pixels than this take too long to draw. Pages in high magnification are drawn a little less sharp. */
 const MAX_PIXELS = 24_000_000;
+const NO_ANSWERS: Answers = {};
 
 export const PageView = memo(function PageView({ session, index, zoom, scale, matches, current }: {
   session: Session;
@@ -33,6 +36,7 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
   const page = document.page(index);
   const edits = state.edits.pages[index];
   const { selected } = state;
+  const [picture, setPicture] = useState<ShownAnswers>();
 
   useEffect(() => {
     // Pages that someone only scrolls past are not read.
@@ -42,10 +46,16 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
 
   const showError = useLatest(() => toast.show(`Page ${index + 1} cannot be shown with this change. It may still be saved correctly.`, 'error'));
   useLayoutEffect(() => {
-    const own = new PagePainter(document, index, fonts, canvasRef.current!, { onError: (error) => {
-      console.warn(`Page ${index + 1} could not be drawn.`, error);
-      showError.current();
-    } });
+    const own = new PagePainter(document, index, fonts, canvasRef.current!, {
+      onError: (error) => {
+        console.warn(`Page ${index + 1} could not be drawn.`, error);
+        showError.current();
+      },
+      onPaint: (_, shown) => {
+        const next = { fields: shown?.fields ?? NO_ANSWERS, isChanged: shown !== undefined };
+        setPicture((old) => (old && old.fields === next.fields && old.isChanged === next.isChanged ? old : next));
+      },
+    });
     painter.current = own;
     return () => own.close();
   }, [document, fonts, index, showError]);
@@ -70,7 +80,7 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
     <>
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden />
       <ObjectLayers session={session} index={index} />
-      <PageOverlay session={session} index={index} state={state} version={version} zoom={zoom} matches={matches} current={current} canvas={canvasRef} />
+      <PageOverlay session={session} index={index} state={state} version={version} zoom={zoom} matches={matches} current={current} canvas={canvasRef} picture={picture} />
     </>
   );
 });

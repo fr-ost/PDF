@@ -48,3 +48,39 @@ export function makeType1(glyphs: string[], encoding?: Record<number, string>): 
   const trailer = ascii(`\n${'0'.repeat(64)}\ncleartomark\n`);
   return { bytes: Uint8Array.from([...ascii(header), ...encrypted, ...trailer]), length1: header.length, length2: encrypted.length };
 }
+
+/** An OpenType file with these tables. */
+export function openType(tables: Record<string, Uint8Array>): Uint8Array {
+  const entries = Object.entries(tables);
+  const start = 12 + 16 * entries.length;
+  const sizes = entries.map(([, data]) => (data.length + 3) & ~3);
+  const bytes = new Uint8Array(start + sizes.reduce((sum, size) => sum + size, 0));
+  const view = new DataView(bytes.buffer);
+  bytes.set(ascii('OTTO'));
+  view.setUint16(4, entries.length);
+  let offset = start;
+  for (const [i, [tag, data]] of entries.entries()) {
+    bytes.set(ascii(tag), 12 + 16 * i);
+    view.setUint32(12 + 16 * i + 8, offset);
+    view.setUint32(12 + 16 * i + 12, data.length);
+    bytes.set(data, offset);
+    offset += sizes[i]!;
+  }
+  return bytes;
+}
+
+/** The character table of an OpenType file: glyph numbers by Macintosh code and by Unicode character. */
+export function characterMap(mac: Record<number, number>, unicode: Record<number, number>): Uint8Array {
+  const codes = Object.keys(unicode).map(Number);
+  const [first, count] = [Math.min(...codes), Math.max(...codes) - Math.min(...codes) + 1];
+  const [macAt, unicodeAt] = [20, 20 + 262];
+  const bytes = new Uint8Array(unicodeAt + 10 + 2 * count);
+  const view = new DataView(bytes.buffer);
+  const table = (at: number, values: number[]): void => values.forEach((value, i) => view.setUint16(at + 2 * i, value));
+  table(2, [2, 1, 0, 0, macAt, 3, 1, 0, unicodeAt]);
+  table(macAt, [0, 262]);
+  table(unicodeAt, [6, 10 + 2 * count, 0, first, count]);
+  for (const [code, glyph] of Object.entries(mac)) bytes[macAt + 6 + Number(code)] = glyph;
+  for (const code of codes) view.setUint16(unicodeAt + 10 + 2 * (code - first), unicode[code]!);
+  return bytes;
+}

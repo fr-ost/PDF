@@ -12,7 +12,7 @@ const BELOW = 76;
 
 export function Pages({ session, stage, matches, current, children }: { session: Session; stage: Stage; matches: readonly Match[]; current: Match | undefined; children?: ReactNode }) {
   const { document, editor } = session;
-  const { selected } = useEditorState(editor);
+  const { selected, field } = useEditorState(editor);
   const ratio = useDevicePixelRatio();
   const { zoom } = stage;
   // While someone zooms, the pictures are stretched.
@@ -27,7 +27,8 @@ export function Pages({ session, stage, matches, current, children }: { session:
       <div className="mx-auto flex w-max min-w-full flex-col items-center" style={{ padding: MARGIN, paddingBottom: BELOW, gap: GAP }}>
         {zoom > 0
           ? document.sizes.map(({ width, height }, page) => {
-              const isShown = (page >= stage.first && page <= stage.last) || page === selected?.page;
+              // What someone works on stays, wherever they scroll.
+              const isShown = (page >= stage.first && page <= stage.last) || page === selected?.page || page === field?.page;
               // Whole pixels of the screen, so that nothing is blurred.
               const size = (points: number): number => Math.max(1, Math.floor(points * zoom * ratio)) / ratio;
               return (

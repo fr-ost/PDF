@@ -1,16 +1,18 @@
 /** The bar below the tools: everything about what is selected or about the chosen tool. */
 import { useMemo, type ReactNode } from 'react';
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRight, Bold, BringToFront, CalendarDays, Check, Circle, CircleSmall, Copy, Highlighter, ImageUp, Info, Italic,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRight, Bold, BringToFront, CalendarDays, Check, Circle, CircleSmall, Copy, FormInput, Highlighter, ImageUp, Info, Italic,
   Minus, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
 } from 'lucide-react';
 import { linkTarget, type EditorObject } from '../../pdf/engines/annotations';
+import { shownText } from '../../pdf/forms/layout';
 import { BUNDLED_FACES, bundledFace } from '../../pdf/text/bundled';
 import type { Align } from '../../pdf/text/model';
 import { isMac } from '../../app/shell/CommandPalette';
 import { cn } from '../../utils/cn';
 import { BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, OpacityButton, Separator, SizeField, WidthButton } from './controls';
-import type { Item, ToolId } from './editor';
+import type { FieldSpot, Item, ToolId } from './editor';
+import { descriptionOf, missingLetters } from './fields';
 import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
 import { useDocument, useEditorState } from './hooks';
 import { withColor, withSize } from './looks';
@@ -162,6 +164,36 @@ function ObjectControls({ object, session: { editor } }: { object: Exclude<Edito
   }
 }
 
+/** What is to know about the form field that is being filled in. */
+function FieldNotes({ session: { document, editor }, spot }: { session: Session; spot: FieldSpot }) {
+  const widget = document.page(spot.page)?.text.fields[spot.index];
+  if (!widget) return null;
+  const { field, look } = widget;
+  const isText = field.kind === 'text' || field.kind === 'choice';
+  const answer = editor.answer(field);
+  const missing = isText ? missingLetters(document.book, look, shownText(field, answer)) : [];
+  return (
+    <>
+      <p className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[13px] font-medium">
+        <FormInput size={15} aria-hidden className="shrink-0 text-primary" />
+        <span className="truncate">{descriptionOf(field) ?? 'Form field'}</span>
+      </p>
+      {field.isRequired ? <Note>Required</Note> : null}
+      {field.maxLength ? <Note>{[...(answer[0] ?? '')].length} of {field.maxLength} characters</Note> : null}
+      {field.isCalculated ? (
+        <Hint icon={Info} label="Calculated in other apps">
+          The form has a script that works out this answer. Unique PDF does not run scripts, so you can fill it in yourself. An app that does run them may replace your answer.
+        </Hint>
+      ) : null}
+      {missing.length ? (
+        <Hint icon={TriangleAlert} label={`${missing.map((letter) => `“${letter}”`).join(', ')} can’t be drawn`}>
+          Your answer is saved in the form with all its characters. None of the included fonts has {missing.length > 1 ? 'these' : 'this one'}, so only apps that have such a font will show {missing.length > 1 ? 'them' : 'it'}.
+        </Hint>
+      ) : null}
+    </>
+  );
+}
+
 const WhiteoutNote = () => <Note>Covers what is below it, but does not remove it. For secrets, use Redact PDF.</Note>;
 
 const MARKUPS = [
@@ -259,6 +291,7 @@ function ToolControls({ session: { document, editor }, tool, page, onDate }: { s
       const model = document.page(page);
       if (model?.isUnreadable) return <Note tone="warning">What is on this page can’t be changed. You can still add to it.</Note>;
       if (model?.text.isScan) return <Note tone="warning">This page is a scan, so its text is part of a picture. Cover it with Whiteout and write over it.</Note>;
+      if (model?.text.fields.some(({ field }) => !field.isReadOnly)) return <Note>Click a form field to fill it in, or text to change it.</Note>;
       return <Note>Click text to change it, or a picture to move or replace it.</Note>;
     }
   }
@@ -266,7 +299,7 @@ function ToolControls({ session: { document, editor }, tool, page, onDate }: { s
 
 export function ContextBar({ session, page, onReplace, onDate }: { session: Session; /** The page that someone is looking at. */ page: number; onReplace: () => void; onDate: () => void }) {
   const { editor, document } = session;
-  const { selected, tool } = useEditorState(editor);
+  const { selected, tool, field } = useEditorState(editor);
   useDocument(document);
   const object = selected && editor.object(selected);
   const isText = selected && editor.shown(selected) !== undefined;
@@ -287,6 +320,8 @@ export function ContextBar({ session, page, onReplace, onDate }: { session: Sess
           </>
         ) : object && object.type !== 'text' ? (
           <ObjectControls object={object} session={session} />
+        ) : field ? (
+          <FieldNotes session={session} spot={field} />
         ) : (
           <ToolControls session={session} tool={tool} page={page} onDate={onDate} />
         )}

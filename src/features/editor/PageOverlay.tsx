@@ -3,12 +3,14 @@
  * it, and the frame, the handles and the caret of what is selected. Turns
  * clicks and drags into commands for the editor.
  */
-import { memo, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { pointsToSvgPath, type Area, type EditorObject } from '../../pdf/engines/annotations';
 import { applyMatrix, invertMatrix } from '../../pdf/matrix';
 import { cn } from '../../utils/cn';
 import { isEqual } from '../../utils/isEqual';
 import type { PageEdits } from './edits';
+import { FieldLayer } from './FieldLayer';
+import type { ShownAnswers } from './fields';
 import type { Editor, EditorState, Grip, Item, Match, ToolId } from './editor';
 import { markFrom } from './markup';
 import { areaAround, handlesOf, newId } from './objects';
@@ -35,6 +37,8 @@ const LINE_LENGTH = 100;
 const MARK_SIZE = 14;
 
 const itemKey = ({ kind, id }: Item): string => `${kind}:${id}`;
+/** A drawing that covers the page and is measured in its points. */
+const canvasOf = (width: number, height: number) => ({ viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: 'none', className: 'absolute inset-0 h-full w-full overflow-visible' });
 const polygon = (points: readonly (readonly [number, number])[]): string => points.map((point) => point.join()).join(' ');
 
 /** The rectangle of a text's lines, in its own coordinates. */
@@ -188,9 +192,12 @@ interface Gesture {
   end?: () => void;
 }
 
+/** Form fields look after the pointer and the keyboard themselves. */
+const isInForm = ({ target }: { target: EventTarget }): boolean => (target as Element).closest('[data-form]') !== null;
+
 const isMarkup = (tool: ToolId): tool is 'highlight' | 'underline' | 'strike' => tool === 'highlight' || tool === 'underline' || tool === 'strike';
 
-export function PageOverlay({ session: { document, editor }, index, state, version, zoom, matches, current, canvas }: {
+export function PageOverlay({ session, index, state, version, zoom, matches, current, canvas, picture }: {
   session: Session;
   index: number;
   state: EditorState;
@@ -200,11 +207,14 @@ export function PageOverlay({ session: { document, editor }, index, state, versi
   matches: readonly Match[];
   current: Match | undefined;
   canvas: RefObject<HTMLCanvasElement | null>;
+  /** What the canvas shows of the form. Undefined while it is empty. */
+  picture: ShownAnswers | undefined;
 }) {
+  const { document, editor } = session;
   const { width, height } = document.sizes[index]!;
   const { tool, selected, typing, draft, edits, defaults } = state;
   const px = 1 / zoom;
-  const svg = useRef<SVGSVGElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const clicks = useRef({ time: -Infinity, x: 0, y: 0, count: 0 });
@@ -215,7 +225,7 @@ export function PageOverlay({ session: { document, editor }, index, state, versi
   const isEditing = tool === 'edit';
 
   const pointOf = ({ clientX, clientY }: { clientX: number; clientY: number }): Point => {
-    const box = svg.current!.getBoundingClientRect();
+    const box = root.current!.getBoundingClientRect();
     return [((clientX - box.left) / box.width) * width, ((clientY - box.top) / box.height) * height];
   };
   const positionIn = (item: Item, [x, y]: Point): Position => {
@@ -401,21 +411,23 @@ export function PageOverlay({ session: { document, editor }, index, state, versi
     return editor.shown(item) && editor.isTypable(item) ? beginText(item, at, event) : beginMove(item, at);
   };
 
+  /** Takes the keyboard from a text or a field. */
+  const leave = useCallback((): void => root.current!.focus({ preventScroll: true }), []);
   const start = (event: PointerEvent, at: Point): Omit<Gesture, 'pointer'> | undefined => {
     const next = begin(event, at);
     // The keyboard goes where the pointer went.
     if (editor.state.typing && field.current) field.current.focus({ preventScroll: true });
-    else svg.current!.focus({ preventScroll: true });
+    else leave();
     return next;
   };
-  const onPointerDown = (event: PointerEvent<SVGSVGElement>): void => {
-    if (event.button !== 0 || !event.isPrimary || gesture.current) return;
+  const onPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 || !event.isPrimary || gesture.current || isInForm(event)) return;
     const at = pointOf(event);
     // A finger may be about to scroll. Only what is selected already can be dragged with it.
     const isTap = event.pointerType === 'touch' && isEditing && !(event.target as Element).closest('[data-grip], .is-selected');
     const next = isTap ? { move: () => undefined, end: () => start(event, at)?.end?.() } : start(event, at);
     if (!next) return;
-    if (!isTap) svg.current!.setPointerCapture(event.pointerId);
+    if (!isTap) root.current!.setPointerCapture(event.pointerId);
     gesture.current = { pointer: event.pointerId, isTap, ...next };
   };
   const onPointerMove = (event: PointerEvent): void => {
@@ -431,7 +443,7 @@ export function PageOverlay({ session: { document, editor }, index, state, versi
 
   /** Goes through what is on the page, and into a text. Everything else is the same wherever the keyboard is. */
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (typing || event.ctrlKey || event.metaKey || event.altKey || isInForm(event)) return;
     if (event.key === 'Enter') {
       if (!own) editor.selectNext(index, 1);
       else if (editor.shown(own)) editor.startTyping(own, { offset: editor.shown(own)!.layout.length });
@@ -457,41 +469,46 @@ export function PageOverlay({ session: { document, editor }, index, state, versi
           })}
         </svg>
       ) : null}
-      <svg
-        ref={svg}
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="none"
+      <div
+        ref={root}
         tabIndex={0}
         role="group"
         aria-label={`Page ${index + 1}. Press Enter to go through its texts and pictures.`}
         data-testid="editor-overlay"
         data-page={index}
-        className={cn('page-overlay absolute inset-0 h-full w-full select-none overflow-visible', isEditing ? 'is-editing' : tool === 'text' ? 'cursor-text touch-none' : 'cursor-crosshair touch-none')}
+        className={cn('page-overlay absolute inset-0 select-none', isEditing ? 'is-editing' : tool === 'text' ? 'cursor-text touch-none' : 'cursor-crosshair touch-none')}
         onKeyDown={onKeyDown}
-        onMouseDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => !isInForm(event) && event.preventDefault()}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
       >
-        <rect width={width} height={height} fill="transparent" />
-        <g pointerEvents={isEditing ? undefined : 'none'}>
-          <PageItems editor={editor} index={index} pad={2 * px} edits={edits.pages[index]} version={version} selected={own && itemKey(own)} />
-          {objects.map((object) => {
-            const item: Item = { page: index, kind: 'object', id: object.id };
-            return (
-              <g key={object.id} data-item={itemKey(item)} data-testid={`object-${object.type}`} className={cn(object.type !== 'text' && 'cursor-move', own?.id === object.id && 'is-selected')}>
-                <ObjectArea object={object} shown={object.type === 'text' ? editor.shown(item) : undefined} pad={2 * px} reach={12 * px} isSelected={own?.id === object.id} />
-              </g>
-            );
-          })}
-        </g>
-        {creating && 'type' in creating && creating.type !== 'text' ? <ObjectView object={creating} /> : null}
-        {creating && !('type' in creating) ? <rect x={creating.x} y={creating.y} width={creating.w} height={creating.h} className="page-frame" /> : null}
-        {shown && typing && !isFound ? <Caret shown={shown} typing={typing} px={px} /> : null}
-        {own && (own.kind !== 'object' || draft || editor.object(own)) ? <Selection editor={editor} item={own} px={px} /> : null}
-      </svg>
-      {shown && typing ? <TextField ref={field} editor={editor} item={own} shown={shown} typing={typing} zoom={zoom} isPointing={() => gesture.current !== null} onLeave={() => svg.current!.focus({ preventScroll: true })} /> : null}
+        <svg {...canvasOf(width, height)}>
+          <g pointerEvents={isEditing ? undefined : 'none'}>
+            <PageItems editor={editor} index={index} pad={2 * px} edits={edits.pages[index]} version={version} selected={own && itemKey(own)} />
+          </g>
+        </svg>
+        {picture ? <FieldLayer session={session} index={index} edits={edits.pages[index]} version={version} active={state.field?.page === index ? state.field : undefined} zoom={zoom} picture={picture} isUsable={isEditing} onLeave={leave} /> : null}
+        {/* What was added lies on top of the fields. Beside it, they get the pointer. */}
+        <svg {...canvasOf(width, height)} pointerEvents="none">
+          <g pointerEvents={isEditing ? 'visiblePainted' : 'none'}>
+            {objects.map((object) => {
+              const item: Item = { page: index, kind: 'object', id: object.id };
+              return (
+                <g key={object.id} data-item={itemKey(item)} data-testid={`object-${object.type}`} className={cn(object.type !== 'text' && 'cursor-move', own?.id === object.id && 'is-selected')}>
+                  <ObjectArea object={object} shown={object.type === 'text' ? editor.shown(item) : undefined} pad={2 * px} reach={12 * px} isSelected={own?.id === object.id} />
+                </g>
+              );
+            })}
+          </g>
+          {creating && 'type' in creating && creating.type !== 'text' ? <ObjectView object={creating} /> : null}
+          {creating && !('type' in creating) ? <rect x={creating.x} y={creating.y} width={creating.w} height={creating.h} className="page-frame" /> : null}
+          {shown && typing && !isFound ? <Caret shown={shown} typing={typing} px={px} /> : null}
+          <g pointerEvents="visiblePainted">{own && (own.kind !== 'object' || draft || editor.object(own)) ? <Selection editor={editor} item={own} px={px} /> : null}</g>
+        </svg>
+      </div>
+      {shown && typing ? <TextField ref={field} editor={editor} item={own} shown={shown} typing={typing} zoom={zoom} isPointing={() => gesture.current !== null} onLeave={leave} /> : null}
     </>
   );
 }
