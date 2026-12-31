@@ -144,7 +144,16 @@ test.describe('accessibility', () => {
       await dialog.getByRole('button', { name: 'Open' }).click();
       await expect(dialog.getByText('Incorrect password. Try again.')).toBeVisible();
       await expectAccessible(app, `${theme}: password dialog with an error`);
-      await dialog.getByRole('button', { name: 'Remove file' }).click();
+      await dialog.getByLabel('Password').fill('open-me');
+      await dialog.getByRole('button', { name: 'Open' }).click();
+      await expect(app.getByTestId('page-card')).toHaveCount(1);
+      await expectAccessible(app, `${theme}: rotate with a protected PDF`);
+      await goHome(app);
+
+      await openTool(app, 'rotate');
+      await addFiles(app, [pdfFile('damaged.pdf', new TextEncoder().encode('%PDF-1.7\nnot a document'))]);
+      await expect(app.getByText('This file can’t be opened')).toBeVisible();
+      await expectAccessible(app, `${theme}: a PDF that can’t be opened`);
       await goHome(app);
 
       await openTool(app, 'compress');
@@ -152,6 +161,10 @@ test.describe('accessibility', () => {
       await app.getByTestId('primary-action').click();
       await expect(app.getByTestId('compression-stats')).toBeVisible({ timeout: 90_000 });
       await expectAccessible(app, `${theme}: compress result`);
+      await app.getByTestId('start-over').click();
+      await expect(app.getByRole('dialog').filter({ hasText: 'Start over?' })).toBeVisible();
+      await expectAccessible(app, `${theme}: question before starting over`);
+      await app.getByRole('dialog').getByRole('button', { name: 'Start over' }).click();
       await goHome(app);
     });
   });
@@ -195,6 +208,17 @@ test.describe('accessibility', () => {
     await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 12 }))]);
     await expect(app.getByTestId('floating-action')).toBeVisible();
     await expectAccessible(app, 'phone: tool with the floating action bar');
+    await app.getByRole('button', { name: 'Rotate Page 1 right' }).click();
+    await app.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = () => {
+        Blob.prototype.arrayBuffer = read;
+        return Promise.reject(new Error('The file could not be read.'));
+      };
+    });
+    await app.getByTestId('floating-action').getByRole('button').click();
+    await expect(app.getByTestId('error-message')).toBeVisible();
+    await expectAccessible(app, 'phone: error in the floating action bar');
   });
 
   test('review prompt and store links (as a store install), light and dark', async ({ app }) => {
