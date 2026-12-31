@@ -28,6 +28,7 @@ import { getDocumentProxy } from '../../pdf/renderers/documents';
 import { OPS } from '../../pdf/renderers/pdfjs';
 import { canvasToBlob, releaseCanvas, renderPageToCanvas, safeScale } from '../../pdf/renderers/render';
 import { findOnPage, pageTextItems } from '../../pdf/pageSearch';
+import { formatPageList } from '../../pdf/pageRanges';
 import { partitionTextItems, type RedactionBox } from '../../pdf/redaction';
 import { textFinder } from '../../pdf/textSearch';
 import type { RedactedPageInput } from '../../pdf/engines/redact';
@@ -59,7 +60,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [found, setFound] = useState<{ query: string; matches: number; boxes: Omit<RedactionBox, 'id' | 'source'>[] } | null>(null);
+  const [found, setFound] = useState<{ query: string; matches: number; boxes: Omit<RedactionBox, 'id' | 'source'>[]; unreadPages: number[] } | null>(null);
   const [markedWords, setMarkedWords] = useState<MarkedWord[]>([]);
   const [fill, setFill] = useState<'#000000' | '#ffffff'>('#000000');
   const [dpi, setDpi] = useState(200);
@@ -157,20 +158,26 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   };
 
   const search = async () => {
-    const doc = entry ? await getDocumentProxy(entry.id) : undefined;
+    const doc = entry && (await getDocumentProxy(entry.id));
     if (!doc || !query.trim() || searching) return;
     // The search can't be changed while it runs, so results always match the query shown.
     setSearching(true);
     try {
       const find = textFinder(query, { caseSensitive, wholeWord });
       const results: Omit<RedactionBox, 'id' | 'source'>[] = [];
+      const unreadPages: number[] = [];
       let count = 0;
       for (let i = 0; i < doc.numPages; i++) {
-        const [matches = []] = await findOnPage(await doc.getPage(i + 1), OPS, [find]);
-        count += matches.length;
-        for (const area of matches.flat()) results.push({ page: i, ...area });
+        try {
+          const [matches = []] = await findOnPage(await doc.getPage(i + 1), OPS, [find]);
+          count += matches.length;
+          for (const area of matches.flat()) results.push({ page: i, ...area });
+        } catch {
+          if (!getDocumentProxy(entry.id)) return; // the file was removed
+          unreadPages.push(i);
+        }
       }
-      setFound({ query: query.trim(), matches: count, boxes: results });
+      setFound({ query: query.trim(), matches: count, boxes: results, unreadPages });
     } finally {
       setSearching(false);
     }
@@ -256,6 +263,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
                 <p className="text-xs text-fg-muted">No matches. Scanned pages contain images, not text — draw boxes instead.</p>
               )
             ) : null}
+            {found?.unreadPages.length ? <Alert tone="warning">The text of {found.unreadPages.length === 1 ? 'page' : 'pages'} {formatPageList(found.unreadPages)} could not be read and was not searched.</Alert> : null}
           </form>
           <Field label="Redaction colour">
             <Segmented label="Redaction colour" value={fill} onChange={setFill} options={[{ value: '#000000', label: 'Black' }, { value: '#ffffff', label: 'White' }]} />

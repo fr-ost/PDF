@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { PDFDocument, StandardFonts, type PDFFont } from '@cantoo/pdf-lib';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
+import { objectPdf, stream } from '../helpers/objectPdf';
 import { extractText, renderPage } from '../helpers/pdfjs';
 
 /** One page of 400 × 300 points for each text, with the text at 30, 100 from the top left. */
@@ -11,9 +12,9 @@ async function letter(...texts: string[]): Promise<{ doc: PDFDocument; font: PDF
   return { doc, font };
 }
 
-async function openForRedaction(app: Page, doc: PDFDocument): Promise<void> {
+async function openForRedaction(app: Page, doc: PDFDocument | Uint8Array): Promise<void> {
   await openTool(app, 'redact');
-  await addFiles(app, [pdfFile('letter.pdf', await doc.save())]);
+  await addFiles(app, [pdfFile('letter.pdf', doc instanceof Uint8Array ? doc : await doc.save())]);
   await expect(app.getByTestId('redact-overlay')).toBeVisible();
 }
 
@@ -86,6 +87,26 @@ test.describe('searching for text to redact', () => {
 });
 
 test.describe('checking the redacted file', () => {
+  test('pages that cannot be read are named, before and after', async ({ app }) => {
+    const page = (contents: number) => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Resources << /Font << /F1 5 0 R >> >> /Contents ${contents} 0 R >>`;
+    await openForRedaction(app, objectPdf({
+      1: '<< /Type /Catalog /Pages 2 0 R >>',
+      2: '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+      3: page(6),
+      4: page(7),
+      5: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      6: stream('BT /F1 12 Tf 30 200 Td (Letter to John Smith) Tj ET'),
+      7: stream('not compressed', '/Filter /BrotliDecode'),
+    }));
+    await search(app, 'Smith', '1 match on 1 page');
+    await expect(app.getByText('The text of page 2 could not be read and was not searched.')).toBeVisible();
+    await app.getByRole('button', { name: 'Mark all' }).click();
+    await redact(app);
+    await expect(app.getByText('The text of page 2 could not be read', { exact: true })).toBeVisible();
+    await expect(app.getByText('“Smith” may still be there, but can’t be found in the rest of the new file.')).toBeVisible();
+    await expect(app.getByText('Verified')).toHaveCount(0);
+  });
+
   test('a name that is still in a form field is reported with its page', async ({ app }) => {
     const { doc } = await letter('Contact: Jane Roe', 'Name:');
     const field = doc.getForm().createTextField('name');

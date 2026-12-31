@@ -10,7 +10,7 @@ const word = (text: string, extra: Partial<RedactionCheck['words'][number]> = {}
 
 /** What the report says, one line for each message. */
 function report(check: Partial<RedactionCheck>, hiddenInformationRemoved = true): string[] {
-  render(<RedactionReport check={{ areas: 2, words: [], drawnByHand: false, unread: [], ...check }} hiddenInformationRemoved={hiddenInformationRemoved} />);
+  render(<RedactionReport check={{ areas: 2, words: [], drawnByHand: false, unread: [], unreadPages: [], ...check }} hiddenInformationRemoved={hiddenInformationRemoved} />);
   return screen.getAllByRole('status').map((message) => message.textContent!);
 }
 
@@ -43,6 +43,18 @@ describe('report about a redacted file', () => {
     expect(warning).toContain('Turn on “Remove hidden information”');
     expect(areas).toMatch(/^Marked areas checked/);
     expect(document.body.textContent).not.toContain('Verified');
+  });
+
+  it('names the pages that could not be read', () => {
+    const [warning, areas] = report({ words: [word('Jane'), word('Roe')], unreadPages: [1, 2] });
+    expect(warning).toMatch(/^The text of pages 2-3 could not be read/);
+    expect(warning).toContain('“Jane” and “Roe” may still be there, but can’t be found in the rest of the new file.');
+    expect(areas).toMatch(/^Marked areas checked/);
+    expect(document.body.textContent).not.toContain('Verified');
+    cleanup();
+    const [found, unread] = report({ words: [word('Jane', { pages: [0] })], unreadPages: [6] });
+    expect(found).toMatch(/^“Jane” can still be found/);
+    expect(unread).toContain('The text of page 7 could not be read“Jane” may still be there.');
   });
 
   it('only gives advice that helps', () => {

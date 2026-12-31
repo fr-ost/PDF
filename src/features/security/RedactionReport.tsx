@@ -18,6 +18,8 @@ export interface RedactionCheck {
   drawnByHand: boolean;
   words: (MarkedWord & WordLocations)[];
   unread: UnreadData[];
+  /** Damaged pages: what they say is not known. */
+  unreadPages: number[];
 }
 
 const PLACES: Record<StoragePlace, string> = {
@@ -43,10 +45,12 @@ const UNREAD: Record<UnreadData, string> = {
 };
 
 const list = (items: string[]): string => new Intl.ListFormat('en-GB').format(items);
+const listPages = (pages: number[]): string => `page${pages.length > 1 ? 's' : ''} ${formatPageList(pages)}`;
 
 export function RedactionReport({ check, hiddenInformationRemoved }: { check: RedactionCheck; hiddenInformationRemoved: boolean }) {
-  const { areas, words, drawnByHand } = check;
+  const { areas, words, drawnByHand, unreadPages } = check;
   const left = words.filter(({ pages, places }) => pages.length + places.length > 0);
+  const marked = list(words.map(({ text }) => `“${text}”`));
   const markedAreas = areas === 1 ? 'the redacted area' : `the ${areas} redacted areas`;
   const unread = list(check.unread.map((data) => UNREAD[data]));
   const notSearched = words.length > 0 && unread ? ` ${unread.charAt(0).toUpperCase()}${unread.slice(1)} were not searched.` : '';
@@ -57,9 +61,14 @@ export function RedactionReport({ check, hiddenInformationRemoved }: { check: Re
           {whereLeft(word, hiddenInformationRemoved)}
         </Alert>
       ))}
-      {words.length > 0 && left.length === 0 ? (
+      {unreadPages.length > 0 ? (
+        <Alert tone="warning" title={`The text of ${listPages(unreadPages)} could not be read`}>
+          {marked} may still be there{left.length === 0 ? ', but can’t be found in the rest of the new file' : ''}.
+        </Alert>
+      ) : null}
+      {words.length > 0 && left.length + unreadPages.length === 0 ? (
         <Alert tone="success" title="Verified">
-          No text is left in {markedAreas}, and {list(words.map(({ text }) => `“${text}”`))} can’t be found anywhere in the text or the hidden information of the new file.
+          No text is left in {markedAreas}, and {marked} can’t be found anywhere in the text or the hidden information of the new file.
           {drawnByHand ? ' What you marked by hand was not searched for elsewhere.' : ''} Words in pictures can’t be checked.{notSearched}
         </Alert>
       ) : (
@@ -73,7 +82,7 @@ export function RedactionReport({ check, hiddenInformationRemoved }: { check: Re
 
 function whereLeft({ pages, places, wholeWord }: RedactionCheck['words'][number], hiddenInformationRemoved: boolean): string {
   const where = places.map((place) => PLACES[place]);
-  if (pages.length > 0) where.unshift(`on page${pages.length > 1 ? 's' : ''} ${formatPageList(pages)} (in the text or in a note, link or form field)`);
+  if (pages.length > 0) where.unshift(`on ${listPages(pages)} (in the text or in a note, link or form field)`);
   const sentences = [`It is still ${list(where)}.`];
   if (pages.length > 0) sentences.push(`Go back to mark it on ${pages.length > 1 ? 'these pages' : 'this page'}.`);
   if (!hiddenInformationRemoved && places.some((place) => !KEPT.includes(place))) sentences.push('Turn on “Remove hidden information” to delete it from the parts that are not visible.');

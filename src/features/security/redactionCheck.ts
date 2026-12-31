@@ -13,6 +13,7 @@ export async function checkRedaction(file: { name: string; bytes: Uint8Array }, 
   const pagesWith = words.map(() => new Set<number>());
   // Two words without a clear gap between them look like a longer one, so parts of words count here.
   const finders = words.map(({ text, caseSensitive }) => textFinder(text, { caseSensitive, wholeWord: false }));
+  const unreadPages: number[] = [];
   const doc = await openPdfDocument(file.bytes.slice());
   try {
     for (let i = 0; i < doc.numPages; i++) {
@@ -20,23 +21,29 @@ export async function checkRedaction(file: { name: string; bytes: Uint8Array }, 
       const marked = boxes.filter((box) => box.page === i);
       if (marked.length === 0 && words.length === 0) continue;
       progress(0.9 + (0.07 * i) / doc.numPages, `Checking page ${i + 1}`);
-      const page = await doc.getPage(i + 1);
-      if (await hasTextIn(page, marked)) {
-        throw new PdfToolError('UNKNOWN', 'Verification failed: some text could still be extracted from a redacted area. The file was not saved. Please report this issue.');
+      try {
+        const page = await doc.getPage(i + 1);
+        if (await hasTextIn(page, marked)) {
+          throw new PdfToolError('UNKNOWN', 'Verification failed: some text could still be extracted from a redacted area. The file was not saved. Please report this issue.');
+        }
+        if (words.length > 0) (await findOnPage(page, OPS, finders)).forEach((matches, k) => matches.length > 0 && pagesWith[k]!.add(i));
+      } catch (err) {
+        if (marked.length > 0) throw err;
+        unreadPages.push(i);
       }
-      if (words.length > 0) (await findOnPage(page, OPS, finders)).forEach((matches, k) => matches.length > 0 && pagesWith[k]!.add(i));
     }
   } finally {
     await destroyPdfDocument(doc);
   }
 
-  if (words.length === 0) return { ...areas, words: [], unread: [] };
+  if (words.length === 0) return { ...areas, words: [], unread: [], unreadPages };
   progress(0.97, 'Checking hidden information');
   const stored = await runInWorker('findInFile', { source: { name: file.name, bytes: file.bytes.slice() }, words }, { signal });
   return {
     ...areas,
-    words: stored.words.map(({ pages, places }, k) => ({ ...words[k]!, pages: [...new Set([...pagesWith[k]!, ...pages])], places })),
+    words: stored.words.map(({ pages, places }, k) => ({ ...words[k]!, pages: [...new Set([...pagesWith[k]!, ...pages])].sort((a, b) => a - b), places })),
     unread: stored.unread,
+    unreadPages,
   };
 }
 
