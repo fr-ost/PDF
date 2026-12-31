@@ -2,6 +2,7 @@
 import { PDFArray, PDFInvalidObject, PDFStream, type PDFDocument } from '@cantoo/pdf-lib';
 import { ContentReader, DictToken, NameToken, StringToken } from '../text/lexer';
 import { lookup, streamBytes } from '../text/pdfObjects';
+import { multiplyMatrix, type Matrix } from './geometry';
 
 /** Whether all instructions of a page can be decoded here. Viewers may know a compression that the library does not. */
 export function isPageReadable(doc: PDFDocument, pageIndex: number): boolean {
@@ -37,4 +38,29 @@ export function* markedStrings(content: Uint8Array): Generator<[key: string, byt
     if (!(properties instanceof DictToken)) continue;
     for (const [key, value] of properties.entries) if (value instanceof StringToken) yield [key, value.bytes];
   }
+}
+
+/** A picture or form that is drawn, and the coordinates it is drawn in. */
+export interface DrawnObject {
+  name: string;
+  matrix: Matrix;
+}
+
+export function drawnObjects(content: Uint8Array): DrawnObject[] {
+  const drawn: DrawnObject[] = [];
+  const saved: Matrix[] = [];
+  let matrix: Matrix = [1, 0, 0, 1, 0, 0];
+  const reader = new ContentReader(content);
+  for (let op = reader.next(); op; op = reader.next()) {
+    if (op.op === 'q') saved.push(matrix);
+    else if (op.op === 'Q') matrix = saved.pop() ?? matrix;
+    else if (op.op === 'cm') {
+      const numbers = op.args.slice(-6);
+      if (numbers.length === 6 && numbers.every((n) => typeof n === 'number')) matrix = multiplyMatrix(numbers as Matrix, matrix);
+    } else if (op.op === 'Do') {
+      const object = op.args.at(-1);
+      if (object instanceof NameToken) drawn.push({ name: object.name, matrix });
+    }
+  }
+  return drawn;
 }
