@@ -53,6 +53,13 @@ describe('“Remove hidden information” leaves nothing behind in', () => {
       23: stream('BT /F1 14 Tf 20 160 Td (SECRET) Tj ET'),
     },
     'the certificates of an old signature': { ...catalog('/DSS << /Certs [21 0 R] >>'), 21: stream('CN=SECRET') },
+    'the certificate of a signature that is not valid any more': {
+      ...catalog('/AcroForm << /Fields [21 0 R] /SigFlags 3 >>'),
+      ...secondPage('/Annots [21 0 R]'),
+      ...appearance,
+      21: '<< /Type /Annot /Subtype /Widget /FT /Sig /T (signature) /V 22 0 R /Rect [20 100 120 120] /P 4 0 R /AP << /N 14 0 R >> >>',
+      22: '<< /Type /Sig /Filter /Adobe.PPKLite /ByteRange [0 0 0 0] /Contents (CN=SECRET) /Reason (SECRET) >>',
+    },
     'scripts of the document': { ...catalog(`/OpenAction ${script} /AA << /WC ${script} >> /Names << /JavaScript << /Names [(SECRET) ${script}] >> >>`) },
     'scripts of a page, a button, a link and a video': {
       ...secondPage(`/AA << /O ${script} >> /Annots [21 0 R 22 0 R 23 0 R]`),

@@ -2,7 +2,8 @@
  * Removes what a document carries besides its visible pages: metadata,
  * bookmarks, attachments, scripts, structure tags, answers of form fields that
  * are on no page, and private data of other programs. Each of these can repeat
- * text that was removed from a page.
+ * text that was removed from a page. Digital signatures go as well: they are
+ * not valid any more, but their certificates name the person who signed.
  *
  * Whatever viewers need to show the pages and to follow links stays: the names
  * of link targets, page labels and layers.
@@ -29,8 +30,10 @@ export function removeHiddenInformation(doc: PDFDocument): PDFRef[] {
   for (const { dict } of allDictionaries(doc)) {
     for (const key of ANYWHERE) dict.delete(name(key));
     if (hasFiles(lookup(dict, 'AF'))) dict.delete(name('AF'));
+    if (getDict(dict, 'V')?.has(name('ByteRange'))) dict.delete(name('V'));
     removeScripts(dict);
   }
+  getDict(catalog, 'AcroForm')?.delete(name('SigFlags'));
   return [...removePinnedFiles(doc), ...removeUnseenFields(doc)];
 }
 
