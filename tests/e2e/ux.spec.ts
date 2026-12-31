@@ -110,6 +110,24 @@ test.describe('interaction details', () => {
     expectNoErrors(errors);
   });
 
+  test('page grids have two columns or more, however narrow the window is', async ({ app }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 4 }))]);
+    await waitForPages(app, 4);
+    const [first, second] = [app.getByTestId('page-card').nth(0), app.getByTestId('page-card').nth(1)];
+    for (const width of [1360, 1024, 780, 360]) {
+      await app.setViewportSize({ width, height: 800 });
+      const [a, b] = [(await first.boundingBox())!, (await second.boundingBox())!];
+      // In the same row, give or take the lift of a card under the mouse.
+      expect(Math.abs(b.y - a.y), `at ${width} px`).toBeLessThan(5);
+      // The buttons on a card leave room for the box that selects it.
+      await first.hover();
+      const button = (await app.getByRole('button', { name: 'Rotate page 1' }).boundingBox())!;
+      expect(button.x - a.x).toBeGreaterThan(36);
+    }
+    await app.setViewportSize({ width: 1360, height: 900 });
+  });
+
   test('on phones the main action follows you down long pages', async ({ app, errors }) => {
     await app.setViewportSize({ width: 390, height: 844 });
     await openTool(app, 'rotate');

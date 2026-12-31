@@ -13,14 +13,15 @@ export function toGridPages(pages: WorkspacePage[], entries: FileEntry[], option
   const fileIndex = new Map(entries.map((e, i) => [e.id, i]));
   return pages.map((p, i) => {
     const fi = fileIndex.get(p.fileId) ?? 0;
+    const page = `page ${p.pageIndex + 1}${entries.length > 1 ? ` of ${entries[fi]?.name}` : ''}`;
     return {
       key: p.key,
       docId: p.fileId,
       pageIndex: p.pageIndex,
       position: i + 1,
       rotation: p.rotation,
-      label: options.numbered ? `${i + 1} · page ${p.pageIndex + 1}${entries.length > 1 ? ` of ${entries[fi]?.name}` : ''}` : `Page ${p.pageIndex + 1}`,
-      ...(options.colors ? { color: options.colors[fi % options.colors.length] } : {}),
+      label: options.numbered ? `${i + 1} · ${p.isBlank ? 'blank page' : page}` : `Page ${p.pageIndex + 1}`,
+      ...(p.isBlank ? { isBlank: true } : options.colors ? { color: options.colors[fi % options.colors.length] } : {}),
     };
   });
 }

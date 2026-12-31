@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { CopyMinus, RotateCcw, RotateCw, Trash2, Undo2, X } from 'lucide-react';
+import { useRef } from 'react';
+import { Copy, FileOutput, FilePlus2, ListRestart, RotateCcw, RotateCw, Trash2, X } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageGrid } from '../../components/tool/PageGrid';
@@ -7,9 +7,9 @@ import { Dropzone } from '../../components/tool/Dropzone';
 import { ResultPanel } from '../../components/tool/TaskPanels';
 import { OutputNameField, SOURCE_COLORS, recordHistory, toSource, useOutputName, useToolFiles } from '../../components/tool/helpers';
 import { Button, IconButton } from '../../components/ui/Button';
-import { ConfirmDialog } from '../../components/ui/Dialog';
 import { Alert } from '../../components/ui/Feedback';
 import { useFocusAfterRemoval } from '../../hooks/useFocus';
+import { useHotkeys } from '../../hooks/useHotkeys';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
@@ -17,16 +17,17 @@ import { baseName } from '../../utils/filenames';
 import { pluralize } from '../../utils/format';
 import { usePageWorkspace } from '../shared/usePageWorkspace';
 import { SelectionBar } from '../shared/SelectionBar';
+import { UndoRedo } from '../shared/UndoRedo';
 import { toGridPages } from '../shared/pageTools';
 
 export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const ws = usePageWorkspace(files.entries);
   const task = useTask<OutputFile[]>();
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const fileList = useRef<HTMLUListElement>(null);
   useFocusAfterRemoval(fileList, files.entries.length);
-  const keys = ws.pages.map((p) => p.key);
+  const removeSelected = () => ws.remove(ws.selected);
+  useHotkeys({ delete: removeSelected, backspace: removeSelected }, !task.running && !task.result);
   const first = ws.ready[0];
   const name = useOutputName(files, first ? `${baseName(first.name)}-organized` : 'organized');
 
@@ -69,7 +70,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
             <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-3" title="Add PDFs" disabled={task.running} />
           </div>
           <OutputNameField id="org-name" name={name} />
-          <Button className="w-full" icon={CopyMinus} disabled={ws.selected.size === 0 || task.running} onClick={() => void run(true)}>
+          <Button className="w-full" icon={FileOutput} disabled={ws.selected.size === 0 || task.running} onClick={() => void run(true)}>
             Extract selected as new PDF
           </Button>
         </>
@@ -82,11 +83,14 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
           </Alert>
         ) : null,
       )}
-      <SelectionBar keys={keys} selected={ws.selected} onChange={ws.setSelected}>
+      <SelectionBar keys={ws.pages.map((p) => p.key)} selected={ws.selected} onChange={ws.setSelected}>
         <Button size="sm" variant="ghost" icon={RotateCcw} disabled={!ws.selected.size} onClick={() => ws.rotate(ws.selected, -90)}>Left</Button>
         <Button size="sm" variant="ghost" icon={RotateCw} disabled={!ws.selected.size} onClick={() => ws.rotate(ws.selected, 90)}>Right</Button>
-        <Button size="sm" variant="ghost" icon={Trash2} disabled={!ws.selected.size} onClick={() => setConfirmDelete(true)}>Delete</Button>
-        <Button size="sm" variant="ghost" icon={Undo2} disabled={!ws.modified} onClick={ws.reset}>Reset</Button>
+        <Button size="sm" variant="ghost" icon={Copy} disabled={!ws.selected.size} onClick={() => ws.duplicate(ws.selected)}>Duplicate</Button>
+        <Button size="sm" variant="ghost" icon={Trash2} disabled={!ws.selected.size} onClick={removeSelected}>Delete</Button>
+        <Button size="sm" variant="ghost" icon={FilePlus2} disabled={!ws.pages.length} title={ws.selected.size ? 'Add a blank page after the selected pages' : 'Add a blank page at the end'} onClick={ws.addBlank}>Blank page</Button>
+        <UndoRedo ws={ws} />
+        <Button size="sm" variant="ghost" icon={ListRestart} disabled={!ws.modified} onClick={ws.reset}>Reset</Button>
       </SelectionBar>
       <PageGrid
         pages={toGridPages(ws.pages, files.entries, { colors: SOURCE_COLORS, numbered: true }).map((p) => ({ ...p, badge: p.rotation ? <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-fg">{p.rotation}°</span> : undefined }))}
@@ -97,23 +101,12 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
         actions={(p) => (
           <>
             <IconButton icon={RotateCw} label={`Rotate page ${p.position}`} size="sm" variant="solid" onClick={() => ws.rotate([p.key], 90)} />
+            <IconButton icon={Copy} label={`Duplicate page ${p.position}`} size="sm" variant="solid" onClick={() => ws.duplicate([p.key])} />
             <IconButton icon={Trash2} label={`Delete page ${p.position}`} size="sm" variant="solid" onClick={() => ws.remove([p.key])} />
           </>
         )}
       />
-      {ws.pages.length === 0 && ws.ready.length > 0 ? <p className="py-10 text-center text-sm text-fg-muted">All pages were removed. Use Reset to restore them.</p> : null}
-      <ConfirmDialog
-        open={confirmDelete}
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={() => {
-          ws.remove(ws.selected);
-          setConfirmDelete(false);
-        }}
-        title={`Delete ${pluralize(ws.selected.size, 'page')}?`}
-        message="They will be removed from this workspace. You can bring them back with Reset."
-        confirmLabel="Delete"
-        tone="danger"
-      />
+      {ws.pages.length === 0 && ws.ready.length > 0 ? <p className="py-10 text-center text-sm text-fg-muted">All pages were removed. Undo or Reset brings them back.</p> : null}
     </ToolShell>
   );
 }

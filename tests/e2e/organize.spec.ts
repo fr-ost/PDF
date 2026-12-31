@@ -212,6 +212,108 @@ test.describe('organize tools', () => {
     expectNoErrors(errors);
   });
 
+  test('organize copies pages and adds blank ones', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    const cards = app.getByTestId('page-card');
+    await cards.nth(1).click();
+    await app.getByRole('button', { name: 'Duplicate', exact: true }).click();
+    await waitForPages(app, 4);
+    await expect(cards.nth(2)).toHaveAccessibleName('3 · page 2');
+    // The copy is selected, and what is added next comes after it.
+    await expect(cards.nth(2)).toBeChecked();
+    await expect(cards.nth(1)).not.toBeChecked();
+    await app.getByRole('button', { name: 'Blank page' }).click();
+    await waitForPages(app, 5);
+    await expect(cards.nth(3)).toHaveAccessibleName('4 · blank page');
+    await expect(cards.nth(3).getByRole('img', { name: 'Blank page' })).toBeVisible();
+    // One card can be copied without selecting it.
+    await cards.nth(4).hover();
+    await app.getByRole('button', { name: 'Duplicate page 5' }).click();
+    await waitForPages(app, 6);
+    await expect(cards.nth(3)).toBeChecked();
+    await runPrimary(app);
+    const out = await downloadResult(app);
+    expect(pageNumbers(await extractText(out.bytes))).toEqual(['1', '2', '2', undefined, '3', '3']);
+    const [first, , , blank] = await pageInfo(out.bytes);
+    expect(blank).toEqual(first);
+    expectNoErrors(errors);
+  });
+
+  test('organize takes changes back, with buttons and keys', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 4 }))]);
+    await waitForPages(app, 4);
+    const cards = app.getByTestId('page-card');
+    const [undo, redo] = [app.getByRole('button', { name: 'Undo' }), app.getByRole('button', { name: 'Redo' })];
+    await expect(undo).toBeDisabled();
+    await cards.nth(0).click();
+    await cards.nth(2).click();
+    // Nothing is asked, because it can be taken back.
+    await app.keyboard.press('Delete');
+    await waitForPages(app, 2);
+    await app.keyboard.press('Control+z');
+    await waitForPages(app, 4);
+    await expect(cards.nth(2)).toBeChecked();
+    await expect(redo).toBeEnabled();
+    await app.getByRole('button', { name: 'Right' }).click();
+    await expect(redo).toBeDisabled();
+    await expect(app.getByText('90°')).toHaveCount(2);
+    await app.getByRole('button', { name: 'Reset' }).click();
+    await expect(app.getByText('90°')).toHaveCount(0);
+    await undo.click();
+    await expect(app.getByText('90°')).toHaveCount(2);
+    await undo.click();
+    await expect(app.getByText('90°')).toHaveCount(0);
+    await app.keyboard.press('Control+y');
+    await expect(app.getByText('90°')).toHaveCount(2);
+    // In the name of the file, the keys are those of the field.
+    const name = app.getByLabel('Output file name');
+    await name.pressSequentially('ab');
+    await name.press('Control+z');
+    await expect(app.getByText('90°')).toHaveCount(2);
+    await name.press('Delete');
+    await waitForPages(app, 4);
+    expectNoErrors(errors);
+  });
+
+  test('organize shows pages that are added out of sight', async ({ app }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 150 }))]);
+    await waitForPages(app, 150);
+    await app.getByRole('button', { name: 'Blank page' }).click();
+    await waitForPages(app, 151);
+    await expect(app.getByRole('checkbox', { name: '151 · blank page' })).toBeInViewport({ ratio: 0.9 });
+    await expect(app.getByText('1 of 151 pages selected')).toBeAttached();
+  });
+
+  test('Ctrl+A selects the pages, not the text on the screen', async ({ app }) => {
+    await openTool(app, 'extract');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.keyboard.press('Control+a');
+    await expect(app.getByRole('checkbox', { name: /^Page \d$/, checked: true })).toHaveCount(3);
+    expect(await app.evaluate(() => String(getSelection()))).toBe('');
+    // In a field it is about the text there.
+    const field = app.getByLabel('Pages to extract');
+    await field.fill('2');
+    await field.press('Control+a');
+    await field.press('Backspace');
+    await expect(app.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  });
+
+  test('changes of the page order can be taken back', async ({ app }) => {
+    await openTool(app, 'reorder');
+    await addFiles(app, [pdfFile('report.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByRole('button', { name: 'Reverse order' }).click();
+    await expect(app.getByTestId('page-card').first()).toHaveAccessibleName('1 · page 3');
+    await app.getByRole('button', { name: 'Undo' }).click();
+    await expect(app.getByTestId('page-card').first()).toHaveAccessibleName('1 · page 1');
+    await expect(app.getByTestId('primary-action')).toBeDisabled();
+  });
+
   test('organize says which file a page comes from', async ({ app, errors }) => {
     await openTool(app, 'organize');
     await addFiles(app, [pdfFile('contract.pdf', await makeTextPdf({ pages: 2 }))]);

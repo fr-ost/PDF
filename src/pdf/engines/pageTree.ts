@@ -5,7 +5,8 @@
  * (Resources, MediaBox, CropBox, Rotate) are copied onto each page first, so
  * flattening never changes how a page looks.
  */
-import { PDFArray, PDFCatalog, PDFDict, PDFInvalidObject, PDFName, PDFNumber, PDFPage, PDFPageLeaf, PDFPageTree, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFCatalog, PDFDict, PDFInvalidObject, PDFName, PDFNumber, PDFPage, PDFPageLeaf, PDFPageTree, PDFRef, degrees, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { getPageGeometry } from './geometry';
 
 const INHERITABLE = ['Resources', 'MediaBox', 'CropBox', 'Rotate'].map((k) => PDFName.of(k));
 const PARENT = PDFName.of('Parent');
@@ -90,6 +91,17 @@ export function repeatPage(doc: PDFDocument, original: PDFPage): { page: PDFPage
     }
   }
   return { page, copies };
+}
+
+/** An empty page as large as another one, which can be in another document. */
+export function emptyPage(doc: PDFDocument, like: PDFPage): PDFPage {
+  const { box: [x0, y0, x1, y1], rotation } = getPageGeometry(like);
+  const page = PDFPage.create(doc);
+  page.setMediaBox(0, 0, x1 - x0, y1 - y0);
+  page.setRotation(degrees(rotation));
+  const unit = like.node.lookup(PDFName.of('UserUnit'));
+  if (unit instanceof PDFNumber) page.node.set(PDFName.of('UserUnit'), unit);
+  return page;
 }
 
 /**

@@ -7,6 +7,25 @@ import { cn } from '../../utils/cn';
 
 export const THUMB_WIDTH = 168;
 
+/** An empty page as large as another one. */
+export function BlankThumbnail({ docId, pageIndex, rotation }: { docId: string; pageIndex: number; rotation: number }) {
+  const [ratio, setRatio] = useState(1.414);
+  useEffect(() => {
+    let cancelled = false;
+    getDocumentProxy(docId)
+      ?.then((doc) => doc.getPage(pageIndex + 1))
+      .then((page) => {
+        const { width, height } = page.getViewport({ scale: 1, rotation: page.rotate + rotation });
+        if (!cancelled) setRatio(height / width);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [docId, pageIndex, rotation]);
+  return <div role="img" aria-label="Blank page" className="page-shadow w-full animate-fade-in bg-white" style={{ aspectRatio: `1 / ${ratio}` }} />;
+}
+
 export const PageThumbnail = memo(function PageThumbnail({ docId, pageIndex, rotation = 0, width = THUMB_WIDTH, className, alt }: { docId: string; pageIndex: number; rotation?: number; width?: number; className?: string; alt?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState<string | undefined>(() => getCachedThumbnail(docId, pageIndex, width));

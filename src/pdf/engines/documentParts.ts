@@ -63,7 +63,13 @@ function mergeLayers(target: PDFDocument, added: PDFDict): void {
 
 export interface LabelledPage {
   doc: PDFDocument;
-  page: number;
+  /** None when the page is new. */
+  page: number | undefined;
+}
+interface PageLabel {
+  style?: PDFObject | undefined;
+  prefix?: PDFObject | undefined;
+  number: number;
 }
 
 /** Page labels are stored by position: works out each page's own label, to be written for the new order. */
@@ -89,9 +95,10 @@ export function renumberPageLabels(pages: LabelledPage[]): (target: PDFDocument)
     ranges.set(doc, list.sort((a, b) => a[0] - b[0]));
   }
   if ([...ranges.values()].every((r) => r.length === 0)) return () => undefined;
-  const labels = pages.map(({ doc, page }) => {
+  const labels = pages.map(({ doc, page }): PageLabel => {
+    if (page === undefined) return { number: 0 };
     const range = ranges.get(doc)!.findLast(([start]) => start <= page);
-    if (!range) return { style: N('D') as PDFObject | undefined, prefix: undefined as PDFObject | undefined, number: page + 1 };
+    if (!range) return { style: N('D'), number: page + 1 };
     const first = range[1].lookup(N('St'));
     return { style: range[1].lookup(N('S')), prefix: range[1].lookup(N('P')), number: (first instanceof PDFNumber ? first.asNumber() : 1) + page - range[0] };
   });

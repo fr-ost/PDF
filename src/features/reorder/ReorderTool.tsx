@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpToLine, ArrowUpDown, Undo2 } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpToLine, ArrowUpDown, ListRestart } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageGrid } from '../../components/tool/PageGrid';
@@ -11,6 +11,7 @@ import { makeOutput, type OutputFile } from '../../services/export-service/downl
 import { outputName } from '../../utils/filenames';
 import { usePageWorkspace } from '../shared/usePageWorkspace';
 import { SelectionBar } from '../shared/SelectionBar';
+import { UndoRedo } from '../shared/UndoRedo';
 import { toGridPages } from '../shared/pageTools';
 
 export default function ReorderTool({ tool, initialFiles }: ToolProps) {
@@ -48,12 +49,14 @@ export default function ReorderTool({ tool, initialFiles }: ToolProps) {
           <Button className="w-full" icon={ArrowUpToLine} disabled={ws.selected.size === 0} onClick={() => moveSelected('start')}>Move selected to start</Button>
           <Button className="w-full" icon={ArrowDownToLine} disabled={ws.selected.size === 0} onClick={() => moveSelected('end')}>Move selected to end</Button>
           <Button className="w-full" icon={ArrowUpDown} onClick={() => ws.reorder([...keys].reverse())}>Reverse order</Button>
-          <Button className="w-full" variant="ghost" icon={Undo2} disabled={!ws.modified} onClick={ws.reset}>Reset order</Button>
+          <Button className="w-full" variant="ghost" icon={ListRestart} disabled={!ws.modified} onClick={ws.reset}>Reset order</Button>
           <p className="pt-1 text-xs text-fg-subtle">Keyboard: focus a page, press Space to pick it up, arrow keys to move, Space to drop.</p>
         </div>
       }
     >
-      <SelectionBar keys={keys} selected={ws.selected} onChange={ws.setSelected} />
+      <SelectionBar keys={keys} selected={ws.selected} onChange={ws.setSelected}>
+        <UndoRedo ws={ws} />
+      </SelectionBar>
       <PageGrid pages={toGridPages(ws.pages, ws.ready, { numbered: true })} selected={ws.selected} onSelect={ws.setSelected} sortable onReorder={ws.reorder} />
     </ToolShell>
   );

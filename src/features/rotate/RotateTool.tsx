@@ -1,4 +1,4 @@
-import { RotateCcw, RotateCw, Undo2 } from 'lucide-react';
+import { ListRestart, RotateCcw, RotateCw } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageGrid } from '../../components/tool/PageGrid';
@@ -12,6 +12,7 @@ import { outputName } from '../../utils/filenames';
 import { pluralize } from '../../utils/format';
 import { usePageWorkspace } from '../shared/usePageWorkspace';
 import { SelectionBar } from '../shared/SelectionBar';
+import { UndoRedo } from '../shared/UndoRedo';
 import { toGridPages } from '../shared/pageTools';
 
 export default function RotateTool({ tool, initialFiles }: ToolProps) {
@@ -46,12 +47,14 @@ export default function RotateTool({ tool, initialFiles }: ToolProps) {
             <Button icon={RotateCw} onClick={() => ws.rotate(target, 90)}>Right 90°</Button>
           </div>
           <Button className="w-full" onClick={() => ws.rotate(target, 180)}>Rotate 180°</Button>
-          <Button className="w-full" variant="ghost" icon={Undo2} disabled={rotatedCount === 0} onClick={ws.reset}>Reset all</Button>
+          <Button className="w-full" variant="ghost" icon={ListRestart} disabled={rotatedCount === 0} onClick={ws.reset}>Reset all</Button>
           <p className="text-xs text-fg-subtle">Tip: hover a page to rotate it individually. Rotation is lossless — content is not re-rendered.</p>
         </div>
       }
     >
-      <SelectionBar keys={ws.pages.map((p) => p.key)} selected={ws.selected} onChange={ws.setSelected} />
+      <SelectionBar keys={ws.pages.map((p) => p.key)} selected={ws.selected} onChange={ws.setSelected}>
+        <UndoRedo ws={ws} />
+      </SelectionBar>
       <PageGrid
         pages={toGridPages(ws.pages, ws.ready).map((p) => ({ ...p, badge: p.rotation ? <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-fg">{p.rotation}°</span> : undefined }))}
         selected={ws.selected}

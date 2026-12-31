@@ -23,7 +23,7 @@ import type { EngineFiles } from '../text/session';
 import { CarriedForm, carriedWidget, fieldNames, hasFields } from './carryForm';
 import { normalizeRotation, pageRotation } from './geometry';
 import { inheritAuthorRestrictions, loadPdf, savePdf, type PdfSource } from './load';
-import { repeatPage, setPageOrder } from './pageTree';
+import { emptyPage, repeatPage, setPageOrder } from './pageTree';
 import { destinationResolver, pruneDocument, type DestinationResolver } from './prune';
 import { carryLayers, renumberPageLabels, type LabelledPage } from './documentParts';
 
@@ -34,6 +34,8 @@ export interface PagePlanItem {
   page: number;
   /** Additional clockwise rotation in degrees (multiple of 90). */
   rotate?: number;
+  /** An empty page as large as this one, instead of the page itself. */
+  isBlank?: boolean;
 }
 
 export type ProgressFn = (value: number, label?: string) => void;
@@ -77,11 +79,16 @@ async function loadSources(sources: PdfSource[], used: Set<number>, progress: Pr
 async function collectPages(target: PDFDocument, plan: PagePlanItem[], docs: Map<number, PDFDocument>, baseIndex: number | undefined, keepsFields: boolean): Promise<PDFPage[]> {
   const pages: PDFPage[] = [];
   const bySource = new Map<number, Map<string, { page: number; places: number[] }>>();
-  plan.forEach(({ source, page }, place) => {
+  plan.forEach(({ source, page, isBlank }, place) => {
+    const original = docs.get(source)!.getPage(page);
+    if (isBlank) {
+      pages[place] = emptyPage(target, original);
+      return;
+    }
     const used = bySource.get(source) ?? new Map<string, { page: number; places: number[] }>();
     bySource.set(source, used);
     // By object: a file may list the same page object twice.
-    const key = refKey(docs.get(source)!.getPage(page).ref);
+    const key = refKey(original.ref);
     used.set(key, { page, places: [...(used.get(key)?.places ?? []), place] });
   });
   const ownPages = baseIndex === undefined ? [] : [...(bySource.get(baseIndex)?.values() ?? [])].map(({ page }) => target.getPage(page));
@@ -304,7 +311,7 @@ export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[]
   const baseIndex = Math.min(...used);
   const base = docs.get(baseIndex)!;
   const originalPages: PDFRef[] = base.getPages().map((p) => p.ref);
-  const labelled: LabelledPage[] = plan.map((item) => ({ doc: docs.get(item.source)!, page: item.page }));
+  const labelled: LabelledPage[] = plan.map((item) => ({ doc: docs.get(item.source)!, page: item.isBlank ? undefined : item.page }));
   const setLabels = renumberPageLabels(labelled);
 
   progress(0.5, 'Arranging pages');
@@ -329,7 +336,7 @@ export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[]
  * Where it meets forms that have drawn theirs, this is done here.
  */
 async function drawForms(docs: Map<number, PDFDocument>, plan: PagePlanItem[], files: EngineFiles, base?: PDFDocument): Promise<void> {
-  const pagesOf = (index: number): Set<number> => new Set(plan.filter(({ source }) => source === index).map(({ page }) => page));
+  const pagesOf = (index: number): Set<number> => new Set(plan.filter(({ source, isBlank }) => source === index && !isBlank).map(({ page }) => page));
   const forms = [...docs].filter(([index, doc]) => [...pagesOf(index)].some((page) => hasFields(doc.getPage(page))));
   if ((base && isRedrawn(base)) || forms.every(([, doc]) => isRedrawn(doc))) return;
   for (const [index, doc] of forms) {

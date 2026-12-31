@@ -3,7 +3,7 @@
  * selection, keyboard operation, drag-and-drop reordering (moving the whole
  * selection when a selected page is dragged), and per-page actions.
  */
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   DndContext,
@@ -21,8 +21,9 @@ import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useS
 import { CSS } from '@dnd-kit/utilities';
 import { Check } from 'lucide-react';
 import { useFocusAfterRemoval } from '../../hooks/useFocus';
+import { bringIntoView } from '../../utils/bringIntoView';
 import { cn } from '../../utils/cn';
-import { PageThumbnail, THUMB_WIDTH } from './PageThumbnail';
+import { BlankThumbnail, PageThumbnail, THUMB_WIDTH } from './PageThumbnail';
 
 export interface GridPage {
   key: string;
@@ -32,6 +33,8 @@ export interface GridPage {
   position: number;
   rotation: number;
   label: string;
+  /** An empty page as large as this one. */
+  isBlank?: boolean;
   /** Optional colour stripe identifying the source file. */
   color?: string;
   dimmed?: boolean;
@@ -89,6 +92,7 @@ function sameCard(a: CardProps, b: CardProps): boolean {
     p.position === q.position &&
     p.rotation === q.rotation &&
     p.label === q.label &&
+    !!p.isBlank === !!q.isBlank &&
     p.color === q.color &&
     !!p.dimmed === !!q.dimmed &&
     !!p.badge === !!q.badge &&
@@ -96,6 +100,9 @@ function sameCard(a: CardProps, b: CardProps): boolean {
     !!p.before === !!q.before
   );
 }
+
+const PagePicture = ({ page: { docId, pageIndex, rotation, isBlank }, width }: { page: GridPage; width: number }): ReactNode =>
+  isBlank ? <BlankThumbnail docId={docId} pageIndex={pageIndex} rotation={rotation} /> : <PageThumbnail docId={docId} pageIndex={pageIndex} rotation={rotation} width={width} />;
 
 const PageCard = memo(function PageCard({ page, selected, sortable, selectable, thumbWidth, onSelect, actions }: CardProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
@@ -149,7 +156,7 @@ const PageCard = memo(function PageCard({ page, selected, sortable, selectable, 
         >
           {page.color ? <span className="absolute left-2 right-2 top-0.5 h-0.5 rounded-full" style={{ backgroundColor: page.color }} aria-hidden /> : null}
           <div className={cn('relative transition-opacity', page.dimmed && 'opacity-35 grayscale')}>
-            <PageThumbnail docId={page.docId} pageIndex={page.pageIndex} rotation={page.rotation} width={thumbWidth} />
+            <PagePicture page={page} width={thumbWidth} />
             {selectable ? (
               <span
                 className={cn(
@@ -226,6 +233,15 @@ export function PageGrid({
   }, []);
   const list = useRef<HTMLDivElement>(null);
   useFocusAfterRemoval(list, pages.length);
+  // Pages that were just made are selected. They can be far away from the button that made them.
+  const shown = useRef(new Set<string>());
+  useEffect(() => {
+    const { selected } = latest.current;
+    const made = shown.current.size ? keys.findIndex((key) => !shown.current.has(key) && selected.has(key)) : -1;
+    shown.current = new Set(keys);
+    const card = list.current?.children[made];
+    if (card) bringIntoView(card);
+  }, [keys]);
   const hasActions = !!actions;
   const renderActions = useMemo(() => (hasActions ? (page: GridPage) => latest.current.actions?.(page) : undefined), [hasActions]);
 
@@ -253,7 +269,7 @@ export function PageGrid({
   const dragCount = activeKey && selected.has(activeKey) ? selected.size : 1;
 
   const grid = (
-    <div ref={list} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbWidth}px, 1fr))` }} data-testid="page-grid">
+    <div ref={list} className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(${thumbWidth}px, 50% - 4px), 1fr))` }} data-testid="page-grid">
       {pages.map((page) => (
         <PageCard key={page.key} page={page} selected={selected.has(page.key)} sortable={sortable} selectable={selectable && !!onSelect} thumbWidth={thumbWidth} onSelect={handleSelect} actions={renderActions} />
       ))}
@@ -278,7 +294,7 @@ export function PageGrid({
         <DragOverlay>
           {activePage ? (
             <div className="relative w-full rotate-3 scale-105 rounded-2xl border border-primary/60 bg-surface p-2 shadow-pop" style={{ width: thumbWidth + 16 }}>
-              <PageThumbnail docId={activePage.docId} pageIndex={activePage.pageIndex} rotation={activePage.rotation} width={thumbWidth} />
+              <PagePicture page={activePage} width={thumbWidth} />
               {dragCount > 1 ? <span className="absolute -right-2 -top-2 rounded-full bg-[image:var(--btn-gradient)] px-2 py-0.5 text-xs font-semibold text-white shadow-[0_6px_14px_-4px_var(--glow)]">{dragCount}</span> : null}
             </div>
           ) : null}
