@@ -167,7 +167,7 @@ export class EditSession {
         await showAnswers(doc, index, changes.fields ?? {}, this.form, bundled);
         await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
         bundled.finish(doc);
-        const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], true);
+        const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], false);
         return await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
       } finally {
         for (const key of node.keys()) if (!entries.has(key)) node.delete(key);

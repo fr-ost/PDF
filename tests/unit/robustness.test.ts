@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { hasPdfHeader, loadPdf } from '../../src/pdf/engines/load';
-import { assembleNew } from '../../src/pdf/engines/assemble';
+import { assembleNew } from '../helpers/assemble';
 import { describeError, PdfToolError, serializeError } from '../../src/pdf/errors';
 import { createZip } from '../../src/services/zip-service/zip';
 import { uniqueNames } from '../../src/utils/filenames';

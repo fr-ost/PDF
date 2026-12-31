@@ -53,24 +53,28 @@ export class AnswerPainter {
     private readonly bundled: BundledFonts,
   ) {}
 
-  /** What a widget needs to show an answer: its drawings (/AP) and, for boxes, which one is seen (/AS). */
-  async draw(widget: PageWidget, value: FieldValue): Promise<Record<string, PDFObject>> {
-    if (!widget.isBox) return { AP: this.doc.context.obj({ N: await this.answer(widget, value) }) };
+  /**
+   * What a widget needs to show an answer: its drawings (/AP) and, for boxes, which one is seen (/AS).
+   * `isNew`: nothing of what the form has drawn itself stays.
+   */
+  async draw(widget: PageWidget, value: FieldValue, isNew = false): Promise<Record<string, PDFObject>> {
+    if (!widget.isBox) return { AP: this.doc.context.obj({ N: await this.answer(widget, value, isNew) }) };
     const isOn = value[0] === widget.state;
     const on = stateName(widget.state);
     const AS = isOn ? on : PDFName.of('Off');
     const drawings = getDict(widget.dict, 'AP');
     const normal = getDict(drawings, 'N');
-    if (getStream(normal, widget.state) || !isOn) return { AS };
-    const states = normal?.clone(this.doc.context) ?? PDFDict.withContext(this.doc.context);
+    if (!isNew && (getStream(normal, widget.state) || !isOn)) return { AS };
+    const copy = (dict: PDFDict | undefined): PDFDict => (!isNew && dict?.clone(this.doc.context)) || PDFDict.withContext(this.doc.context);
+    const states = copy(normal);
     states.set(on, await this.box(widget, true));
     if (!states.has(PDFName.of('Off'))) states.set(PDFName.of('Off'), await this.box(widget, false));
-    const AP = drawings?.clone(this.doc.context) ?? PDFDict.withContext(this.doc.context);
+    const AP = copy(drawings);
     AP.set(PDFName.of('N'), states);
     return { AP, AS };
   }
 
-  private async answer(widget: PageWidget, value: FieldValue): Promise<PDFRef> {
+  private async answer(widget: PageWidget, value: FieldValue, isNew: boolean): Promise<PDFRef> {
     const [width, height] = sizeOf(widget);
     const { field, look } = await this.reader.describe(widget);
     const { font: own, key, object, colorOps } = await this.reader.style(widget);
@@ -112,7 +116,7 @@ export class AnswerPainter {
       finish();
     }
 
-    const kept = this.keep(widget, width, height);
+    const kept = isNew ? undefined : this.keep(widget, width, height);
     const edge = widget.border;
     const inside = [edge, edge, Math.max(0, width - 2 * edge), Math.max(0, height - 2 * edge)].map(num).join(' ');
     const content = [kept ? `q ${kept.content} Q` : this.frame(widget, width, height), '/Tx BMC', ...(out.length ? [`q ${inside} re W n`, ...out, 'Q'] : []), 'EMC'].filter(Boolean).join('\n');

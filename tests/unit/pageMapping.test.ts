@@ -1,6 +1,6 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { describe, expect, it } from 'vitest';
-import { assembleInPlace, assembleNew } from '../../src/pdf/engines/assemble';
+import { assembleInPlace, assembleNew } from '../helpers/assemble';
 import { writeMetadata } from '../../src/pdf/engines/metadata';
 import { redactPdf } from '../../src/pdf/engines/redact';
 import { makeTextPdf, source } from '../helpers/fixtures';

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { PDFDocument, PDFName, PDFNull, PDFString } from '@cantoo/pdf-lib';
 import { usePageWorkspace } from '../../src/features/shared/usePageWorkspace';
 import type { FileEntry } from '../../src/hooks/useFileList';
-import { assembleInPlace } from '../../src/pdf/engines/assemble';
+import { assembleInPlace } from '../helpers/assemble';
 import { makeTextPdf, source } from '../helpers/fixtures';
 
 afterEach(cleanup);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assembleInPlace, assembleNew } from '../../src/pdf/engines/assemble';
+import { assembleInPlace, assembleNew } from '../helpers/assemble';
 import { source } from '../helpers/fixtures';
 import { extractText, openWithPdfjs, renderPage } from '../helpers/pdfjs';
 

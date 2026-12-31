@@ -6,7 +6,7 @@ import { FontStore } from '@/pdf/text/content';
 import { renderPage } from '../helpers/pdfjs';
 import { loadCMap } from '../helpers/textEngine';
 import { click, drag, onPage, overlayOf, registration } from './editorHelpers';
-import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, test } from './fixtures';
+import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
 
 async function openForm(app: Page): Promise<void> {
   await openTool(app, 'edit');
@@ -183,4 +183,28 @@ test('letters that cannot be drawn are kept and explained', async ({ app }) => {
   await expect(app.getByTestId('context-bar')).toContainText('山');
   const bytes = await save(app);
   expect((await answersOf(bytes)).name).toEqual(['山田 Ann']);
+});
+
+test('merged forms can be filled in one by one', async ({ app, errors }) => {
+  const form = await registration();
+  await openTool(app, 'merge');
+  await addFiles(app, [pdfFile('ann.pdf', form), pdfFile('bob.pdf', form)]);
+  await runPrimary(app);
+  const merged = (await downloadResult(app)).bytes;
+
+  await openTool(app, 'edit');
+  await addFiles(app, [pdfFile('merged.pdf', merged)]);
+  await named(app, 'Full name').click();
+  await app.keyboard.type('Ann');
+  // The second form starts on page 5.
+  await app.getByRole('button', { name: 'Page 5', exact: true }).click();
+  const second = app.locator('[data-page="4"]').getByRole('textbox', { name: 'Full name' });
+  await expect(second).toHaveValue('');
+  await second.click();
+  await app.keyboard.type('Bob');
+  await app.locator('[data-page="4"]').getByRole('radio', { name: 'Size: L' }).click();
+
+  const answers = await answersOf(await save(app));
+  expect(answers).toMatchObject({ name: ['Ann'], size: [], number: ['4711'], name_2: ['Bob'], size_2: ['L'], number_2: ['4711'] });
+  expectNoErrors(errors);
 });

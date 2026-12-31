@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument, PDFName, StandardFonts } from '@cantoo/pdf-lib';
-import { assembleInPlace, assembleNew, splitDocument } from '../../src/pdf/engines/assemble';
+import { PDFDict, PDFDocument, PDFName, PDFStream, StandardFonts, type PDFObject } from '@cantoo/pdf-lib';
+import { assembleInPlace, assembleNew, splitDocument } from '../helpers/assemble';
 import { makeNestedTreePdf, makeTextPdf, source } from '../helpers/fixtures';
 import { extractText, pageInfo } from '../helpers/pdfjs';
+import { helvetica, rawPdf } from '../helpers/rawPdf';
 
 describe('merge (assembleNew)', () => {
   it('merges documents preserving order, sizes and content', async () => {
@@ -114,6 +115,23 @@ describe('in-place operations', () => {
     expect(text[2]).toContain('Base 1');
     const reloaded = await PDFDocument.load(out);
     expect(reloaded.getTitle()).toBe('Base');
+  });
+
+  it('does not take the tags of the base for those of other files', async () => {
+    const tagged = (text: string) =>
+      rawPdf((context) => {
+        const drawing = context.register(context.flateStream('', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 1, 1], StructParents: 1 }));
+        const link = context.register(context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 9, 9], StructParent: 2 } as never) as PDFObject);
+        return [{ content: `BT /F1 12 Tf 50 700 Td (${text}) Tj ET /X Do`, resources: { Font: { F1: helvetica(context) }, XObject: { X: drawing } }, extra: { StructParents: 0, Annots: [link] } }];
+      });
+    const files = await Promise.all(['Base', 'Other'].map(async (text) => source(await (await tagged(text)).save())));
+    const out = await PDFDocument.load(await assembleInPlace(files, [{ source: 0, page: 0 }, { source: 1, page: 0 }]));
+    const numbers = (page: number): boolean[] => {
+      const { node } = out.getPage(page);
+      const drawing = node.Resources()!.lookup(PDFName.of('XObject'), PDFDict).lookup(PDFName.of('X'), PDFStream).dict;
+      return [node.has(PDFName.of('StructParents')), drawing.has(PDFName.of('StructParents')), node.Annots()!.lookup(0, PDFDict).has(PDFName.of('StructParent'))];
+    };
+    expect([numbers(0), numbers(1)]).toEqual([[true, true, true], [false, false, false]]);
   });
 
   it('supports duplicating a page of the base document', async () => {

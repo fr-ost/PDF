@@ -1,7 +1,7 @@
 /** Files with odd or broken details that the engines must take in their stride. */
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFString, type PDFContext } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
-import { assembleInPlace, assembleNew } from '@/pdf/engines/assemble';
+import { assembleInPlace, assembleNew } from '../helpers/assemble';
 import { loadPdf } from '@/pdf/engines/load';
 import { getSecurityInfo } from '@/pdf/engines/security';
 import { helvetica, latin1, rawPdf } from '../helpers/rawPdf';

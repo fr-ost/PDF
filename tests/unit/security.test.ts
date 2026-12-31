@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { loadPdf } from '../../src/pdf/engines/load';
 import { ALL_PERMISSIONS, getSecurityInfo, protectPdf, unlockPdf, validatePassword } from '../../src/pdf/engines/security';
-import { assembleNew } from '../../src/pdf/engines/assemble';
+import { assembleNew } from '../helpers/assemble';
 import { makeTextPdf, source } from '../helpers/fixtures';
 import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 

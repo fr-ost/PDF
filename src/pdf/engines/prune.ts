@@ -20,6 +20,7 @@
  * dropped. Finally, every unreachable indirect object is deleted.
  */
 import { PDFArray, PDFDict, PDFHexString, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, PDFString, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { inherited, lineOf } from '../forms/fields';
 
 const N = {
   Type: PDFName.of('Type'),
@@ -48,7 +49,9 @@ const N = {
   PageMode: PDFName.of('PageMode'),
   UseOutlines: PDFName.of('UseOutlines'),
   AcroForm: PDFName.of('AcroForm'),
+  Btn: PDFName.of('Btn'),
   Fields: PDFName.of('Fields'),
+  Opt: PDFName.of('Opt'),
   StructTreeRoot: PDFName.of('StructTreeRoot'),
   MCR: PDFName.of('MCR'),
   MCID: PDFName.of('MCID'),
@@ -340,6 +343,13 @@ function pruneStructTree(doc: PDFDocument, isGonePage: (v: PDFObject | undefined
   return removed;
 }
 
+/** What the buttons of a field stand for may be in a list, one after the other. Buttons that are gone leave it as well. */
+export function keepOptions(field: PDFDict, isKept: readonly boolean[]): void {
+  const options = field.lookup(N.Opt);
+  if (!(options instanceof PDFArray) || options.size() !== isKept.length || inherited(lineOf(field), 'FT') !== N.Btn) return;
+  field.set(N.Opt, field.context.obj(options.asArray().filter((_, i) => isKept[i])));
+}
+
 /** Returns the removed fields: the calculation order and buttons may still refer to them. */
 function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pagesRemoved: boolean): Set<string> {
   const removed = new Set<string>();
@@ -351,6 +361,8 @@ function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pa
   if (!(fields instanceof PDFArray)) return removed;
   const ctx = doc.context;
 
+  // Fields of damaged files can contain each other, or be listed twice.
+  const known = new Map<PDFDict, boolean>();
   // Returns true if the field node should be kept.
   const pruneNode = (ref: PDFObject | undefined, depth: number): boolean => {
     const keep = keepNode(ref, depth);
@@ -362,12 +374,16 @@ function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pa
     if (ref instanceof PDFRef && isGoneRef(ref)) return false;
     const node = ref instanceof PDFRef ? ctx.lookup(ref) : ref;
     if (!(node instanceof PDFDict)) return true;
+    const before = known.get(node);
+    if (before !== undefined) return before;
+    known.set(node, true);
     const kids = node.lookup(N.Kids);
     if (!(kids instanceof PDFArray)) return true;
     if (kids.size() === 0) return true;
-    for (let i = kids.size() - 1; i >= 0; i--) {
-      if (!pruneNode(kids.get(i), depth + 1)) kids.remove(i);
-    }
+    const isKept = kids.asArray().map((kid) => pruneNode(kid, depth + 1));
+    keepOptions(node, isKept);
+    for (let i = kids.size() - 1; i >= 0; i--) if (!isKept[i]) kids.remove(i);
+    known.set(node, kids.size() > 0);
     return kids.size() > 0;
   };
 
@@ -451,22 +467,5 @@ function pruneOutlines(doc: PDFDocument, leadsToRemovedPage: (item: PDFDict) => 
   if (remaining === 0) {
     doc.catalog.delete(N.Outlines);
     if (doc.catalog.lookup(N.PageMode) === N.UseOutlines) doc.catalog.delete(N.PageMode);
-  }
-}
-
-/**
- * Detaches widget annotations from a form tree that is not part of the
- * document (pages copied from another file): the field values and sibling
- * widgets of the source form would otherwise be carried along. The widgets
- * keep their appearance, so the page looks the same.
- */
-export function detachForeignWidgets(pages: { node: PDFDict }[]): void {
-  for (const page of pages) {
-    const annots = page.node.lookup(N.Annots);
-    if (!(annots instanceof PDFArray)) continue;
-    for (let i = 0; i < annots.size(); i++) {
-      const annot = annots.lookup(i);
-      if (annot instanceof PDFDict && annot.get(N.Subtype) === N.Widget) annot.delete(N.Parent);
-    }
   }
 }

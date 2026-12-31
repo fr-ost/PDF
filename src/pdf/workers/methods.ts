@@ -51,9 +51,9 @@ function editing(): EditSession {
 }
 
 export const workerMethods = {
-  assembleInPlace: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleInPlace(a.sources, a.plan, r),
-  assembleNew: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleNew(a.sources, a.plan, r),
-  split: (a: { source: PdfSource; groups: number[][]; names: string[] }, r: ProgressFn) => splitDocument(a.source, a.groups, a.names, r),
+  assembleInPlace: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleInPlace(a.sources, a.plan, engineFiles, r),
+  assembleNew: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleNew(a.sources, a.plan, engineFiles, r),
+  split: (a: { source: PdfSource; groups: number[][]; names: string[] }, r: ProgressFn) => splitDocument(a.source, a.groups, a.names, engineFiles, r),
   imagesToPdf: (a: { images: RawImageInput[]; options: ImagesToPdfOptions }, r: ProgressFn) => embedImagesToPdf(a.images, a.options, r),
   rasterToPdf: (a: { pages: RasterPage[] }, r: ProgressFn) => rasterPagesToPdf(a.pages, r),
   compress: (a: { source: PdfSource; options: CompressOptions }, r: ProgressFn) => compressPdf(a.source, a.options, browserImageCodec, r),

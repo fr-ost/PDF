@@ -43,7 +43,7 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
       options={
         <>
           <OutputNameField id="merge-name" name={name} />
-          <Alert tone="info">Pages keep their original size and orientation. Bookmarks and interactive form fields from the source files are not carried over.</Alert>
+          <Alert tone="info">Pages keep their original size and orientation, and form fields can still be filled in. Bookmarks are not carried over.</Alert>
         </>
       }
     >

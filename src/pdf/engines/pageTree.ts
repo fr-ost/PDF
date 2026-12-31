@@ -5,7 +5,7 @@
  * (Resources, MediaBox, CropBox, Rotate) are copied onto each page first, so
  * flattening never changes how a page looks.
  */
-import { PDFArray, PDFCatalog, PDFDict, PDFInvalidObject, PDFName, PDFNumber, PDFPageLeaf, PDFPageTree, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFCatalog, PDFDict, PDFInvalidObject, PDFName, PDFNumber, PDFPage, PDFPageLeaf, PDFPageTree, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
 
 const INHERITABLE = ['Resources', 'MediaBox', 'CropBox', 'Rotate'].map((k) => PDFName.of(k));
 const PARENT = PDFName.of('Parent');
@@ -56,6 +56,40 @@ export function setPageOrder(doc: PDFDocument, pageRefs: PDFRef[]): void {
   // (Resources stay: viewers also look there for fonts that a damaged page doesn't list.)
   for (const key of ['MediaBox', 'CropBox', 'Rotate']) root.delete(PDFName.of(key));
   invalidatePageCache(doc);
+}
+
+/**
+ * A page of a document once more. It shares what it shows with the first one,
+ * but has links, notes and fields of its own: `copies` tells which is which.
+ */
+export function repeatPage(doc: PDFDocument, original: PDFPage): { page: PDFPage; copies: Map<PDFDict, PDFDict> } {
+  const ctx = doc.context;
+  const node = original.node.clone(ctx);
+  const page = PDFPage.of(node, ctx.register(node), doc);
+  // Tags and article threads lead to one of them only.
+  for (const key of ['StructParents', 'B']) node.delete(PDFName.of(key));
+  const copies = new Map<PDFDict, PDFDict>();
+  const annots = node.lookup(PDFName.of('Annots'));
+  if (!(annots instanceof PDFArray)) return { page, copies };
+  const refs = new Map<PDFObject, PDFRef>();
+  const list = annots.asArray().map((entry) => {
+    const annot = ctx.lookup(entry);
+    if (!(annot instanceof PDFDict)) return entry;
+    const copy = annot.clone(ctx);
+    copies.set(annot, copy);
+    refs.set(entry, ctx.register(copy));
+    return refs.get(entry)!;
+  });
+  node.set(PDFName.of('Annots'), ctx.obj(list));
+  for (const copy of copies.values()) {
+    copy.set(PDFName.of('P'), page.ref);
+    copy.delete(PDFName.of('StructParent'));
+    for (const key of ['Popup', 'Parent', 'IRT'].map((k) => PDFName.of(k))) {
+      const other = refs.get(copy.get(key)!);
+      if (other) copy.set(key, other);
+    }
+  }
+  return { page, copies };
 }
 
 /**

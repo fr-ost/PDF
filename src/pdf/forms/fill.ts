@@ -30,6 +30,22 @@ export async function fillForm(doc: PDFDocument, answers: Answers, fonts: FontSt
   return [...painter.missing];
 }
 
+/** Draws what the form leaves to viewers on some pages, so that they do not have to do it any more. */
+export async function drawAnswers(doc: PDFDocument, pages: Iterable<number>, fonts: FontStore, bundled: BundledFonts): Promise<void> {
+  const reader = new FormReader(doc, fonts);
+  const painter = new AnswerPainter(doc, reader, bundled);
+  for (const page of pages) {
+    for (const widget of pageWidgets(doc, page)) {
+      if (!reader.isRedrawn && !reader.isLeftToViewers(widget)) continue;
+      for (const [key, object] of Object.entries(await painter.draw(widget, widget.value, reader.isRedrawn))) widget.dict.set(name(key), object);
+    }
+  }
+  const form = getDict(doc.catalog, 'AcroForm');
+  // Viewers may have a font that is missing here.
+  if (painter.missing.size) form?.set(PDFName.of('NeedAppearances'), PDFBool.True);
+  else form?.delete(PDFName.of('NeedAppearances'));
+}
+
 /** Shows answers on a page, new ones and those that the form does not draw itself. The page gets copies of its fields, and the form stays as it is. */
 export async function showAnswers(doc: PDFDocument, page: number, answers: Answers, reader: FormReader, bundled: BundledFonts): Promise<void> {
   const { node } = doc.getPage(page);

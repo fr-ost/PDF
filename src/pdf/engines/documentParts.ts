@@ -1,5 +1,5 @@
-/** Document-level parts that pages depend on: layer visibility, form field drawings, page labels. */
-import { PDFArray, PDFBool, PDFDict, PDFName, PDFNumber, PDFRef, StandardFonts, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
+/** Document-level parts that pages depend on: layer visibility and page labels. */
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 
 const N = (name: string): PDFName => PDFName.of(name);
 
@@ -59,33 +59,6 @@ function mergeLayers(target: PDFDocument, added: PDFDict): void {
   append(into, 'OFF', off);
   append(into, 'ON', groups.filter((g) => !off.includes(g)));
   for (const key of ['Order', 'RBGroups', 'Locked', 'AS']) append(into, key, array(from, key));
-}
-
-const drawn = new WeakSet<PDFDocument>();
-
-/**
- * Many forms leave it to the viewer to draw the answers (/NeedAppearances, or
- * fields without /AP). Without the form, nobody draws them: do it now.
- */
-export function drawFieldValues(doc: PDFDocument): void {
-  const acroForm = doc.catalog.lookup(N('AcroForm'));
-  if (!(acroForm instanceof PDFDict) || drawn.has(doc)) return;
-  drawn.add(doc);
-  const all = acroForm.lookup(N('NeedAppearances')) === PDFBool.True;
-  try {
-    const form = doc.getForm();
-    const font = doc.embedStandardFont(StandardFonts.Helvetica);
-    for (const field of form.getFields()) {
-      try {
-        if (all) form.markFieldAsDirty(field.ref);
-        if (field.needsAppearancesUpdate()) field.defaultUpdateAppearances(font);
-      } catch {
-        /* a field that cannot be drawn (e.g. a script the font lacks) stays as it was */
-      }
-    }
-  } catch {
-    /* not a readable form */
-  }
 }
 
 export interface LabelledPage {

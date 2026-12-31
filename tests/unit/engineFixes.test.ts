@@ -11,7 +11,7 @@ import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRe
 import { inflateSync, zlibSync } from 'fflate';
 import { createCanvas } from '@napi-rs/canvas';
 import { redactPdf } from '../../src/pdf/engines/redact';
-import { assembleInPlace, assembleNew, splitDocument } from '../../src/pdf/engines/assemble';
+import { assembleInPlace, assembleNew, splitDocument } from '../helpers/assemble';
 import { protectPdf, unlockPdf } from '../../src/pdf/engines/security';
 import { writeMetadata } from '../../src/pdf/engines/metadata';
 import { compressPdf } from '../../src/pdf/engines/compress';

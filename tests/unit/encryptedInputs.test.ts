@@ -2,7 +2,7 @@ import { createCipheriv, createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
-import { assembleInPlace } from '../../src/pdf/engines/assemble';
+import { assembleInPlace } from '../helpers/assemble';
 import { inspectEncryption } from '../../src/pdf/engines/load';
 import { readMetadata } from '../../src/pdf/engines/metadata';
 import { ALL_PERMISSIONS, protectPdf, unlockPdf } from '../../src/pdf/engines/security';

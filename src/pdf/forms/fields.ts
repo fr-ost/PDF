@@ -35,6 +35,19 @@ export function textOf(object: PDFObject | undefined): string | undefined {
 const listOf = (array: PDFArray | undefined): (PDFObject | undefined)[] => Array.from({ length: array?.size() ?? 0 }, (_, i) => array!.lookup(i));
 const dictsOf = (array: PDFArray | undefined): PDFDict[] => listOf(array).filter((item) => item instanceof PDFDict);
 
+/** Whether the form asks viewers to draw all answers, whatever it has drawn itself. */
+export const isRedrawn = (doc: PDFDocument): boolean => lookup(getDict(doc.catalog, 'AcroForm'), 'NeedAppearances') === PDFBool.True;
+
+/** A widget or field and what it belongs to, nearest first. */
+export function lineOf(dict: PDFDict): PDFDict[] {
+  const line: PDFDict[] = [];
+  for (let at: PDFDict | undefined = dict; at && !line.includes(at); at = getDict(at, 'Parent')) line.push(at);
+  return line;
+}
+
+/** What a field does not say itself comes from the fields it belongs to. */
+export const inherited = (line: readonly PDFDict[], key: string): PDFObject | undefined => line.map((at) => lookup(at, key)).find((value) => value !== undefined);
+
 /** A place on a page where the answer to a field is shown, as it is in the document. */
 export class PageWidget {
   /** What holds the answer: the widget itself, unless several of them show the same field. */
@@ -71,18 +84,15 @@ export class PageWidget {
     const [x0, y0, x1, y1] = rect as [number, number, number, number];
     const box: FieldWidget['box'] = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
     if (box[2] - box[0] < SMALLEST || box[3] - box[1] < SMALLEST) return undefined;
-    const line: PDFDict[] = [];
-    for (let at: PDFDict | undefined = annotation; at && !line.includes(at); at = getDict(at, 'Parent')) line.push(at);
-    const inherited = (key: string): PDFObject | undefined => line.map((at) => lookup(at, key)).find((value) => value !== undefined);
-    const flags = asNumber(inherited('Ff')) ?? 0;
-    const type = asName(inherited('FT'));
+    const line = lineOf(annotation);
+    const flags = asNumber(inherited(line, 'Ff')) ?? 0;
+    const type = asName(inherited(line, 'FT'));
     const kind = type === 'Tx' ? 'text' : type === 'Ch' ? 'choice' : type !== 'Btn' || flags & FLAG.push ? undefined : flags & FLAG.radio ? 'radio' : 'check';
     return kind && new PageWidget(annotation, line, kind, box, nameless);
   }
 
-  /** A property of the field. What it does not say itself comes from the fields it belongs to. */
   get(key: string): PDFObject | undefined {
-    return this.line.map((at) => lookup(at, key)).find((value) => value !== undefined);
+    return inherited(this.line, key);
   }
 
   has(flag: keyof typeof FLAG): boolean {
@@ -190,8 +200,7 @@ export interface AnswerStyle {
 
 export class FormReader {
   private readonly acroForm: PDFDict | undefined;
-  /** The form asks viewers to draw all answers, whatever it has drawn itself. */
-  private readonly isRedrawn: boolean;
+  readonly isRedrawn: boolean;
   private pagesByName: Map<string, number[]> | undefined;
 
   constructor(
@@ -199,7 +208,7 @@ export class FormReader {
     private readonly fonts: FontStore,
   ) {
     this.acroForm = getDict(doc.catalog, 'AcroForm');
-    this.isRedrawn = lookup(this.acroForm, 'NeedAppearances') === PDFBool.True;
+    this.isRedrawn = isRedrawn(doc);
   }
 
   /** Whether the form leaves it to viewers to draw the answer. */
