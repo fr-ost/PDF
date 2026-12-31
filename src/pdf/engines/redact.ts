@@ -7,7 +7,8 @@
  * redacted areas have already been painted over (the image is produced by
  * the UI with PDF.js). The original page objects — text, fonts, vector
  * graphics, images and annotations — are removed from the file entirely by
- * the pruning pass.
+ * the pruning pass. Pages often share a list of these, so each one first gets
+ * a list of its own.
  *
  * Optionally an invisible text layer is rebuilt from the page's original text
  * for text that lies completely OUTSIDE every redaction box, so the rest of
@@ -39,10 +40,12 @@ import {
   type PDFPage,
 } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { formatPageList } from '../pageRanges';
 import { toWinAnsi } from '../winAnsi';
 import type { ProgressFn } from './assemble';
 import { stripMetadata } from './compress';
 import { loadPdf, savePdf, type PdfSource } from './load';
+import { separateResources } from './pageResources';
 import { pruneDocument } from './prune';
 
 export interface RedactionTextItem {
@@ -119,6 +122,11 @@ function drawInvisibleText(page: PDFPage, font: PDFFont, fontKey: PDFName, items
 export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], options: RedactOptions, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
   if (pages.length === 0) throw new PdfToolError('INVALID_INPUT', 'Mark at least one area to redact.');
   const { doc } = await loadPdf(source);
+  const unclear = separateResources(doc, new Set(pages.map(({ pageIndex }) => pageIndex)));
+  if (unclear.length > 0) {
+    const several = unclear.length > 1;
+    throw new PdfToolError('INVALID_INPUT', `Page${several ? 's' : ''} ${formatPageList(unclear)} may contain pictures of a redacted page, but ${several ? 'they' : 'it'} can’t be read completely. Mark an area on ${several ? 'each of these pages' : 'this page'} as well, so that nothing is left behind.`);
+  }
   const originalPages = doc.getPages().map((p) => p.ref);
   const pageCount = originalPages.length;
   const seen = new Set<number>();
@@ -165,6 +173,9 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
   const acroForm = doc.catalog.lookup(PDFName.of('AcroForm'));
   if (acroForm instanceof PDFDict) acroForm.delete(PDFName.of('XFA'));
   doc.catalog.delete(PDFName.of('NeedsRendering'));
+  // In pages saved from a website, these list every picture that came with them.
+  const names = doc.catalog.lookup(PDFName.of('Names'));
+  if (names instanceof PDFDict) for (const key of ['IDS', 'URLS']) names.delete(PDFName.of(key));
   if (options.removeHiddenInformation) sanitizeDocument(doc);
   // Links to a redacted page now lead to its flattened replacement; its old
   // structure elements (alt text, actual text) are dropped.
