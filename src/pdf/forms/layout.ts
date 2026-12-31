@@ -33,6 +33,9 @@ const LINE_ROOM = 1.348;
 const USUAL_SIZE = 12;
 const SMALLEST_SIZE = 4;
 
+/** These letters have to be put in order and joined, which is left to other apps. */
+export const isRightToLeft = (letter: string): boolean => /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(letter);
+
 /** Between the text and the edge of the field. */
 export const insetOf = ({ border }: FieldLook): number => 2 * border;
 

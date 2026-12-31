@@ -1,13 +1,14 @@
 /** The editing session: what the editor on the page asks the worker for while a document is open. */
 import { PDFDocument, PDFName, type PDFContext } from '@cantoo/pdf-lib';
 import { OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FontBook } from '@/pdf/text/metrics';
 import type { BlockInfo, PageText } from '@/pdf/text/model';
 import { reflow } from '@/pdf/text/reflow';
 import { EditSession } from '@/pdf/text/session';
 import { openPage, original, pageWith, plain, replace, restyle, texts } from '../helpers/editing';
-import { openWithPdfjs } from '../helpers/pdfjs';
+import { makeForm, string, widgetsOf } from '../helpers/forms';
+import { openWithPdfjs, renderPage } from '../helpers/pdfjs';
 import { drawnFont, helvetica, rawPdf, subsetFont } from '../helpers/rawPdf';
 import { loadCMap, loadFontFile } from '../helpers/textEngine';
 import { PNG_1X1 } from '../helpers/pictures';
@@ -129,21 +130,74 @@ describe('an editing session', () => {
   });
 });
 
-describe('previews of forms', () => {
-  it('show the answers every time, even those that the file leaves to the viewer to draw', async () => {
-    const doc = await PDFDocument.create();
-    const page = doc.addPage([300, 300]);
-    const field = doc.getForm().createTextField('name');
-    field.setText('Ada');
-    field.addToPage(page, { x: 20, y: 200, width: 100, height: 20 });
-    for (const widget of field.acroField.getWidgets()) widget.dict.delete(PDFName.of('AP'));
-    doc.getForm().acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.obj(true));
-    const session = await EditSession.open({ bytes: await doc.save({ updateFieldAppearances: false }), name: 'form.pdf' }, { loadCMap, loadFontFile });
-    for (let i = 0; i < 2; i++) {
-      const preview = await PDFDocument.load(await session.preview(0, {}));
-      const widget = preview.getPage(0).node.Annots()!.lookup(0) as unknown as { lookup(key: PDFName): { lookup(key: PDFName): unknown } | undefined };
-      expect(widget.lookup(PDFName.of('AP'))?.lookup(PDFName.of('N'))).toBeDefined();
+describe('forms', () => {
+  const Rect = [50, 700, 250, 722];
+  /** Whether there is dark ink in an area, given from the top left corner of a page that is 792 high. */
+  async function hasInk(bytes: Uint8Array, [x0, y0, x1, y1]: [number, number, number, number]): Promise<boolean> {
+    const { pixel } = await renderPage(bytes, 1, 2);
+    for (let x = x0; x < x1; x += 0.5) for (let y = y0; y < y1; y += 0.5) if (pixel(x, y).slice(0, 3).reduce((sum, v) => sum + v, 0) < 250) return true;
+    return false;
+  }
+
+  it('tell what can be filled in, and which font shows it', async () => {
+    const session = await open(await makeForm(({ widget }) => [[], [widget({ T: string('name'), TU: string('Full name'), FT: 'Tx', Rect, V: string('Ada'), DA: string('/Helv 9 Tf 0 0 1 rg') })]]));
+    expect((await session.page(0)).fields).toEqual([]);
+    const { fields: [field], newFonts } = await session.page(1);
+    expect(field).toMatchObject({ field: { name: 'name', label: 'Full name', kind: 'text', value: ['Ada'], pages: [1] }, box: Rect, look: { font: 'arimo-regular', size: 9, color: '#0000ff' }, isUndrawn: true });
+    expect(newFonts.map(({ id }) => id)).toEqual(expect.arrayContaining(['arimo-regular', field!.look.own]));
+  });
+
+  it('show new answers, and only in this preview', async () => {
+    const session = await open(await makeForm(({ widget, drawing }) => [[
+      widget({ T: string('name'), FT: 'Tx', Rect }),
+      widget({ T: string('box'), FT: 'Btn', Rect: [50, 600, 62, 612], AS: 'Off', AP: { N: { Ja: drawing('0 0 12 12 re f') } } }),
+    ]]));
+    const size = session.objectCount;
+    const filled = await session.preview(0, { fields: { name: ['Žofie'], box: ['Ja'] } });
+    expect([await hasInk(filled, [50, 70, 250, 92]), await hasInk(filled, [50, 180, 62, 192])]).toEqual([true, true]);
+    expect(session.objectCount).toBe(size);
+    const empty = await session.preview(0, {});
+    expect([await hasInk(empty, [50, 70, 250, 92]), await hasInk(empty, [50, 180, 62, 192])]).toEqual([false, false]);
+    expect((await session.page(0)).fields.map(({ field }) => field.value)).toEqual([[], []]);
+  });
+
+  it('show every time what the file leaves to the viewer to draw', async () => {
+    for (const NeedAppearances of [true, false]) {
+      const session = await open(await makeForm(({ widget, drawing }) => [[
+        widget({ T: string('text'), FT: 'Tx', Rect, V: string('Žofie') }),
+        widget({ T: string('box'), FT: 'Btn', Rect: [50, 600, 62, 612], V: 'Yes', AS: 'Yes' }),
+        // This one says how it looks, but that may be out of date.
+        widget({ T: string('old'), FT: 'Tx', Rect: [50, 500, 250, 522], V: string('New'), AP: { N: drawing('', 200, 22) } }),
+      ]], { NeedAppearances }));
+      for (let i = 0; i < 2; i++) {
+        const preview = await session.preview(0, {});
+        expect([await hasInk(preview, [50, 70, 250, 92]), await hasInk(preview, [50, 180, 62, 192]), await hasInk(preview, [50, 270, 250, 292])]).toEqual([true, true, NeedAppearances]);
+      }
     }
+  });
+
+  it('give answers to fields without a name, also when a link moves on the same page', async () => {
+    const session = await open(await rawPdf((c) => {
+      const link = c.register(c.obj({ Type: 'Annot', Subtype: 'Link', Rect: [50, 640, 110, 655], A: { S: 'URI', URI: string('https://example.com/') } } as never));
+      const field = c.register(c.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Tx', F: 4, Rect } as never));
+      return [{ content: 'BT /F1 12 Tf 50 643 Td (Linked text) Tj ET', resources: { Font: { F1: helvetica(c) } }, extra: { Annots: [link, field] } }];
+    }));
+    const { blocks: [block], fields: [field] } = await session.page(0);
+    const preview = await session.preview(0, { blocks: [{ id: block!.id, dy: -100 }], fields: { [field!.field.name]: ['Answer'] } });
+    expect(await hasInk(preview, [50, 70, 250, 92])).toBe(true);
+    const [first, second] = widgetsOf(await PDFDocument.load(preview));
+    expect([first, second].map((dict) => String(dict!.get(PDFName.of('Subtype'))))).toEqual(['/Link', '/Widget']);
+    expect(String(first!.get(PDFName.of('Rect')))).toContain('540');
+  });
+
+  it('are looked through once, not for every preview', async () => {
+    const session = await open(await makeForm(({ widget }) => Array.from({ length: 5 }, (_, page) => [widget({ T: string(`${page}`), FT: 'Tx', Rect })])));
+    await session.page(0);
+    const getPage = vi.spyOn(PDFDocument.prototype, 'getPage');
+    await session.preview(0, { fields: { 0: ['a'] } });
+    const pages = new Set(getPage.mock.calls.map(([index]) => index));
+    getPage.mockRestore();
+    expect([...pages]).toEqual([0]);
   });
 });
 

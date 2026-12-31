@@ -1,10 +1,11 @@
 /** What the form fields of a page are, and what stands in them. */
 import { describe, expect, it } from 'vitest';
-import { PDFName, PDFString, type PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDict, PDFName, PDFString, type PDFDocument } from '@cantoo/pdf-lib';
 import { FormReader } from '@/pdf/forms/fields';
 import type { FieldWidget } from '@/pdf/forms/model';
 import { FontStore } from '@/pdf/text/content';
 import { FLAG, makeForm, string } from '../helpers/forms';
+import { drawnFont } from '../helpers/rawPdf';
 import { loadCMap } from '../helpers/textEngine';
 
 const read = (doc: PDFDocument, page = 0): Promise<FieldWidget[]> => new FormReader(doc, new FontStore(loadCMap)).page(page);
@@ -20,7 +21,7 @@ describe('text fields', () => {
     expect(first).toEqual({
       field: { name: 'person.first', label: 'First name', kind: 'text', value: ['Maria'], isReadOnly: false, isRequired: false, pages: [0] },
       box: [50, 700, 250, 722], turn: 0,
-      look: { font: 'arimo-regular', size: 9, color: '#0000ff', align: 'right', background: '#ffffcc', border: 2 }, isUndrawn: true,
+      look: { font: 'arimo-regular', own: expect.any(String), size: 9, color: '#0000ff', align: 'right', background: '#ffffcc', border: 2 }, isUndrawn: true,
     });
     expect(age).toMatchObject({ field: { name: 'age', label: 'age', value: ['32'] }, look: { size: 12, color: '#000000', align: 'left', border: 1 } });
     expect(age!.look.background).toBeUndefined();
@@ -70,6 +71,26 @@ describe('text fields', () => {
     expect((await read(doc)).map(({ look }) => [look.font, look.size, look.color])).toEqual([
       ['tinos-bold', 0, '#808080'], ['cousine-regular', 10, '#ff2e17'], ['arimo-regular', 10, '#000000'], ['arimo-regular', 0, '#000000'],
     ]);
+  });
+
+  it('say which font of the form their answers are written with', async () => {
+    const doc = await makeForm(({ widget }) => [['/Helv 10 Tf', '/ZaDb 10 Tf', '/Unknown 10 Tf', '/T3 10 Tf'].map((DA, i) => widget({ T: string(`f${i}`), FT: 'Tx', Rect, DA: string(DA) }))]);
+    const fonts = doc.catalog.lookup(PDFName.of('AcroForm'), PDFDict).lookup(PDFName.of('DR'), PDFDict).lookup(PDFName.of('Font'), PDFDict);
+    fonts.set(PDFName.of('T3'), drawnFont(doc.context, 'abc', 1000));
+    const [helvetica, dingbats, unknown, drawn] = (await read(doc)).map(({ look }) => look.own);
+    expect(helvetica).toBeDefined();
+    expect(dingbats).toBeDefined();
+    expect(dingbats).not.toBe(helvetica);
+    // The form has no such font, and drawings are not letters that something can be written with.
+    expect([unknown, drawn]).toEqual([undefined, undefined]);
+  });
+
+  it('can be filled in by hand when other apps would calculate them', async () => {
+    const doc = await makeForm(({ widget }) => {
+      const AA = { C: { S: 'JavaScript', JS: string('AFSimple_Calculate("SUM", new Array("a", "b"));') } };
+      return [[widget({ T: string('total'), FT: 'Tx', Rect, Ff: FLAG.readOnly, AA }), widget({ T: string('fixed'), FT: 'Tx', Rect, Ff: FLAG.readOnly, AA: { K: AA.C } })]];
+    });
+    expect((await read(doc)).map(({ field }) => [field.isReadOnly, field.isCalculated])).toEqual([[false, true], [true, undefined]]);
   });
 
   it('can be turned', async () => {

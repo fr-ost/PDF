@@ -159,6 +159,9 @@ describe('the picture of a page', () => {
 
   it('shows letters that the browser cannot draw as soon as the page is ready, one page at a time', async () => {
     let [running, most] = [0, 0];
+    // The first page takes until everything has been typed.
+    let finish!: () => void;
+    const typedAll = new Promise<void>((resolve) => (finish = resolve));
     const { painter, states, model, calls, document } = await setUp((c) => [{
       content: 'BT /T 20 Tf 50 700 Td (abab) Tj ET', resources: { Font: { T: drawnFont(c, 'ab', 10, { matrix: [0.1, 0, 0, 0.1, 0, 0] }) } },
     }]);
@@ -166,7 +169,7 @@ describe('the picture of a page', () => {
     document.engines.worker.run = (async (...args: Parameters<typeof run>) => {
       if (args[0] !== 'editPreview') return run(...args);
       most = Math.max(most, ++running);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await typedAll;
       return (run(...args) as Promise<unknown>).finally(() => running--);
     }) as typeof run;
     const [block] = model.text.blocks;
@@ -175,8 +178,9 @@ describe('the picture of a page', () => {
       const next = 'abab'.slice(0, n);
       const { pages } = withBlock(EMPTY_EDITS, 0, block!, { edit: typeInto(originalText(block!), next, n).text });
       painter.update({ edits: pages[0], scale: SCALE, live: { part: { block: block!.id }, shown: showBlock(model, block!, pages[0]!.blocks[block!.id]) } });
-      await new Promise((resolve) => setTimeout(resolve, 3));
+      await until(() => running === 1);
     }
+    finish();
     const wanted = (): (number | undefined)[] => calls.filter(({ method }) => method === 'editPreview').map(({ args }) => (args as { changes: { blocks: { edit?: { chars: unknown[] } }[] } }).changes.blocks[0]!.edit?.chars.length);
     await until(() => wanted().at(-1) === 1 && states.length - states0 === new Set(wanted()).size);
     expect(states).not.toContain('live');

@@ -1,10 +1,14 @@
-/** Everything that was done to a document: what was added, and what changed of its own text and pictures. */
+/** Everything that was done to a document: what was added, and what changed of its own text, pictures and form fields. */
 import type { EditorObject } from '../../pdf/engines/annotations';
+import type { Answers, FieldValue, FormField } from '../../pdf/forms/model';
 import type { BlockChange, BlockEdit, BlockInfo, ImageChange, PageChanges } from '../../pdf/text/model';
+import { isEqual } from '../../utils/isEqual';
 
 export interface PageEdits {
   readonly blocks: Readonly<Record<string, BlockChange>>;
   readonly images: Readonly<Record<string, ImageChange>>;
+  /** New answers. A field that several pages show is on each of them. */
+  readonly fields: Answers;
 }
 
 export interface Edits {
@@ -19,7 +23,7 @@ export interface Part {
   image?: string;
 }
 
-const EMPTY_PAGE: PageEdits = { blocks: {}, images: {} };
+const EMPTY_PAGE: PageEdits = { blocks: {}, images: {}, fields: {} };
 export const EMPTY_EDITS: Edits = { objects: [], pages: {} };
 
 export const hasChanges = (edits: Edits): boolean => edits.objects.length > 0 || Object.keys(edits.pages).length > 0;
@@ -37,7 +41,7 @@ const clean = <T extends { id: string }>(change: T): T => Object.fromEntries(Obj
 
 function withPage(edits: Edits, page: number, change: (page: PageEdits) => PageEdits): Edits {
   const next = change(edits.pages[page] ?? EMPTY_PAGE);
-  const isEmpty = Object.keys(next.blocks).length === 0 && Object.keys(next.images).length === 0;
+  const isEmpty = Object.values(next).every((part) => Object.keys(part as object).length === 0);
   return { ...edits, pages: isEmpty ? without(edits.pages, page) : { ...edits.pages, [page]: next } };
 }
 
@@ -47,16 +51,22 @@ function withPart<T extends { id: string }>(parts: Readonly<Record<string, T>>, 
 }
 
 export function withBlock(edits: Edits, page: number, block: BlockInfo, patch: Omit<BlockChange, 'id'>): Edits {
-  return withPage(edits, page, ({ blocks, images }) => {
-    const next: BlockChange = { ...blocks[block.id], ...patch, id: block.id };
+  return withPage(edits, page, (own) => {
+    const next: BlockChange = { ...own.blocks[block.id], ...patch, id: block.id };
     if (next.edit && isOriginal(block, next.edit)) delete next.edit;
     if (!next.dx && !next.dy) [next.dx, next.dy] = [undefined, undefined];
-    return { blocks: withPart(blocks, next), images };
+    return { ...own, blocks: withPart(own.blocks, next) };
   });
 }
 
 export function withImage(edits: Edits, page: number, id: string, patch: Omit<ImageChange, 'id'>): Edits {
-  return withPage(edits, page, ({ blocks, images }) => ({ blocks, images: withPart(images, { ...images[id], ...patch, id }) }));
+  return withPage(edits, page, (own) => ({ ...own, images: withPart(own.images, { ...own.images[id], ...patch, id }) }));
+}
+
+/** Answers a form field. */
+export function withField(edits: Edits, { name, pages, value: original }: FormField, value: FieldValue): Edits {
+  const isOriginal = isEqual(value, original);
+  return pages.reduce((all, page) => withPage(all, page, (own) => ({ ...own, fields: isOriginal ? without(own.fields, name) : { ...own.fields, [name]: value } })), edits);
 }
 
 /** Adds something, or replaces it by its new state. */
@@ -73,5 +83,5 @@ export function changesOf(page: PageEdits = EMPTY_PAGE, lifted: Part = {}): Requ
   const images = Object.values(page.images).filter(({ id }) => id !== lifted.image);
   if (lifted.block) blocks.push({ id: lifted.block, deleted: true });
   if (lifted.image) images.push({ id: lifted.image, deleted: true });
-  return { blocks, images };
+  return { blocks, images, fields: page.fields };
 }

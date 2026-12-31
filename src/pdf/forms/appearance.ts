@@ -6,7 +6,7 @@ import { getArray, getDict, getName, getNumbers, getStream, name, rawText, strea
 import { Typesetter } from '../text/typesetting';
 import { num, stringOperand } from '../text/units';
 import type { FormReader, PageWidget } from './fields';
-import { layoutAnswer, shownText, type AnswerFont } from './layout';
+import { isRightToLeft, layoutAnswer, shownText, type AnswerFont } from './layout';
 import type { FieldValue } from './model';
 
 /** Operators that leave something on the page, other than text. */
@@ -15,8 +15,6 @@ const PAINTS = new Set(['f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'S', 's', 'sh', 'D
 const SAME_SIZE = 0.6;
 /** Behind the chosen lines of a list, as in Acrobat. */
 const MARKED = '0.6 0.75686 0.8549 rg';
-/** These run from right to left, and viewers have to put them in order. */
-const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 
 /** A name as it is stored in the document, where # has a meaning. */
 export const stateName = (state: string): PDFName => PDFName.of(state.replaceAll('#', '#23'));
@@ -77,12 +75,12 @@ export class AnswerPainter {
     const { field, look } = await this.reader.describe(widget);
     const { font: own, key, object, colorOps } = await this.reader.style(widget);
     const face = (await this.bundled.get(look.font))!;
-    const isUsable = object !== undefined && own.kind !== 'type3' && !own.vertical;
+    const isUsable = object !== undefined;
     const base: WritableFont = isUsable ? own : face;
     const setter = this.setters.get(base) ?? new Typesetter(async (id) => (id === own.key ? own : this.bundled.get(id)), isUsable ? [{ id: own.key, family: own.family, bold: own.bold, italic: own.italic, serif: own.serif, mono: own.mono }] : []);
     this.setters.set(base, setter);
     const said = [shownText(field, value), ...(field.isList ? field.options! : []).map(({ label }) => label)].join(' ');
-    for (const letter of new Set(said)) if (!RIGHT_TO_LEFT.test(letter)) await setter.prepare(base, letter);
+    for (const letter of new Set(said)) if (!isRightToLeft(letter)) await setter.prepare(base, letter);
     const letters: AnswerFont = { width: (text) => [...text].reduce((sum, letter) => sum + (setter.width(base, letter) ?? 0), 0), ascent: face.ascent, descent: face.descent };
 
     const { size, lines, marked } = layoutAnswer(field, look, width, height, value, letters);

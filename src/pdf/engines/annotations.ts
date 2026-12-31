@@ -105,7 +105,7 @@ export interface DocumentEdits {
   objects: EditorObject[];
   /** Picture files: those of added pictures and those that replace pictures of the document. */
   assets: Record<string, EditorAsset>;
-  /** What changed of the text and pictures that were already there, by page. */
+  /** What changed of what was already there, by page. */
   pages?: Record<number, PageChanges>;
   /** What the editing session found out about the document's fonts, see EditSession.usedCodes. */
   usedCodes?: Record<string, number[]>;

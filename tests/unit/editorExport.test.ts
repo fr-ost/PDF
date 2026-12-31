@@ -6,6 +6,7 @@ import { exportEdits } from '@/pdf/engines/editorExport';
 import type { EditedChar, StyleInfo } from '@/pdf/text/model';
 import { openPage, original, pageWith, plain, replace, texts } from '../helpers/editing';
 import { makeJpeg, makePng, makeTextPdf, source } from '../helpers/fixtures';
+import { makeForm, string, widgetsOf } from '../helpers/forms';
 import { extractText, openWithPdfjs, renderPage } from '../helpers/pdfjs';
 import { PNG_1X1 } from '../helpers/pictures';
 import { helvetica, latin1, rawPdf } from '../helpers/rawPdf';
@@ -293,5 +294,17 @@ describe('the structure for reading aloud', () => {
     context.assign(loop, context.obj({ Type: 'StructElem', S: 'Sect', P: element, Kids: [loop], Nums: [7, [element], 8] }));
     doc.catalog.set(PDFName.of('StructTreeRoot'), context.register(context.obj({ ParentTree: loop })));
     expect(await said(await publish(doc))).toEqual([]);
+  });
+});
+
+describe('answers in forms', () => {
+  it('are saved together with other changes', async () => {
+    const doc = await makeForm(({ widget }) => [[widget({ T: string('name'), FT: 'Tx', Rect: [50, 700, 250, 722] })], [widget({ T: string('town'), FT: 'Tx', Rect: [50, 700, 250, 722], V: string('Dhaka') })]]);
+    const out = await exportEdits(source(await doc.save()), { objects: [text('Added')], assets: {}, pages: { 0: { fields: { name: ['Žofie 5 €'] } } } }, files);
+    const saved = await PDFDocument.load(out, { updateMetadata: false });
+    const form = saved.getForm();
+    expect([form.getTextField('name').getText(), form.getTextField('town').getText()]).toEqual(['Žofie 5 €', 'Dhaka']);
+    expect(widgetsOf(saved)[0]!.lookup(PDFName.of('AP'), PDFDict).lookup(PDFName.of('N'))).toBeDefined();
+    expect((await extractText(out))[0]).toContain('Added');
   });
 });

@@ -178,7 +178,7 @@ export function pageWidgets(doc: PDFDocument, page: number): PageWidget[] {
 /** How the answer to a field is written. */
 export interface AnswerStyle {
   font: PdfFont;
-  /** The name of the font in the form, and the font itself if the form has it. */
+  /** The name of the font in the form, and the font itself if the form has it and answers can be written with it. */
   key: string;
   object: PDFObject | undefined;
   /** In points. 0: as large as fits. */
@@ -190,6 +190,8 @@ export interface AnswerStyle {
 
 export class FormReader {
   private readonly acroForm: PDFDict | undefined;
+  /** The form asks viewers to draw all answers, whatever it has drawn itself. */
+  private readonly isRedrawn: boolean;
   private pagesByName: Map<string, number[]> | undefined;
 
   constructor(
@@ -197,6 +199,15 @@ export class FormReader {
     private readonly fonts: FontStore,
   ) {
     this.acroForm = getDict(doc.catalog, 'AcroForm');
+    this.isRedrawn = lookup(this.acroForm, 'NeedAppearances') === PDFBool.True;
+  }
+
+  /** Whether the form leaves it to viewers to draw the answer. */
+  isLeftToViewers(widget: PageWidget): boolean {
+    const { value, isBox, state } = widget;
+    if (value.length === 0 || (isBox && value[0] !== state)) return false;
+    const drawings = getDict(widget.dict, 'AP');
+    return isBox ? !getStream(getDict(drawings, 'N'), state) : this.isRedrawn || !getStream(drawings, 'N');
   }
 
   async page(index: number): Promise<FieldWidget[]> {
@@ -206,18 +217,20 @@ export class FormReader {
   }
 
   async describe(widget: PageWidget): Promise<FieldWidget> {
-    const { box, turn, value } = widget;
-    const isDrawn = widget.isBox ? getStream(getDict(getDict(widget.dict, 'AP'), 'N'), widget.state) : getStream(getDict(widget.dict, 'AP'), 'N');
-    const isUndrawn = !isDrawn && value.length > 0 && (!widget.isBox || value[0] === widget.state) && lookup(this.acroForm, 'NeedAppearances') !== PDFBool.True;
+    const { box, turn } = widget;
+    const isUndrawn = !this.isRedrawn && this.isLeftToViewers(widget);
     return { field: this.field(widget), box, turn, ...(widget.isBox && { state: widget.state }), look: await this.look(widget), ...(isUndrawn && { isUndrawn }) };
   }
 
   private field(widget: PageWidget): FormField {
     const { kind, value, maxLength, isComb } = widget;
+    const actions = widget.get('AA');
+    const isCalculated = actions instanceof PDFDict && lookup(actions, 'C') !== undefined;
     const field: FormField = {
       name: widget.name,
       label: textOf(widget.get('TU'))?.trim() || widget.name.slice(widget.name.lastIndexOf('.') + 1),
-      kind, value, pages: this.pagesOf(widget.name), isReadOnly: widget.has('readOnly'), isRequired: widget.has('required'),
+      // Nothing is calculated here, so someone has to be able to do it.
+      kind, value, pages: this.pagesOf(widget.name), isReadOnly: widget.has('readOnly') && !isCalculated, isRequired: widget.has('required'), ...(isCalculated && { isCalculated }),
     };
     if (kind === 'text') Object.assign(field, { ...(widget.has('multiline') && { isMultiline: true }), ...(widget.has('password') && { isPassword: true }), ...(maxLength && { maxLength }), ...(isComb && { isComb }) });
     else if (kind === 'choice') {
@@ -241,11 +254,11 @@ export class FormReader {
   }
 
   private async look(widget: PageWidget): Promise<FieldLook> {
-    const { font, size, color } = await this.style(widget);
+    const { font, object, size, color } = await this.style(widget);
     const align = asNumber(widget.get('Q') ?? lookup(this.acroForm, 'Q'));
     const background = widget.color('BG');
     return {
-      font: substituteFor(font).id, size, color,
+      font: substituteFor(font).id, ...(object && { own: font.key }), size, color,
       align: align === 1 ? 'center' : align === 2 ? 'right' : 'left',
       ...(background && { background: toHex(spaceOf(background)!.rgb(background)) }),
       border: widget.border,
@@ -272,7 +285,9 @@ export class FormReader {
       const fonts = getDict(resources, 'Font');
       const dict = getDict(fonts, key);
       const object = fonts?.get(name(key));
-      if (dict && object) return { font: await this.fonts.get(object, dict), object };
+      if (!dict || !object) continue;
+      const font = await this.fonts.get(object, dict);
+      return { font, object: font.kind === 'type3' || font.vertical ? undefined : object };
     }
     // The name still says what it should look like.
     const known = this.doc.context.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: SHORT_NAMES[key] ?? key, Encoding: 'WinAnsiEncoding' });

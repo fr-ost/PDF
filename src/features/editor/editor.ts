@@ -4,12 +4,13 @@
  * components show its state and pass on what someone does.
  */
 import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
+import type { FieldValue, FormField } from '../../pdf/forms/model';
 import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
 import type { Align, BlockChange, BlockInfo, ImageChange, ImageInfo, StyleInfo } from '../../pdf/text/model';
 import { isEqual } from '../../utils/isEqual';
-import { EMPTY_EDITS, withBlock, withImage, withObject, withoutObject, type Edits } from './edits';
+import { EMPTY_EDITS, withBlock, withField, withImage, withObject, withoutObject, type Edits } from './edits';
 import { findAll, type FindOptions } from './findText';
 import { emptyHistory, record, redo, undo, type History } from './history';
 import type { Look } from './looks';
@@ -595,6 +596,19 @@ export class Editor {
     const image = selected && this.imageOf(selected);
     const toView = selected && this.document.page(selected.page)?.toView;
     if (image && toView) this.commit(withImage(edits, selected.page, selected.id, { replacement: { picture, fit: fitPicture(image, size, toView).map(tidy) as Matrix } }));
+  }
+
+  // --- Forms ------------------------------------------------------------------------
+
+  /** What stands in a form field now. */
+  answer({ name, pages, value }: FormField): FieldValue {
+    const answers = this.state.edits.pages[pages[0] ?? -1]?.fields ?? {};
+    return Object.hasOwn(answers, name) ? answers[name]! : value;
+  }
+
+  fill(field: FormField, value: FieldValue): void {
+    const isTyped = field.kind === 'text' || !!field.isEditable;
+    this.commit(withField(this.state.edits, field, value), isTyped ? `field-${field.name}-${this.step}` : undefined, { selected: undefined, typing: undefined, draft: undefined });
   }
 
   // --- Undo -------------------------------------------------------------------------

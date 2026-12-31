@@ -5,9 +5,10 @@
  */
 import { PDFDocument, PDFName, PDFObjectCopier, type PDFRef } from '@cantoo/pdf-lib';
 import { assembleNewFromDocs } from '../engines/assemble';
-import { drawFieldValues } from '../engines/documentParts';
 import { getPageGeometry } from '../engines/geometry';
 import { loadPdf, type PdfSource } from '../engines/load';
+import { FormReader } from '../forms/fields';
+import { showAnswers } from '../forms/fill';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
 import { BundledFonts } from './bundledFonts';
 import type { CMapLoader } from './cmap';
@@ -39,6 +40,7 @@ export class EditSession {
   /** Size of every page as it is shown. */
   readonly pages: { width: number; height: number }[];
   private readonly fonts: FontStore;
+  private readonly form: FormReader;
   /** Reads the bundled fonts to measure them. Every preview embeds its own. */
   private readonly faceStore: BundledFonts;
   private readonly fontFiles = new Map<string, Promise<Uint8Array>>();
@@ -51,6 +53,7 @@ export class EditSession {
     files: EngineFiles,
   ) {
     this.fonts = new FontStore(files.loadCMap);
+    this.form = new FormReader(doc, this.fonts);
     this.loadFontFile = (file) => {
       let data = this.fontFiles.get(file);
       if (!data) this.fontFiles.set(file, (data = files.loadFontFile(file)));
@@ -61,8 +64,6 @@ export class EditSession {
       const { width, height } = getPageGeometry(page);
       return { width, height };
     });
-    // Previews take the page out of its form, and what they add to the document does not stay.
-    drawFieldValues(doc);
   }
 
   private readonly loadFontFile: EngineFiles['loadFontFile'];
@@ -87,18 +88,21 @@ export class EditSession {
       const { box } = getPageGeometry(this.doc.getPage(index));
       const content = await readPageContent(this.doc, index, this.fonts);
       const typefaces = pageTypefaces(content);
+      const fields = await this.form.page(index);
       const newFonts: FontInfo[] = [];
-      for (const font of fontsOf(content)) {
+      const formFonts = await Promise.all(fields.flatMap(({ look }) => (look.own ? [this.fonts.find(look.own, this.doc)] : [])));
+      for (const font of new Set([...fontsOf(content), ...formFonts.filter((font) => font !== undefined)])) {
         font.settle();
         if (this.described.has(font.key)) continue;
         this.described.add(font.key);
         newFonts.push(describeFont(font));
       }
-      newFonts.push(...(await this.describeFaces(typefaces.flatMap((face) => fontChain(face, []).filter(bundledFace)))));
+      newFonts.push(...(await this.describeFaces([...typefaces.flatMap((face) => fontChain(face, []).filter(bundledFace)), ...fields.map(({ look }) => look.font)])));
       return {
         box,
         blocks: layoutText(content, box).map(describeBlock),
         images: describeImages(content),
+        fields,
         fonts: typefaces.map(({ id }) => id),
         newFonts,
         isScan: isScan(content, box),
@@ -159,9 +163,11 @@ export class EditSession {
       const last = context.largestObjectNumber;
       try {
         const bundled = new BundledFonts(this.loadFontFile);
+        // Fields without a name are known by their place among the links and notes, which moving text changes.
+        await showAnswers(doc, index, changes.fields ?? {}, this.form, bundled);
         await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
         bundled.finish(doc);
-        const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }]);
+        const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], true);
         return await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
       } finally {
         for (const key of node.keys()) if (!entries.has(key)) node.delete(key);

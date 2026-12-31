@@ -28,6 +28,8 @@ export interface FormField {
   pages: number[];
   isReadOnly: boolean;
   isRequired: boolean;
+  /** Other apps work out the answer with a script of the form. */
+  isCalculated?: boolean;
   /** Text: it can have several lines. */
   isMultiline?: boolean;
   isPassword?: boolean;
@@ -50,6 +52,8 @@ export interface FormField {
 export interface FieldLook {
   /** The bundled font that looks most like the one of the field. */
   font: string;
+  /** The font of the form itself, if answers can be written with it. */
+  own?: string;
   /** In points. 0: as large as fits. */
   size: number;
   color: string;

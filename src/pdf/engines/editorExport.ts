@@ -1,6 +1,8 @@
-/** Saves what was done in the editor: changes of the document's own text and pictures, then everything that was added. */
+/** Saves what was done in the editor: answers in forms, changes of the document's own text and pictures, then everything that was added. */
 import { BlendMode, LineCapStyle, PDFString, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { fillForm } from '../forms/fill';
+import type { Answers } from '../forms/model';
 import { BundledFonts } from '../text/bundledFonts';
 import { FontStore } from '../text/content';
 import { TextPainter } from '../text/drawAdded';
@@ -34,6 +36,7 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
   let done = 0;
 
   const fonts = new FontStore(files.loadCMap, usedCodes);
+  await fillForm(doc, Object.assign({}, ...Object.values(changes).map(({ fields }) => fields)) as Answers, fonts, bundled);
   const passages: MarkedPassage[] = [];
   for (const [page, change] of changed) {
     for (const { replacement } of change.images ?? []) if (replacement) await embed(replacement.picture);

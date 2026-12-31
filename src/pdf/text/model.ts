@@ -5,6 +5,7 @@
  * Positions are in points along the line (`s`) and at right angles to it (`t`),
  * see `Frame` in lines.ts. For upright text that is x and y of the page.
  */
+import type { Answers, FieldWidget } from '../forms/model';
 import type { Matrix } from '../matrix';
 
 export type Align = 'left' | 'center' | 'right' | 'justify';
@@ -174,6 +175,8 @@ export interface ImageChange {
 export interface PageChanges {
   blocks?: BlockChange[];
   images?: ImageChange[];
+  /** New answers to the form fields of the page. */
+  fields?: Answers;
 }
 
 /** A picture file to put on a page. */
@@ -188,6 +191,8 @@ export interface PageText {
   box: [number, number, number, number];
   blocks: BlockInfo[];
   images: ImageInfo[];
+  /** What can be filled in. */
+  fields: FieldWidget[];
   /** Fonts of the page in the order they appear. */
   fonts: string[];
   /** What is needed to lay out text of this page and was not sent before. */

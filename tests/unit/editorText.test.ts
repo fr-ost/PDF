@@ -23,7 +23,7 @@ const block = (extra: Partial<BlockInfo> = {}): BlockInfo => ({
 });
 const page = (blocks: BlockInfo[], toView: PageModel['toView'] = [1, 0, 0, -1, 0, 800]): PageModel => ({
   index: 0, width: 600, height: 800, toView, fonts: book.page(['F1']),
-  text: { box: [0, 0, 600, 800], blocks, images: [], fonts: ['F1'], newFonts: [], isScan: false },
+  text: { box: [0, 0, 600, 800], blocks, images: [], fonts: ['F1'], newFonts: [], fields: [], isScan: false },
 });
 
 describe('a text of the document', () => {

@@ -64,7 +64,7 @@ async function loadSources(sources: PdfSource[], used: Set<number>, progress: Pr
 }
 
 /** Groups consecutive plan items by source so pages sharing resources are copied together. */
-async function copyForeignPages(target: PDFDocument, plan: PagePlanItem[], docs: Map<number, PDFDocument>, baseIndex: number | null): Promise<Map<number, PDFPage>> {
+async function copyForeignPages(target: PDFDocument, plan: PagePlanItem[], docs: Map<number, PDFDocument>, baseIndex: number | null, isDrawn = false): Promise<Map<number, PDFPage>> {
   const copied = new Map<number, PDFPage>(); // plan index -> page in target
   const bySource = new Map<number, number[]>();
   const baseUsed = new Set<string>();
@@ -85,7 +85,7 @@ async function copyForeignPages(target: PDFDocument, plan: PagePlanItem[], docs:
     const src = docs.get(sourceIndex)!;
     const sourcePages = planIndices.map((i) => plan[i]!.page);
     // Form fields stay behind: their values must be drawn before that.
-    drawFieldValues(src);
+    if (!isDrawn) drawFieldValues(src);
     const isolation = isolateForCopy(src, sourcePages);
     const layers = carryLayers(src, sourcePages);
     let pages: PDFPage[];
@@ -318,10 +318,11 @@ export async function assembleInPlace(sources: PdfSource[], plan: PagePlanItem[]
 }
 
 /** Builds a new document from already-loaded sources. */
-export async function assembleNewFromDocs(docs: Map<number, PDFDocument>, plan: PagePlanItem[]): Promise<PDFDocument> {
+/** `isDrawn`: the pages show the answers of their form already. */
+export async function assembleNewFromDocs(docs: Map<number, PDFDocument>, plan: PagePlanItem[], isDrawn = false): Promise<PDFDocument> {
   const target = await PDFDocument.create({ updateMetadata: false });
   inheritAuthorRestrictions(target, new Set(plan.map((item) => docs.get(item.source)!)));
-  const copied = await copyForeignPages(target, plan, docs, null);
+  const copied = await copyForeignPages(target, plan, docs, null, isDrawn);
   plan.forEach((item, idx) => {
     const page = copied.get(idx)!;
     target.addPage(page);

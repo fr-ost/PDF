@@ -24,7 +24,7 @@ const line = (id: string, text: string, t: number, extra: Partial<BlockInfo> = {
 const picture: ImageInfo = { id: 'i1', matrix: [200, 0, 0, 100, 50, 300], box: [50, 300, 250, 400], width: 400, height: 200, opacity: 1 };
 const model = (index: number, blocks: BlockInfo[]): PageModel => ({
   index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page(['F1']),
-  text: { box: [0, 0, 600, 800], blocks, images: [picture], fonts: ['F1'], newFonts: [], isScan: false },
+  text: { box: [0, 0, 600, 800], blocks, images: [picture], fonts: ['F1'], newFonts: [], fields: [], isScan: false },
 });
 
 const pages = [model(0, [line('b1', 'Hello world', 700), line('b2', 'Second line', 650), line('b3', 'fixed', 600, { editable: false })]), model(1, [line('b4', 'Hello again', 700)])];
@@ -326,7 +326,7 @@ describe('texts and pictures of the document', () => {
     editor.remove();
     editor.select(image);
     editor.remove();
-    expect(changes()).toEqual({ blocks: [{ id: 'b1', deleted: true }], images: [{ id: 'i1', deleted: true }] });
+    expect(changes()).toEqual({ blocks: [{ id: 'b1', deleted: true }], images: [{ id: 'i1', deleted: true }], fields: {} });
   });
 
   it('get another width', () => {

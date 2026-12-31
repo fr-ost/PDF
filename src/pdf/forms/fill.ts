@@ -30,15 +30,15 @@ export async function fillForm(doc: PDFDocument, answers: Answers, fonts: FontSt
   return [...painter.missing];
 }
 
-/** Shows answers on a page, which gets copies of its fields. The form stays as it is. */
-export async function showAnswers(doc: PDFDocument, page: number, answers: Answers, fonts: FontStore, bundled: BundledFonts): Promise<void> {
+/** Shows answers on a page, new ones and those that the form does not draw itself. The page gets copies of its fields, and the form stays as it is. */
+export async function showAnswers(doc: PDFDocument, page: number, answers: Answers, reader: FormReader, bundled: BundledFonts): Promise<void> {
   const { node } = doc.getPage(page);
   const list = getArray(node, 'Annots')?.asArray() ?? [];
-  const painter = new AnswerPainter(doc, new FormReader(doc, fonts), bundled);
+  const painter = new AnswerPainter(doc, reader, bundled);
   const shown: PDFObject[] = [];
   for (const [i, entry] of list.entries()) {
     const widget = PageWidget.read(doc.context.lookup(entry), `#${page}/${i}`);
-    const value = widget && answerTo(answers, widget.name);
+    const value = widget && (answerTo(answers, widget.name) ?? (reader.isLeftToViewers(widget) ? widget.value : undefined));
     if (!value) {
       shown.push(entry);
       continue;

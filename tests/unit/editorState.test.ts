@@ -22,8 +22,8 @@ describe('the changes of a document', () => {
   it('are kept for every page', () => {
     const moved = withBlock(EMPTY_EDITS, 2, hello, { dx: 5, dy: 0 });
     const both = withImage(moved, 2, 'i1', { deleted: true });
-    expect(changesOf(both.pages[2])).toEqual({ blocks: [{ id: 'b1', dx: 5, dy: 0 }], images: [{ id: 'i1', deleted: true }] });
-    expect(changesOf(both.pages[0])).toEqual({ blocks: [], images: [] });
+    expect(changesOf(both.pages[2])).toEqual({ blocks: [{ id: 'b1', dx: 5, dy: 0 }], images: [{ id: 'i1', deleted: true }], fields: {} });
+    expect(changesOf(both.pages[0])).toEqual({ blocks: [], images: [], fields: {} });
     expect(hasChanges(EMPTY_EDITS)).toBe(false);
     expect(hasChanges(both)).toBe(true);
   });
@@ -54,8 +54,8 @@ describe('the changes of a document', () => {
 
   it('can leave out something that is shown separately', () => {
     const both = withImage(withBlock(EMPTY_EDITS, 0, hello, { dx: 5, dy: 0 }), 0, 'i1', { opacity: 0.5 });
-    expect(changesOf(both.pages[0], { block: 'b1' })).toEqual({ blocks: [{ id: 'b1', deleted: true }], images: [{ id: 'i1', opacity: 0.5 }] });
-    expect(changesOf(undefined, { image: 'i2' })).toEqual({ blocks: [], images: [{ id: 'i2', deleted: true }] });
+    expect(changesOf(both.pages[0], { block: 'b1' })).toEqual({ blocks: [{ id: 'b1', deleted: true }], images: [{ id: 'i1', opacity: 0.5 }], fields: {} });
+    expect(changesOf(undefined, { image: 'i2' })).toEqual({ blocks: [], images: [{ id: 'i2', deleted: true }], fields: {} });
   });
 
   it('keep the order of what was added', () => {

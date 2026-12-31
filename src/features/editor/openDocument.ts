@@ -33,7 +33,7 @@ export interface ExactPage {
   close: () => void;
 }
 
-const isUnchanged = ({ blocks = [], images = [] }: PageChanges): boolean => blocks.length === 0 && images.length === 0;
+const isUnchanged = ({ blocks = [], images = [], fields = {} }: PageChanges): boolean => blocks.length === 0 && images.length === 0 && Object.keys(fields).length === 0;
 
 export class OpenDocument implements EditorDocument {
   readonly book = new FontBook();
@@ -99,7 +99,7 @@ export class OpenDocument implements EditorDocument {
     ]);
     // Everything here is in points, also on pages that are measured in larger units.
     const { width, height, transform } = page.getViewport({ scale: 1 / page.userUnit });
-    const none: PageText = { box: page.view as PageText['box'], blocks: [], images: [], fonts: [], newFonts: [], isScan: false };
+    const none: PageText = { box: page.view as PageText['box'], blocks: [], images: [], fields: [], fonts: [], newFonts: [], isScan: false };
     const { newFonts, fonts } = text ?? none;
     this.book.add(newFonts);
     const model: PageModel = { index, width, height, toView: transform as Matrix, text: text ?? none, fonts: this.book.page(fonts), ...(!text && { isUnreadable: true }) };
