@@ -41,6 +41,8 @@ export class UnitWriter {
   private readonly splices: { start: number; end: number; bytes: Uint8Array; order: number }[] = [];
   private resources: PDFDict | undefined;
   private readonly categories = new Map<string, PDFDict>();
+  /** Resources that new instructions use, such as `XObject/Im1`. */
+  readonly named = new Set<string>();
 
   constructor(
     readonly unit: ContentUnit,
@@ -71,18 +73,33 @@ export class UnitWriter {
   /** The name of a resource in this unit, with its slash. Adds the resource when the unit does not have it. */
   nameFor(category: string, object: PDFObject, prefix: string): string {
     const existing = this.categories.get(category) ?? getDict(this.unit.resources, category);
-    for (const [key, value] of existing?.entries() ?? []) if (value === object) return String(key);
-    let entries = this.categories.get(category);
-    if (!entries) {
-      this.resources ??= this.unit.resources?.clone(this.context) ?? PDFDict.withContext(this.context);
-      entries = existing?.clone(this.context) ?? PDFDict.withContext(this.context);
-      this.resources.set(name(category), entries);
-      this.categories.set(category, entries);
+    for (const [key, value] of existing?.entries() ?? []) {
+      if (value !== object) continue;
+      this.named.add(`${category}/${key.decodeText()}`);
+      return String(key);
     }
+    const entries = this.ownEntries(category);
     let i = 1;
     while (entries.has(name(`${prefix}${i}`))) i++;
     entries.set(name(`${prefix}${i}`), object);
     return `/${prefix}${i}`;
+  }
+
+  /** Forgets a resource that nothing uses any more, so that it does not stay in the file. */
+  forget(category: string, key: string): void {
+    this.ownEntries(category).delete(name(key));
+  }
+
+  /** The unit's own copy of a part of its resources. */
+  private ownEntries(category: string): PDFDict {
+    let entries = this.categories.get(category);
+    if (!entries) {
+      this.resources ??= this.unit.resources?.clone(this.context) ?? PDFDict.withContext(this.context);
+      entries = getDict(this.unit.resources, category)?.clone(this.context) ?? PDFDict.withContext(this.context);
+      this.resources.set(name(category), entries);
+      this.categories.set(category, entries);
+    }
+    return entries;
   }
 
   /** Operators that select a colour in this unit, for filling or for outlines. */

@@ -3,8 +3,7 @@
  * software: the built-in encoding and the names of the glyphs they contain.
  */
 import { STANDARD_ENCODING } from './data/encodings';
-
-const latin1 = new TextDecoder('latin1');
+import { rawText } from './pdfObjects';
 
 export class Type1Font {
   private constructor(
@@ -19,7 +18,7 @@ export class Type1Font {
 
   static parse(data: Uint8Array): Type1Font | undefined {
     const program = data[0] === 0x80 ? joinSegments(data) : data;
-    const head = latin1.decode(program.subarray(0, Math.min(program.length, 200_000)));
+    const head = rawText(program.subarray(0, Math.min(program.length, 200_000)));
     const marker = head.indexOf('eexec');
     if (marker < 0) return undefined;
     const glyphs = readGlyphNames(decryptProgram(program, marker + 5));
@@ -65,7 +64,7 @@ function decryptProgram(data: Uint8Array, start: number): Uint8Array {
 
 /** Walks "/name length RD <data> ND" entries; the data is binary, so it is skipped by length. */
 function readGlyphNames(program: Uint8Array): Set<string> {
-  const text = latin1.decode(program);
+  const text = rawText(program);
   const names = new Set<string>();
   const start = text.indexOf('/CharStrings');
   if (start < 0) return names;

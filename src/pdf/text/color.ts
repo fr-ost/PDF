@@ -4,7 +4,7 @@
  * showing the text while it is edited and for the colour button.
  */
 import { PDFArray, PDFDict, PDFHexString, PDFStream, PDFString, type PDFObject } from '@cantoo/pdf-lib';
-import { asName, asNumber, getArray, getNumber, getNumbers, lookup, streamBytes } from './pdfObjects';
+import { asName, asNumber, getArray, getNumber, getNumbers, lookup, rawText, streamBytes } from './pdfObjects';
 
 export type Rgb = readonly [number, number, number];
 
@@ -202,7 +202,7 @@ function readFunction(type: number | undefined, dict: PDFDict, object: PDFObject
     };
   }
   const bytes = object instanceof PDFStream ? streamBytes(object) : undefined;
-  if (type === 4 && bytes) return calculator(new TextDecoder('latin1').decode(bytes));
+  if (type === 4 && bytes) return calculator(rawText(bytes));
   if (type === 0 && bytes && range) return sampled(dict, bytes, domain, range);
   return undefined;
 }

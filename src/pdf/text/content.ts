@@ -13,7 +13,7 @@ import type { CMapLoader } from './cmap';
 import { DEVICE_SPACES, colorSpace, toHex, type ColorSpace } from './color';
 import { ContentReader, DictToken, NameToken, OPERAND_COUNT, StringToken, type ContentOp, type Operand } from './lexer';
 import { loadPdfFont, type FontGlyph, type PdfFont } from './pdfFont';
-import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup, name, streamBytes } from './pdfObjects';
+import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup, name, rawText, streamBytes } from './pdfObjects';
 
 /** A sequence of instructions: the page itself or a form ("reusable drawing") it uses. */
 export interface ContentUnit {
@@ -36,8 +36,34 @@ export interface Paint {
   unit: ContentUnit | undefined;
 }
 
+/** What clipping leaves of the page, and the path that cut it last. */
 export interface ClipArea {
+  /** The box around what is left. */
   box: Box;
+  /** The box around this path alone. */
+  own: Box;
+  /** The path is an upright rectangle, so its box says everything. */
+  isBox: boolean;
+  /** Coordinates the path is written in. */
+  ctm: Matrix;
+  /** Instructions that clip to this path again. */
+  ops(): string;
+  outer: ClipArea | undefined;
+}
+
+/** A transparency group, which is put onto the page as a whole. Its contents know nothing about how. */
+export interface Group {
+  /** Opacity of the group, with those of the groups around it. */
+  alpha: number;
+  blend: PDFObject | undefined;
+  mask: SoftMask | undefined;
+  outer: Group | undefined;
+}
+
+export interface SoftMask {
+  object: PDFObject;
+  /** Coordinates it is written in. */
+  ctm: Matrix;
 }
 
 /** The stretch between a `q` and its `Q`, or one drawing of a form. */
@@ -87,12 +113,13 @@ export class State {
   stroke: Paint = { ops: '0 G', css: '#000000', isPattern: false, unit: undefined };
   fillSpace: Selected = { space: DEVICE_SPACES.gray, ops: '', unit: undefined };
   strokeSpace: Selected = { space: DEVICE_SPACES.gray, ops: '', unit: undefined };
+  /** Opacities as they are seen on the page, so the groups around count. */
   fillAlpha = 1;
   strokeAlpha = 1;
-  /** Blend mode or soft mask: the drawing depends on what is behind it. */
-  blended = false;
-  /** Graphics state dictionaries applied so far, by resource name. */
-  graphicsStates: readonly string[] = [];
+  group: Group | undefined;
+  /** Blend mode, unless it is the normal one. */
+  blend: PDFObject | undefined;
+  mask: SoftMask | undefined;
   lineWidth = 1;
   font: FontUse | undefined;
   size = 0;
@@ -110,11 +137,28 @@ export class State {
 
   constructor(public scope: Scope) {}
 
+  /** The drawing depends on more than its own colours. */
+  get blended(): boolean {
+    return [this, ...groupsOf(this)].some(({ blend, mask }) => blend !== undefined || mask !== undefined);
+  }
+
+  /** What an instruction has to write to get an opacity here. */
+  ownAlpha(opacity: number): number {
+    return Math.min(1, opacity / (this.group?.alpha || 1));
+  }
+
   clone(): State {
     const copy = new State(this.scope);
     Object.assign(copy, this);
     return copy;
   }
+}
+
+/** The groups around something, from the inside out, up to but not including `until`. */
+export function groupsOf(state: State, until?: Group): Group[] {
+  const groups: Group[] = [];
+  for (let { group } = state; group && group !== until; group = group.outer) groups.push(group);
+  return groups;
 }
 
 export type HiddenReason = 'invisible' | 'covered' | 'clipped';
@@ -205,6 +249,8 @@ export interface PageContent {
   strayRestores: ContentOp[];
   /** The page has more content than the editor can take in. */
   truncated: boolean;
+  /** How often each picture or form of a resource dictionary is drawn; undefined when that is not known for sure. */
+  uses: ReadonlyMap<PDFDict, ReadonlyMap<string, number>> | undefined;
 }
 
 const LIMITS = { depth: 16, units: 2_000, glyphs: 400_000, operators: 3_000_000, thinLine: 8 } as const;
@@ -310,6 +356,9 @@ class Interpreter {
   private glyphCount = 0;
   private operatorCount = 0;
   private truncated = false;
+  private readonly uses = new Map<PDFDict, Map<string, number>>();
+  /** A form that borrows the resources of its page was not looked into. */
+  private isUseUnknown = false;
 
   constructor(
     private readonly page: ContentUnit,
@@ -327,7 +376,8 @@ class Interpreter {
     const { page, units, images, rules, openScopes, openText, strayRestores, truncated } = this;
     const shows = this.shows.filter((show) => show.glyphs.length > 0);
     applyActualText(shows);
-    return { page, units, shows, images, rules, openScopes, openText, strayRestores, truncated };
+    const uses = truncated || this.isUseUnknown ? undefined : this.uses;
+    return { page, units, shows, images, rules, openScopes, openText, strayRestores, truncated, uses };
   }
 
   private hiddenReason(item: TextShow | ImageDraw): HiddenReason | undefined {
@@ -343,7 +393,7 @@ class Interpreter {
     let state = initial;
     const stack: { state: State; scope: Scope }[] = [];
     let path: Subpath[] = [];
-    let clipPending = false;
+    let clip: string | undefined;
     const reader = new ContentReader(unit.bytes);
 
     const point = (x: number, y: number): [number, number] => applyMatrix(state.ctm, x, y);
@@ -452,20 +502,13 @@ class Interpreter {
           break;
         }
         case 'W': case 'W*':
-          clipPending = true;
+          clip = op.op;
           break;
         case 'S': case 's': case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': case 'n': {
           this.order++;
           if (op.op !== 'n') this.paintPath(unit, state, op, path);
-          if (clipPending && path.length > 0) {
-            const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
-            for (const part of path) {
-              grow(box, [part.box[0], part.box[1]]);
-              grow(box, [part.box[2], part.box[3]]);
-            }
-            state.clip = { box: intersect(state.clip?.box, box) };
-          }
-          clipPending = false;
+          if (clip && path.length > 0) state.clip = clipTo(unit, state, path, clip);
+          clip = undefined;
           path = [];
           break;
         }
@@ -578,14 +621,15 @@ class Interpreter {
     if (!(operand instanceof NameToken)) return;
     const dict = getDict(getDict(unit.resources, 'ExtGState'), operand.name);
     if (!dict) return;
-    state.graphicsStates = [...state.graphicsStates, operand.name];
-    state.fillAlpha = getNumber(dict, 'ca') ?? state.fillAlpha;
-    state.strokeAlpha = getNumber(dict, 'CA') ?? state.strokeAlpha;
+    const around = state.group?.alpha ?? 1;
+    const [fillAlpha, strokeAlpha] = [getNumber(dict, 'ca'), getNumber(dict, 'CA')];
+    if (fillAlpha !== undefined) state.fillAlpha = fillAlpha * around;
+    if (strokeAlpha !== undefined) state.strokeAlpha = strokeAlpha * around;
     state.lineWidth = getNumber(dict, 'LW') ?? state.lineWidth;
     const blend = lookup(dict, 'BM');
     const mask = lookup(dict, 'SMask');
-    if (blend) state.blended = !(blend instanceof PDFName && ['Normal', 'Compatible'].includes(blend.decodeText()));
-    if (mask instanceof PDFDict) state.blended = true;
+    if (blend) state.blend = blend instanceof PDFName && ['Normal', 'Compatible'].includes(blend.decodeText()) ? undefined : dict.get(name('BM'));
+    if (mask) state.mask = mask instanceof PDFDict ? { object: dict.get(name('SMask'))!, ctm: state.ctm } : undefined;
     const font = getArray(dict, 'Font');
     if (font && font.size() >= 2) {
       const fontDict = font.lookup(0);
@@ -714,10 +758,15 @@ class Interpreter {
   private async drawObject(unit: ContentUnit, state: State, op: ContentOp, objectName: string, depth: number): Promise<void> {
     const objects = getDict(unit.resources, 'XObject');
     const stream = lookup(objects, objectName);
-    if (!(stream instanceof PDFStream)) return;
+    if (!objects || !(stream instanceof PDFStream)) return;
     const { dict } = stream;
-    if (state.marked?.hidden || this.layers.isOff(dict.get(name('OC')), dict)) return;
+    const uses = this.uses.get(objects) ?? new Map<string, number>();
+    this.uses.set(objects, uses.set(objectName, (uses.get(objectName) ?? 0) + 1));
     const subtype = getName(dict, 'Subtype');
+    if (state.marked?.hidden || this.layers.isOff(dict.get(name('OC')), dict)) {
+      if (subtype !== 'Image' && !getDict(dict, 'Resources')) this.isUseUnknown = true;
+      return;
+    }
     if (subtype === 'Image') {
       const order = this.order++;
       const isMask = String(lookup(dict, 'ImageMask')) === 'true';
@@ -726,8 +775,7 @@ class Interpreter {
         pixelWidth: getNumber(dict, 'Width') ?? 1, pixelHeight: getNumber(dict, 'Height') ?? 1, isMask, hidden: undefined,
       });
       const isOpaque = !isMask && !lookup(dict, 'SMask') && !lookup(dict, 'Mask') && state.fillAlpha >= 0.99 && !state.blended;
-      const upright = Math.abs(state.ctm[1]) + Math.abs(state.ctm[2]) < 0.01 || Math.abs(state.ctm[0]) + Math.abs(state.ctm[3]) < 0.01;
-      if (isOpaque && upright) this.covers.push({ box: intersect(state.clip?.box, boxOfMatrix(state.ctm)), order });
+      if (isOpaque && isUpright(state.ctm)) this.covers.push({ box: intersect(state.clip?.box, boxOfMatrix(state.ctm)), order });
       return;
     }
     const isForm = subtype === 'Form' || lookup(dict, 'BBox') !== undefined;
@@ -747,10 +795,18 @@ class Interpreter {
     this.units.push(form);
     const inner = state.clone();
     inner.scope = { unit, parent: state.scope, outer: state.clone(), end: op };
+    if (getName(getDict(dict, 'Group'), 'S') === 'Transparency') {
+      const { fillAlpha: alpha, blend, mask, group: outer } = state;
+      Object.assign(inner, { fillAlpha: alpha, strokeAlpha: alpha, blend: undefined, mask: undefined, group: { alpha, blend, mask, outer } });
+    }
     const matrix = getNumbers(dict, 'Matrix', 6) as Matrix | undefined;
     if (matrix) inner.ctm = multiplyMatrix(matrix, inner.ctm);
     const bbox = getNumbers(dict, 'BBox', 4) as Box | undefined;
-    if (bbox) inner.clip = { box: intersect(state.clip?.box, transformBox(bbox, inner.ctm)) };
+    if (bbox) {
+      const own = transformBox(bbox, inner.ctm);
+      const [x0, y0, x1, y1] = bbox;
+      inner.clip = { box: intersect(state.clip?.box, own), own, isBox: isUpright(inner.ctm), ctm: inner.ctm, ops: () => `${x0} ${y0} ${x1 - x0} ${y1 - y0} re W n`, outer: state.clip };
+    }
     await this.run(form, inner, depth + 1);
   }
 
@@ -776,6 +832,35 @@ class Interpreter {
     return { tag, mcid, actualText, unit, op, parent: state.marked, hidden };
   }
 }
+
+/** The clipping that a path adds to what is there. */
+function clipTo(unit: ContentUnit, state: State, path: readonly Subpath[], operator: string): ClipArea {
+  const { ctm, clip: outer } = state;
+  const own: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const part of path) {
+    grow(own, [part.box[0], part.box[1]]);
+    grow(own, [part.box[2], part.box[3]]);
+  }
+  const ops = (): string => `${path.flatMap((part) => part.ops.map((op) => sliceText(unit, op))).join(' ')} ${operator} n`;
+  return { box: intersect(outer?.box, own), own, isBox: isBoxPath(path, own, ctm), ctm, ops, outer };
+}
+
+/** Whether a path is one upright rectangle, however it is written. */
+function isBoxPath(path: readonly Subpath[], [x0, y0, x1, y1]: Box, ctm: Matrix): boolean {
+  const [part, more] = path.filter(({ points }) => points > 1);
+  if (!part || more || part.curved) return false;
+  if (part.isRect) return isUpright(ctm);
+  if (part.points < 4 || part.points > 5) return false;
+  const near = (a: number, b: number): boolean => Math.abs(a - b) < 0.05;
+  return part.ops.every(({ op, args }) => {
+    if (op === 'h') return true;
+    const [x, y] = applyMatrix(ctm, Number(args.at(-2)), Number(args.at(-1)));
+    return (near(x, x0) || near(x, x1)) && (near(y, y0) || near(y, y1));
+  });
+}
+
+/** Whether a matrix keeps horizontal and vertical lines horizontal and vertical. */
+const isUpright = ([a, b, c, d]: Matrix): boolean => Math.abs(b) + Math.abs(c) < 0.01 || Math.abs(a) + Math.abs(d) < 0.01;
 
 /** Which optional layers a document shows when it is opened. */
 class LayerStates {
@@ -822,9 +907,8 @@ class LayerStates {
 
 // --- Helpers -----------------------------------------------------------------------------
 
-const latin1 = new TextDecoder('latin1');
 
-export const sliceText = (unit: ContentUnit, op: { start: number; end: number }): string => latin1.decode(unit.bytes.subarray(op.start, op.end));
+export const sliceText = (unit: ContentUnit, op: { start: number; end: number }): string => rawText(unit.bytes.subarray(op.start, op.end));
 
 /** Moves a matrix by a distance in its own coordinates. */
 export const translate = (m: Matrix, x: number, y: number): Matrix => [m[0], m[1], m[2], m[3], x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5]];

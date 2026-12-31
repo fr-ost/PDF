@@ -20,7 +20,7 @@ import {
 } from './data/encodings';
 import { expandLigatures, glyphNameToText } from './glyphNames';
 import { ContentReader } from './lexer';
-import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, streamBytes } from './pdfObjects';
+import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, rawText, streamBytes } from './pdfObjects';
 import { TrueTypeFont } from './trueType';
 import { Type1Font } from './type1';
 
@@ -295,6 +295,17 @@ export class PdfFont {
       if (width !== undefined) this.widths.set(first + i, this.kind === 'type3' ? width * this.unit : width / 1000);
     }
     return this.kind === 'type3' ? 0 : (getNumber(this.descriptor, 'MissingWidth') ?? 0) / 1000;
+  }
+
+  /** Whether drawn letters may use pictures and forms of the page, which only old files do. */
+  get borrowsObjects(): boolean {
+    if (this.kind !== 'type3' || getDict(this.dict, 'Resources')) return false;
+    const procs = getDict(this.dict, 'CharProcs');
+    return !!procs?.keys().some((key) => {
+      const program = procs.lookup(key);
+      const bytes = program instanceof PDFStream ? streamBytes(program) : undefined;
+      return !!bytes && /\bDo\b/.test(rawText(bytes));
+    });
   }
 
   /** Compares drawn letters with those of ordinary fonts: first their heights, then their widths. */

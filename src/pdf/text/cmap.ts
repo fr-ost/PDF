@@ -6,6 +6,7 @@
  * Japanese and Korean, which ship with PDF.js in a packed form. The unpacking
  * follows PDF.js' BinaryCMapReader (Apache-2.0).
  */
+import { rawText } from './pdfObjects';
 
 /** Fetches a predefined map in PDF.js' packed format. */
 export type CMapLoader = (name: string) => Promise<Uint8Array>;
@@ -115,7 +116,7 @@ export function loadPredefinedCMap(name: string, load: CMapLoader): Promise<CMap
 type Token = { hex: Uint8Array } | { name: string } | { word: string } | number | '[' | ']';
 
 function* tokenize(bytes: Uint8Array): Iterable<Token> {
-  const source = new TextDecoder('latin1').decode(bytes);
+  const source = rawText(bytes);
   const pattern = /%[^\r\n]*|<<|>>|<([^>]*)>|\/([^\s<>[\](){}/%]*)|\((?:\\.|[^\\)])*\)|([[\]])|([^\s<>[\](){}/%]+)/gs;
   for (const match of source.matchAll(pattern)) {
     if (match[1] !== undefined) yield { hex: hexBytes(match[1]) };

@@ -45,6 +45,13 @@ export function getNumbers(dict: PDFDict | undefined, key: string, count: number
   return numbers.every((n) => n !== undefined) ? (numbers as number[]) : undefined;
 }
 
+/** Bytes as text with one letter per byte. (What browsers call "latin1" turns some bytes into other letters.) */
+export function rawText(bytes: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return text;
+}
+
 /** The decoded bytes of a stream, or undefined when they cannot be decoded. */
 export function streamBytes(stream: PDFStream | undefined): Uint8Array | undefined {
   try {

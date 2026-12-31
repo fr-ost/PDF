@@ -132,10 +132,28 @@ export interface BlockChange {
   deleted?: boolean;
 }
 
+type Matrix = [number, number, number, number, number, number];
+
+/** A picture that is already on the page. */
+export interface ImageInfo {
+  id: string;
+  /** Maps the unit square to the picture's place on the page. */
+  matrix: Matrix;
+  /** The part of the page where it can be seen; smaller than the picture when it is cropped. */
+  box: [number, number, number, number];
+  /** Size in pixels. */
+  width: number;
+  height: number;
+  opacity: number;
+}
+
 export interface ImageChange {
   id: string;
-  /** Where every point of the picture goes on the page. */
-  transform?: [number, number, number, number, number, number];
+  /** New place of the unit square. What crops the picture moves and grows along. */
+  matrix?: Matrix;
+  /** Another picture instead, and where its unit square goes inside the original one. */
+  replacement?: { picture: string; fit: Matrix };
+  opacity?: number;
   deleted?: boolean;
 }
 

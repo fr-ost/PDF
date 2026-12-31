@@ -1,7 +1,9 @@
 /** Turns what the engine knows about a page's text into plain data for the editor. */
+import type { Box } from '../engines/geometry';
+import { boxOfMatrix, intersect, type ImageDraw, type PageContent } from './content';
 import { wordGap, type Decoration, type StyledChar, type TextBlock } from './layout';
 import { isSpace, median } from './lines';
-import type { BlockInfo, CharInfo, DecorationInfo, LineInfo, StyleInfo } from './model';
+import type { BlockInfo, CharInfo, DecorationInfo, ImageInfo, LineInfo, StyleInfo } from './model';
 
 export function describeBlock(block: TextBlock): BlockInfo {
   const chars: CharInfo[] = [];
@@ -70,3 +72,16 @@ function usualSpace(block: TextBlock): number {
   if (isStretched && own !== undefined && own > 0.1) return own;
   return gaps.length ? median(gaps) : (own ?? 0.27);
 }
+
+export const imageId = (image: ImageDraw): string => `i${image.order}`;
+
+/** The part of the page where a picture can be seen. */
+export const visibleBox = ({ matrix, state }: ImageDraw): Box => intersect(state.clip?.box, boxOfMatrix(matrix));
+
+/** The pictures of a page that can be seen, in the order they are drawn. */
+export const describeImages = (content: PageContent): ImageInfo[] =>
+  content.images.flatMap((image) => {
+    const box = visibleBox(image);
+    if (image.hidden || box[2] - box[0] <= 0 || box[3] - box[1] <= 0) return [];
+    return [{ id: imageId(image), matrix: image.matrix, box, width: image.pixelWidth, height: image.pixelHeight, opacity: image.state.fillAlpha }];
+  });

@@ -6,21 +6,21 @@
  * are drawn at the same place of the instructions, so that they are read and
  * copied in the right order. What follows keeps its position and its look.
  */
-import { PDFArray, PDFDict, PDFName, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
 import { applyMatrix, getPageGeometry, multiplyMatrix, type Box, type Matrix } from '../engines/geometry';
 import { bundledFace, fontChain, type Typeface } from './bundled';
 import { BundledFont, type BundledFonts, type WritableFont } from './bundledFonts';
 import {
-  State, boxOfMatrix, contains, intersect, readPageContent, transformBox,
-  type ContentUnit, type FontStore, type ImageDraw, type MarkedContent, type PageContent, type Paint, type Rule, type Scope, type ShownGlyph, type TextShow,
+  State, boxOfMatrix, contains, groupsOf, readPageContent, transformBox,
+  type ClipArea, type ContentUnit, type FontStore, type ImageDraw, type MarkedContent, type PageContent, type Paint, type Rule, type Scope, type ShownGlyph, type TextShow,
 } from './content';
-import { describeBlock, sourcesOf } from './describe';
+import { describeBlock, imageId, sourcesOf, visibleBox } from './describe';
 import { layoutText, lineWidthOf, type StyledChar, type TextBlock } from './layout';
 import { DictToken, NameToken, type ContentOp } from './lexer';
 import { isSpace, type Frame } from './lines';
 import type { BlockChange, BlockEdit, BlockInfo, DecorationInfo, ImageChange, PageChanges, StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
-import { getDict, getName, getNumbers, lookup, name } from './pdfObjects';
+import { getDict, getName, getNumbers, lookup, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
 import { UnitWriter, num, operandText, rewriteForm, stringOperand, textString } from './units';
 
@@ -30,7 +30,15 @@ const STILL = 0.01;
 const HEAVY_OUTLINE = 0.03;
 
 /** Applies changes to a page. The bundled fonts are written by `bundled.finish` once all pages are done. */
-export async function changePage(doc: PDFDocument, index: number, changes: PageChanges, fonts: FontStore, bundled: BundledFonts): Promise<void> {
+export async function changePage(
+  doc: PDFDocument,
+  index: number,
+  changes: PageChanges,
+  fonts: FontStore,
+  bundled: BundledFonts,
+  /** New pictures that are already part of the document. */
+  pictures: ReadonlyMap<string, PDFRef> = new Map(),
+): Promise<void> {
   const { box } = getPageGeometry(doc.getPage(index));
   const content = await readPageContent(doc, index, fonts);
   const rewriter = new PageRewriter(doc, index, content, box, fonts, bundled);
@@ -41,14 +49,13 @@ export async function changePage(doc: PDFDocument, index: number, changes: PageC
       if (block) await rewriter.changeBlock(block, change);
     }
   }
-  for (const change of changes.images ?? []) {
-    const image = content.images.find((draw) => imageId(draw) === change.id);
-    if (image) rewriter.changeImage(image, change);
+  const imageChanges = new Map(changes.images?.map((change) => [change.id, change]));
+  for (const image of content.images) {
+    const change = imageChanges.get(imageId(image));
+    if (change) rewriter.changeImage(image, change, pictures);
   }
   rewriter.finish();
 }
-
-export const imageId = (image: ImageDraw): string => `i${image.order}`;
 
 /** The fonts of a page in the order they appear. */
 export function pageTypefaces(content: PageContent): Typeface[] {
@@ -329,7 +336,7 @@ class Pen {
 
   private setAlpha(fill: number, stroke: number): void {
     if (Math.abs(this.alpha[0] - fill) < 0.002 && Math.abs(this.alpha[1] - stroke) < 0.002) return;
-    this.out.push(`${this.writer.nameFor('ExtGState', this.rewriter.alphaState(fill, stroke), 'UG')} gs`);
+    this.out.push(`${this.writer.nameFor('ExtGState', this.rewriter.alphaState(this.host.ownAlpha(fill), this.host.ownAlpha(stroke)), 'UG')} gs`);
     this.alpha = [fill, stroke];
   }
 
@@ -484,6 +491,8 @@ class PageRewriter {
   private readonly alphaStates = new Map<string, PDFRef>();
   private readonly moved: MovedChar[] = [];
   private readonly strippedMarks = new Set<MarkedContent>();
+  /** Pictures whose own drawing instruction is gone. */
+  private readonly lifted: ImageDraw[] = [];
   private readonly typesetter: Typesetter;
 
   constructor(
@@ -514,8 +523,15 @@ class PageRewriter {
   alphaState(fill: number, stroke: number): PDFRef {
     const key = `${fill}|${stroke}`;
     let ref = this.alphaStates.get(key);
-    if (!ref) this.alphaStates.set(key, (ref = this.doc.context.register(this.doc.context.obj({ Type: 'ExtGState', ca: fill, CA: stroke }))));
+    if (!ref) this.alphaStates.set(key, (ref = this.graphicsState({ ca: PDFNumber.of(fill), CA: PDFNumber.of(stroke) })));
     return ref;
+  }
+
+  private graphicsState(entries: Record<string, PDFObject>): PDFRef {
+    const dict = PDFDict.withContext(this.doc.context);
+    dict.set(name('Type'), name('ExtGState'));
+    for (const [key, value] of Object.entries(entries)) dict.set(name(key), value);
+    return this.doc.context.register(dict);
   }
 
   private look(show: TextShow): Look {
@@ -620,10 +636,13 @@ class PageRewriter {
     this.plan(show).inserts.push({ index, run });
   }
 
-  /** The nearest place after the given scope where nothing cuts off a box. */
-  private spotOutside(scope: Scope, box: Box, tolerance: number): Spot {
+  /** The nearest place after the given scope where nothing cuts off a box, nor its corners if that matters. */
+  private spotOutside(scope: Scope, box: Box, tolerance: number, corners = false): Spot {
     for (let at: Scope | undefined = scope; at; at = at.parent) {
       if (!at.end || !at.outer || !fits(at.outer.clip?.box, box, tolerance)) continue;
+      let { clip } = at.outer;
+      while (corners && clip?.isBox) clip = clip.outer;
+      if (corners && clip) continue;
       const writer = this.writer(at.unit);
       const { end } = at;
       return { writer, state: at.outer, insert: (text) => writer.insert(end.end, text) };
@@ -652,45 +671,93 @@ class PageRewriter {
     const path = isUpright
       ? `${[a![0], a![1], c![0] - a![0], c![1] - a![1]].map(num).join(' ')} re`
       : `${corners.map(([x, y], i) => `${num(x)} ${num(y)} ${i ? 'l' : 'm'}`).join(' ')} h`;
-    const alpha = Math.abs(spot.state.fillAlpha - opacity) > 0.002 ? `${spot.writer.nameFor('ExtGState', this.alphaState(opacity, opacity), 'UG')} gs ` : '';
+    const own = spot.state.ownAlpha(opacity);
+    const alpha = Math.abs(spot.state.fillAlpha - opacity) > 0.002 ? `${spot.writer.nameFor('ExtGState', this.alphaState(own, own), 'UG')} gs ` : '';
     spot.insert(`q ${alpha}${solid(line.color).ops} ${path} f Q`);
   }
 
   // --- Pictures ---------------------------------------------------------------------------
 
-  changeImage(image: ImageDraw, change: ImageChange): void {
-    const writer = this.writer(image.unit);
+  changeImage(image: ImageDraw, change: ImageChange, pictures: ReadonlyMap<string, PDFRef>): void {
+    const { unit, op, state } = image;
+    const writer = this.writer(unit);
     if (change.deleted) {
-      writer.replace(image.op, '');
+      this.lifted.push(image);
+      writer.replace(op, '');
       return;
     }
-    if (!change.transform) return;
-    const { ctm, clip, scope } = image.state;
-    const matrix = multiplyMatrix(image.matrix, change.transform);
+    const back = invert(image.matrix);
+    if (!back) return;
+    const place = change.matrix ?? image.matrix;
+    const move = multiplyMatrix(back, place);
+    const picture = change.replacement && pictures.get(change.replacement.picture);
+    const matrix = picture ? multiplyMatrix(change.replacement!.fit, place) : place;
+    const opacity = change.opacity ?? state.fillAlpha;
+
     const whole = boxOfMatrix(image.matrix);
-    const visible = intersect(clip?.box, whole);
-    const isCropped = visible[0] > whole[0] + 0.5 || visible[1] > whole[1] + 0.5 || visible[2] < whole[2] - 0.5 || visible[3] < whole[3] - 0.5;
-    const box = transformBox(isCropped ? visible : whole, change.transform);
-    const draw = (state: State, target: UnitWriter, crop: Box | undefined): string => {
-      const back = invert(state.ctm) ?? [1, 0, 0, 1, 0, 0];
-      const area = crop && transformBox(crop, back);
-      const cut = area ? `${[area[0], area[1], area[2] - area[0], area[3] - area[1]].map(num).join(' ')} re W n ` : '';
-      const object = image.inline || !image.stream ? undefined : getDict(image.unit.resources, 'XObject')?.get(name(image.name!));
-      const what = object ? `${target.nameFor('XObject', object, 'UX')} Do` : new TextDecoder('latin1').decode(image.unit.bytes.subarray(image.op.start, image.op.end));
-      return `q ${cut}${multiplyMatrix(matrix, back).map(num).join(' ')} cm ${what} Q`;
+    const crops: ClipArea[] = [];
+    for (let clip = state.clip; clip; clip = clip.outer) if (!clip.isBox || !fits(clip.own, whole, 0.5)) crops.unshift(clip);
+    const draw = (target: UnitWriter, at: State): string => {
+      const out: string[] = ['q'];
+      let ctm = at.ctm;
+      // Everything is written in its old coordinates, which move as a whole.
+      const enter = (next: Matrix): void => {
+        const change = multiplyMatrix(next, invert(ctm) ?? [1, 0, 0, 1, 0, 0]);
+        if (change.some((v, i) => Math.abs(v - (i === 0 || i === 3 ? 1 : 0)) > 1e-9)) out.push(`${change.map(num).join(' ')} cm`);
+        ctm = next;
+      };
+      for (const crop of crops) {
+        enter(multiplyMatrix(crop.ctm, move));
+        out.push(crop.ops());
+      }
+      // Outside of a group, the picture needs what the group had.
+      const seen = [state, ...groupsOf(state, at.group)];
+      const mask = seen.find((from) => from.mask)?.mask;
+      if (mask) enter(multiplyMatrix(mask.ctm, move));
+      const entries: Record<string, PDFObject> = {};
+      const blend = seen.find((from) => from.blend)?.blend;
+      if (Math.abs(at.fillAlpha - opacity) > 0.002) entries.ca = PDFNumber.of(at.ownAlpha(opacity));
+      if (at.blend !== blend) entries.BM = blend ?? name('Normal');
+      if (at.mask || mask) entries.SMask = mask?.object ?? name('None');
+      if (Object.keys(entries).length) out.push(`${target.nameFor('ExtGState', this.graphicsState(entries), 'UG')} gs`);
+      if (image.isMask && !picture && (at.fill.ops !== state.fill.ops || at.fill.unit !== state.fill.unit)) out.push(target.paintOps(state.fill, 'fill'));
+      enter(matrix);
+      const object = picture ?? (image.inline ? undefined : getDict(unit.resources, 'XObject')?.get(name(image.name!)));
+      out.push(object ? `${target.nameFor('XObject', object, 'UX')} Do` : rawText(unit.bytes.subarray(op.start, op.end)));
+      return [...out, 'Q'].join(' ');
     };
-    if (!isCropped && fits(clip?.box, box, 0.5)) {
-      const state = image.state.clone();
-      state.ctm = ctm;
-      writer.replace(image.op, draw(state, writer, undefined));
+
+    this.lifted.push(image);
+    const box = transformBox(visibleBox(image), move);
+    if (crops.length === 0 && fits(state.clip?.box, box, 0.5)) {
+      writer.replace(op, draw(writer, state));
       return;
     }
-    // The area that cropped the picture stays behind, so a new one moves along.
-    writer.replace(image.op, '');
-    const spot = this.spotOutside(scope, box, 0.5);
-    const pen = new Pen(this, spot.writer, spot.state);
-    spot.insert(draw(spot.state, spot.writer, isCropped ? box : undefined));
-    pen.restore();
+    // What crops the picture here stays behind, so it is drawn where nothing does and brings its own crop.
+    writer.replace(op, '');
+    const spot = this.spotOutside(state.scope, box, 0.5, true);
+    spot.insert(draw(spot.writer, spot.state));
+  }
+
+  /** Takes pictures that are not drawn any more out of the resources, so that they do not stay in the file. */
+  private dropUnused(): void {
+    const { units, uses, shows } = this.content;
+    if (!this.lifted.length || !uses || shows.some(({ state }) => state.font?.font.borrowsObjects)) return;
+    const objectsOf = (unit: ContentUnit): PDFDict | undefined => getDict(unit.resources, 'XObject');
+    const left = new Map<PDFDict, Map<string, number>>();
+    for (const { unit, name: key } of this.lifted) {
+      const objects = objectsOf(unit);
+      if (!objects || key === undefined) continue;
+      const counts = left.get(objects) ?? new Map(uses.get(objects));
+      left.set(objects, counts.set(key, (counts.get(key) ?? 0) - 1));
+    }
+    for (const [objects, counts] of left) {
+      const sharing = units.filter((unit) => objectsOf(unit) === objects).map((unit) => this.writer(unit));
+      for (const [key, count] of counts) {
+        if (count > 0 || sharing.some((writer) => writer.named.has(`XObject/${key}`))) continue;
+        for (const writer of sharing) writer.forget('XObject', key);
+      }
+    }
   }
 
   // --- Writing ------------------------------------------------------------------------------
@@ -705,6 +772,7 @@ class PageRewriter {
     for (const [show, plan] of this.plans) this.writer(show.unit).replace(show.op, this.rewriteShow(show, plan));
     this.eraseRules();
     this.moveLinks();
+    this.dropUnused();
 
     const { context } = this.doc;
     // Forms before the units that draw them.

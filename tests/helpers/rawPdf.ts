@@ -7,7 +7,7 @@ import { textWidth } from './typeset';
 type Literal = Parameters<PDFContext['obj']>[0];
 
 export interface RawPage {
-  content: string | string[];
+  content: string | Uint8Array | string[];
   resources?: Record<string, unknown>;
   mediaBox?: number[];
   rotate?: number;
@@ -23,7 +23,7 @@ export async function rawPdf(build: (context: PDFContext) => RawPage[] | Promise
     if (spec.mediaBox) page.node.set(PDFName.of('MediaBox'), context.obj(spec.mediaBox));
     if (spec.rotate) page.node.set(PDFName.of('Rotate'), context.obj(spec.rotate));
     page.node.set(PDFName.of('Resources'), context.obj((spec.resources ?? {}) as Literal) as PDFObject);
-    const streams = (Array.isArray(spec.content) ? spec.content : [spec.content]).map((text) => context.register(context.flateStream(latin1(text))));
+    const streams = (Array.isArray(spec.content) ? spec.content : [spec.content]).map((text) => context.register(context.flateStream(typeof text === 'string' ? latin1(text) : text)));
     page.node.set(PDFName.of('Contents'), streams.length === 1 ? streams[0]! : context.obj(streams));
     for (const [key, value] of Object.entries(spec.extra ?? {})) page.node.set(PDFName.of(key), context.obj(value as Literal) as PDFObject);
   }

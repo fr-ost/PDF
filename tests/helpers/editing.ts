@@ -1,10 +1,10 @@
 /** Opens pages for editing, changes their text and reads the saved result back. */
-import { PDFDocument, type PDFContext } from '@cantoo/pdf-lib';
+import { PDFDocument, type PDFContext, type PDFRef } from '@cantoo/pdf-lib';
 import { BundledFonts } from '@/pdf/text/bundledFonts';
 import { FontStore, type PageContent } from '@/pdf/text/content';
-import { describeBlock } from '@/pdf/text/describe';
+import { describeBlock, imageId } from '@/pdf/text/describe';
 import { layoutText, type TextBlock } from '@/pdf/text/layout';
-import type { BlockChange, BlockEdit, BlockInfo, EditedChar, StyleInfo } from '@/pdf/text/model';
+import type { BlockChange, BlockEdit, BlockInfo, EditedChar, ImageChange, PageChanges, StyleInfo } from '@/pdf/text/model';
 import { changePage } from '@/pdf/text/rewrite';
 import { getPageGeometry } from '@/pdf/engines/geometry';
 import { helvetica, rawPdf, type RawPage } from './rawPdf';
@@ -51,11 +51,21 @@ export const pageWith = (content: string, extra: Omit<Partial<RawPage>, 'resourc
   rawPdf((c) => [{ ...extra, content, resources: { Font: { F1: helvetica(c), B: helvetica(c, 'WinAnsiEncoding', 'Helvetica-Bold') }, ...extra.resources?.(c) } }]);
 
 /** Applies changes to a page of a copy, saves it, and opens the result like any other file. */
-export async function change(original: PDFDocument, changes: (page: OpenPage) => BlockChange[], index = 0): Promise<OpenPage & { bytes: Uint8Array }> {
+export const change = (original: PDFDocument, changes: (page: OpenPage) => BlockChange[], index = 0): Promise<OpenPage & { bytes: Uint8Array }> =>
+  apply(original, (page) => ({ blocks: changes(page) }), index);
+
+/** The same for pictures; `ids` are those of the page in drawing order. */
+export const changeImages = (
+  original: PDFDocument,
+  changes: (ids: string[]) => ImageChange[],
+  pictures?: (doc: PDFDocument) => Map<string, PDFRef>,
+): Promise<OpenPage & { bytes: Uint8Array }> => apply(original, (page) => ({ images: changes(page.content.images.map(imageId)) }), 0, pictures);
+
+async function apply(original: PDFDocument, changes: (page: OpenPage) => PageChanges, index: number, pictures?: (doc: PDFDocument) => Map<string, PDFRef>): Promise<OpenPage & { bytes: Uint8Array }> {
   const doc = await PDFDocument.load(await original.save({ useObjectStreams: false }), { updateMetadata: false });
   const page = await openPage(doc, index);
   const bundled = new BundledFonts(loadFontFile);
-  await changePage(doc, index, { blocks: changes(page) }, new FontStore(loadCMap), bundled);
+  await changePage(doc, index, changes(page), new FontStore(loadCMap), bundled, pictures?.(doc));
   bundled.finish(doc);
   const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   return { ...(await openPage(await PDFDocument.load(bytes, { updateMetadata: false }), index)), bytes };
