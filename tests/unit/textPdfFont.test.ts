@@ -217,6 +217,30 @@ describe('fonts without a word about their letters', () => {
   });
 });
 
+describe('names of fonts', () => {
+  // As the bytes are written in the files; a "#" stands before each of them.
+  const family = async (bytes: string) => (await open((c) => type1(c, { BaseFont: PDFName.of([...latin1(bytes)].map((byte) => `#${byte.toString(16).toUpperCase().padStart(2, '0')}`).join('')) }))).family;
+
+  it('are read in UTF-8', async () => {
+    expect(await family('ABCDEE+\xe5\xae\x8b\xe4\xbd\x93')).toBe('宋体');
+    expect(await family('ABCDEE+\xe5\xbe\xae\xe8\xbd\xaf\xe9\x9b\x85\xe9\xbb\x91,Bold')).toBe('微软雅黑');
+  });
+
+  it('are read in the encodings of Chinese, Japanese and Korean programs', async () => {
+    expect(await family('\xcb\xce\xcc\xe5')).toBe('宋体');
+    expect(await family('\xb7\xc2\xcb\xce_GB2312')).toBe('仿宋 GB2312');
+    expect(await family('\x82l\x82r\x96\xbe\x92\xa9')).toBe('ＭＳ明朝');
+    expect(await family('\x82l\x82r \x82o\x83S\x83V\x83b\x83N')).toBe('ＭＳ Ｐゴシック');
+    expect(await family('\xb2\xd3\xa9\xfa\xc5\xe9')).toBe('細明體');
+    expect(await family('\xbb\xea\xb8\xed\xc1\xb6')).toBe('산명조');
+  });
+
+  it('stay as they are when they are no text', async () => {
+    expect(await family('Caf\xe9')).toBe('Café');
+    expect(await family('Caf\xe9Sans')).toBe('CaféSans');
+  });
+});
+
 describe('damaged fonts', () => {
   it('never fails on a font dictionary with missing or wrong entries', async () => {
     const variants: Record<string, unknown>[] = [

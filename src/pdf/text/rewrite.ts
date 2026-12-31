@@ -21,8 +21,9 @@ import { DictToken, NameToken, type ContentOp } from './lexer';
 import { isSpace, type Frame } from './lines';
 import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type DecorationInfo, type ImageChange, type PageChanges, type StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
-import { getDict, getName, getNumbers, lookup, name, rawText } from './pdfObjects';
+import { getDict, getName, getNumber, getNumbers, lookup, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
+import { StructureTree } from './structure';
 import { StringBuilder, Typesetter, fillOperator } from './typesetting';
 import { UnitWriter, num, operandText, rewriteForm } from './units';
 
@@ -674,6 +675,7 @@ class PageRewriter {
     }
     for (const [show, plan] of this.plans) this.writer(show.unit).replace(show.op, this.rewriteShow(show, plan));
     this.eraseRules();
+    this.stripStructure();
     this.moveLinks();
     this.dropUnused();
 
@@ -761,6 +763,17 @@ class PageRewriter {
     }
     const label = tag instanceof NameToken ? String(name(tag.name)) : '/Span';
     this.writer(mark.unit).replace(mark.op, entries.length ? `${label} <<${entries.join(' ')}>> BDC` : `${label} BMC`);
+  }
+
+  /** The same goes for the structure of the document. */
+  private stripStructure(): void {
+    const structure = new StructureTree(this.doc);
+    const passages = new Set<MarkedContent>();
+    for (const show of this.plans.keys()) for (let mark = show.state.marked; mark; mark = mark.parent) passages.add(mark);
+    for (const { unit, mcid } of passages) {
+      const parents = getNumber(unit.stream?.dict ?? this.doc.getPage(this.index).node, 'StructParents');
+      if (parents !== undefined && mcid !== undefined) structure.forgetText(parents, mcid);
+    }
   }
 
   /** Links lie on top of the text as separate areas. They go where their text goes. */

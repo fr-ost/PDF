@@ -127,7 +127,7 @@ export class PdfFont {
     this.descriptor = getDict(this.descendant ?? this.dict, 'FontDescriptor');
     this.vertical = this.cmap?.vertical ?? false;
 
-    this.baseName = stripSubsetTag(getName(this.descendant, 'BaseFont') ?? getName(this.dict, 'BaseFont') ?? getName(this.descriptor, 'FontName') ?? getName(this.dict, 'Name') ?? '');
+    this.baseName = stripSubsetTag(readableName(getName(this.descendant, 'BaseFont') ?? getName(this.dict, 'BaseFont') ?? getName(this.descriptor, 'FontName') ?? getName(this.dict, 'Name') ?? ''));
     const flags = getNumber(this.descriptor, 'Flags') ?? 0;
     this.symbolic = (flags & FLAG.symbolic) !== 0 && (flags & 32) === 0;
     this.embedded = ['FontFile', 'FontFile2', 'FontFile3'].some((key) => getStream(this.descriptor, key));
@@ -674,6 +674,32 @@ const isItalicName = (base: string): boolean => /ital|obli|slant|^(cmti|cmsl|cmm
 const isMonoName = (base: string): boolean => /courier|consol|mono(?!type)|typewriter|menlo|cousine|lucidacons|nimbusmon|^(cmtt|cmsltt|sftt)/i.test(base);
 const isSerifName = (base: string): boolean =>
   /times|tinos|georgia|garamond|cambria|caladea|minion|palatino|bookman|century|caslon|didot|bodoni|baskerville|nimbusrom|serif(?!sans)|roman|charter|utopia|^(cm(?!ss|tt)|sfrm|sfbx|sfti)/i.test(base) && !/sans/i.test(base);
+
+/** How East Asian programs write the names of their fonts, with something that is part of many names. */
+const NAME_ENCODINGS: readonly (readonly [encoding: string, part: RegExp])[] = [
+  ['utf-8', /./],
+  ['shift_jis', /明朝|ゴシック|ＭＳ|教科書|行書|楷書|丸/],
+  ['euc-kr', /명조|고딕|굴림|바탕|돋움|궁서|맑은|헤드/],
+  ['big5', /體|標楷|華康|文鼎/],
+];
+
+/** The name of a font, which is stored as bytes in an encoding that the file does not tell. */
+function readableName(name: string): string {
+  if (!/[\x80-\xff]/.test(name)) return name;
+  const decode = (encoding: string): string | undefined => {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(Uint8Array.from(name, (letter) => letter.charCodeAt(0)));
+    } catch {
+      return undefined;
+    }
+  };
+  for (const [encoding, part] of NAME_ENCODINGS) {
+    const text = decode(encoding);
+    if (text && part.test(text)) return text;
+  }
+  // Simplified Chinese takes two high bytes for a letter. A single one is a letter with an accent.
+  return (/^(?:[\x20-\x7e]|[\xa1-\xfe]{2})+$/.test(name) && decode('gbk')) || name;
+}
 
 /** A readable family name: "TimesNewRomanPS-BoldMT" becomes "Times New Roman". */
 export function familyName(base: string): string {
