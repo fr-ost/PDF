@@ -14,10 +14,9 @@
  * for text that lies completely OUTSIDE every redaction box, so the rest of
  * the page remains searchable. Text touching a redaction box is never kept.
  *
- * "Remove hidden information" additionally strips metadata, XMP, document
- * JavaScript, attachments, bookmarks, the structure tree (which can contain
- * alternate text) and application data, since any of these can repeat the
- * redacted content.
+ * "Remove hidden information" additionally strips everything that is not
+ * visible on a page, since it can repeat the redacted content (see
+ * hiddenInformation).
  */
 import {
   PDFArray,
@@ -35,7 +34,6 @@ import {
   popGraphicsState,
   pushGraphicsState,
   PDFDict,
-  type PDFDocument,
   type PDFFont,
   type PDFPage,
 } from '@cantoo/pdf-lib';
@@ -43,7 +41,7 @@ import { PdfToolError } from '../errors';
 import { formatPageList } from '../pageRanges';
 import { toWinAnsi } from '../winAnsi';
 import type { ProgressFn } from './assemble';
-import { stripMetadata } from './compress';
+import { removeHiddenInformation } from './hiddenInformation';
 import { loadPdf, savePdf, type PdfSource } from './load';
 import { separateResources } from './pageResources';
 import { pruneDocument } from './prune';
@@ -72,24 +70,6 @@ export interface RedactedPageInput {
 
 export interface RedactOptions {
   removeHiddenInformation: boolean;
-}
-
-export function sanitizeDocument(doc: PDFDocument): void {
-  stripMetadata(doc);
-  const catalog = doc.catalog;
-  for (const key of ['OpenAction', 'AA', 'Outlines', 'StructTreeRoot', 'MarkInfo', 'PieceInfo', 'Perms', 'SpiderInfo', 'Threads', 'Collection']) {
-    catalog.delete(PDFName.of(key));
-  }
-  const pageMode = catalog.lookup(PDFName.of('PageMode'));
-  if (pageMode === PDFName.of('UseOutlines') || pageMode === PDFName.of('UseAttachments')) catalog.delete(PDFName.of('PageMode'));
-  const names = catalog.lookup(PDFName.of('Names'));
-  if (names instanceof PDFDict) {
-    names.delete(PDFName.of('JavaScript'));
-    names.delete(PDFName.of('EmbeddedFiles'));
-  }
-  for (const page of doc.getPages()) {
-    for (const key of ['AA', 'PieceInfo', 'Metadata', 'StructParents', 'Thumb']) page.node.delete(PDFName.of(key));
-  }
 }
 
 function drawInvisibleText(page: PDFPage, font: PDFFont, fontKey: PDFName, items: RedactionTextItem[]): void {
@@ -176,7 +156,7 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
   // In pages saved from a website, these list every picture that came with them.
   const names = doc.catalog.lookup(PDFName.of('Names'));
   if (names instanceof PDFDict) for (const key of ['IDS', 'URLS']) names.delete(PDFName.of(key));
-  if (options.removeHiddenInformation) sanitizeDocument(doc);
+  if (options.removeHiddenInformation) removedAnnots.push(...removeHiddenInformation(doc));
   // Links to a redacted page now lead to its flattened replacement; its old
   // structure elements (alt text, actual text) are dropped.
   pruneDocument(doc, { originalPages, removedAnnots, remapPages, replacedPagesAreGone: true });
