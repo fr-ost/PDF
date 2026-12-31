@@ -2,7 +2,7 @@
  * Synthetic test fixtures. Every PDF and image used by the tests is generated
  * here, so no third-party or private documents are needed.
  */
-import { PDFDocument, PDFName, PDFNumber, StandardFonts, degrees, rgb, type PDFPage } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFHexString, PDFName, PDFNumber, StandardFonts, degrees, rgb, type PDFPage } from '@cantoo/pdf-lib';
 import { createCanvas } from '@napi-rs/canvas';
 import type { PdfSource } from '../../src/pdf/engines/load';
 
@@ -176,15 +176,15 @@ export async function makeNestedTreePdf(): Promise<Uint8Array> {
   return doc.save({ useObjectStreams: false });
 }
 
-/** A PDF containing an (unsigned-value) digital signature field, as created by signing software. */
-export async function makeSignedFieldPdf(): Promise<Uint8Array> {
+/** A PDF with a digital signature field, as created by signing software: signed, or still empty. */
+export async function makeSignedFieldPdf({ signed = true } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const page = doc.addPage([595, 842]);
   page.drawText('Signed agreement', { x: 50, y: 760, size: 18, font });
   const ctx = doc.context;
-  const sigValue = ctx.register(ctx.obj({ Type: 'Sig', Filter: 'Adobe.PPKLite', SubFilter: 'adbe.pkcs7.detached' }));
-  const widget = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: ctx.obj('Signature1'), Rect: [50, 50, 250, 100], F: 4, P: page.ref, V: sigValue }));
+  const sigValue = ctx.register(ctx.obj({ Type: 'Sig', Filter: 'Adobe.PPKLite', SubFilter: 'adbe.pkcs7.detached', ByteRange: [0, 100, 200, 100], Contents: PDFHexString.of('30'.repeat(50)) }));
+  const widget = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: ctx.obj('Signature1'), Rect: [50, 50, 250, 100], F: 4, P: page.ref, ...(signed ? { V: sigValue } : {}) }));
   page.node.set(PDFName.of('Annots'), ctx.obj([widget]));
   doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ Fields: [widget], SigFlags: 3 }));
   return doc.save();

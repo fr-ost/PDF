@@ -21,7 +21,7 @@ export interface FileEntry {
   /** Held in memory only for this session; never stored. */
   password?: string;
   encrypted?: boolean;
-  /** The PDF contains digital signature fields (editing invalidates them). */
+  /** The PDF has digital signatures (any change makes them invalid). */
   signed?: boolean;
   large: boolean;
   width?: number;
@@ -35,12 +35,10 @@ export interface UseFileListOptions {
   max?: number;
 }
 
-async function hasSignatureFields(doc: { getFieldObjects(): Promise<unknown> }): Promise<boolean> {
+/** Counts only fields that somebody signed, not those a form leaves for its signers. */
+async function hasSignatures(doc: { getSignatures(): Promise<unknown[] | null> }): Promise<boolean> {
   try {
-    const fields = await doc.getFieldObjects();
-    if (!fields) return false;
-    const values = fields instanceof Map ? [...fields.values()] : Object.values(fields as Record<string, unknown>);
-    return values.flat().some((f) => (f as { type?: string } | null)?.type === 'signature');
+    return !!(await doc.getSignatures())?.length;
   } catch {
     return false;
   }
@@ -97,7 +95,7 @@ export function useFileList({ accept, multiple, max }: UseFileListOptions) {
         } catch {
           /* metadata is optional */
         }
-        const signed = await hasSignatureFields(doc);
+        const signed = await hasSignatures(doc);
         update(entry.id, { status: 'ready', pageCount: doc.numPages, encrypted, signed, ...(password ? { password } : {}), error: undefined });
       } catch (err) {
         if (err instanceof PdfToolError && (err.code === 'ENCRYPTED' || err.code === 'WRONG_PASSWORD')) {

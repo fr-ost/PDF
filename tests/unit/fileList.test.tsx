@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
 
 vi.mock('../../src/pdf/renderers/documents', () => ({
-  loadDocument: async () => ({ numPages: 1, getMetadata: async () => ({ info: {} }), getFieldObjects: async () => null }),
+  loadDocument: async () => ({ numPages: 1, getMetadata: async () => ({ info: {} }), getSignatures: async () => null }),
   releaseDocument: () => undefined,
 }));
 

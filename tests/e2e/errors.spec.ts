@@ -2,7 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addFiles, downloadResult, expect, openTool, pdfFile, runPrimary, test, waitForPages } from './fixtures';
-import { makePng, makeTextPdf } from '../helpers/fixtures';
+import { makePng, makeSignedFieldPdf, makeTextPdf } from '../helpers/fixtures';
 import { TOOLS } from '../../src/features/registry';
 
 async function dropFiles(page: import('@playwright/test').Page, selector: string, files: { name: string; type: string; bytes: number[] }[]) {
@@ -185,15 +185,29 @@ test.describe('file handling and errors', () => {
 });
 
 test('warns before modifying a digitally signed PDF', async ({ app }) => {
-  const { makeSignedFieldPdf } = await import('../helpers/fixtures');
   await openTool(app, 'rotate');
   await addFiles(app, [pdfFile('signed.pdf', await makeSignedFieldPdf())]);
   await expect(app.getByTestId('signed-warning')).toBeVisible();
 });
 
-test('does not warn for ordinary PDFs', async ({ app }) => {
-  await openTool(app, 'rotate');
-  await addFiles(app, [pdfFile('plain.pdf', await makeTextPdf({ pages: 1 }))]);
-  await expect(app.getByTestId('page-card')).toHaveCount(1);
-  await expect(app.getByTestId('signed-warning')).toHaveCount(0);
-});
+for (const [what, bytes] of [
+  ['ordinary PDFs', () => makeTextPdf({ pages: 1 })],
+  ['a form that nobody has signed yet', () => makeSignedFieldPdf({ signed: false })],
+] as const) {
+  test(`does not warn for ${what}`, async ({ app }) => {
+    await openTool(app, 'rotate');
+    await addFiles(app, [pdfFile('plain.pdf', await bytes())]);
+    await expect(app.getByTestId('page-card')).toHaveCount(1);
+    await expect(app.getByTestId('signed-warning')).toHaveCount(0);
+  });
+}
+
+for (const tool of ['pdf-to-images', 'ai-chat', 'ai-summary']) {
+  test(`does not warn in ${tool}, which never saves a PDF`, async ({ app }) => {
+    await openTool(app, tool);
+    await addFiles(app, [pdfFile('signed.pdf', await makeSignedFieldPdf())]);
+    // The file has been read, so its signature is known.
+    await expect(tool === 'pdf-to-images' ? app.getByTestId('page-card') : app.getByText(/1 page · \d+ words?/)).toBeVisible();
+    await expect(app.getByTestId('signed-warning')).toHaveCount(0);
+  });
+}
