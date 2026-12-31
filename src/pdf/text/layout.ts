@@ -42,6 +42,10 @@ export interface TextStyle {
   rise: number;
   /** Extra space after every letter. */
   spacing: number;
+  /** Every letter is drawn again, this far away and like in this string. */
+  copies: { ds: number; dt: number; show: TextShow }[];
+  /** The letters are made bold by drawing them twice or with an outline. */
+  heavy: boolean;
   underline?: Decoration;
   strike?: Decoration;
 }
@@ -568,6 +572,11 @@ function describeStyle(show: TextShow, char: TextChar, line: TextLine): TextStyl
   const underline = decoration(char.underline);
   const strike = decoration(char.strike);
   const rise = char.t - line.t;
+  const copies = (char.copies ?? []).map((glyph) => {
+    const [s, t] = line.frame.toLine(glyph.x, glyph.y);
+    return { ds: s - char.s, dt: t - char.t, show: glyph.show };
+  });
+  const isOutlined = state.render === 2 && state.stroke.css === state.fill.css && lineWidthOf(show) < 0.12 * char.size;
   return {
     show,
     font: state.font!.font,
@@ -576,9 +585,17 @@ function describeStyle(show: TextShow, char: TextChar, line: TextLine): TextStyl
     opacity: state.render % 4 === 1 ? state.strokeAlpha : state.fillAlpha,
     rise: Math.abs(rise) > 0.02 * line.size ? rise : 0,
     spacing: state.charSpacing * state.scale * across,
+    copies,
+    heavy: isOutlined || copies.some((copy) => copy.show.state.fill.css === state.fill.css),
     ...(underline && { underline }),
     ...(strike && { strike }),
   };
+}
+
+/** Width of outlines on the page. */
+export function lineWidthOf({ state }: TextShow): number {
+  const { ctm } = state;
+  return state.lineWidth * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2]));
 }
 
 function styleKey(style: TextStyle): string {
@@ -589,6 +606,6 @@ function styleKey(style: TextStyle): string {
   const line = (d: Decoration | undefined): string => (d ? `${round(d.offset)},${round(d.thickness)},${d.css}` : '');
   return [
     style.font.key, ...matrix, round(state.scale), style.fill.ops, state.stroke.ops, state.fillAlpha, state.strokeAlpha, state.render, state.lineWidth, state.blended,
-    Math.round(style.rise * 5), round(style.spacing), line(style.underline), line(style.strike),
+    Math.round(style.rise * 5), round(style.spacing), line(style.underline), line(style.strike), style.copies.map((copy) => copy.show.state.fill.css).join(),
   ].join('|');
 }

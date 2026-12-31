@@ -42,13 +42,19 @@ export interface ClipArea {
 
 /** The stretch between a `q` and its `Q`, or one drawing of a form. */
 export interface Scope {
+  /** The unit that contains the `q` or the drawing instruction. */
   unit: ContentUnit;
   parent: Scope | undefined;
-  /** Clip area and transformation in effect right after the scope ends. */
-  outerClip: ClipArea | undefined;
-  outerCtm: Matrix;
+  /** State right after the scope ends; undefined for the page as a whole. */
+  outer: State | undefined;
   /** The operator that ends the scope; undefined when the file never closes it. */
   end?: ContentOp;
+}
+
+/** The stretch between a `BT` and its `ET`. */
+export interface TextObject {
+  /** The `ET`, and the transformation in effect after it; undefined when the file never closes it. */
+  end?: { op: ContentOp; ctm: Matrix };
 }
 
 export interface MarkedContent {
@@ -133,8 +139,8 @@ export interface TextShow {
   advance: number;
   /** Font size as it appears on the page. */
   size: number;
-  /** Which BT … ET the string is in. */
-  textObject: number;
+  /** The BT … ET the string is in. */
+  textObject: TextObject;
   hidden: HiddenReason | undefined;
 }
 
@@ -192,10 +198,11 @@ export interface PageContent {
   shows: TextShow[];
   images: ImageDraw[];
   rules: Rule[];
-  /** State at the end of the page's own instructions. */
-  rootScope: Scope;
-  /** Whether the page clips its content outside of any q … Q. */
-  rootClipped: boolean;
+  /** What the page leaves unfinished: how many `q` are open at its end, and whether a `BT` is. */
+  openScopes: number;
+  openText: boolean;
+  /** `Q` operators of the page that close nothing. */
+  strayRestores: ContentOp[];
   /** The page has more content than the editor can take in. */
   truncated: boolean;
 }
@@ -204,21 +211,45 @@ const LIMITS = { depth: 16, units: 2_000, glyphs: 400_000, operators: 3_000_000,
 
 /** Opens each font of a document once. */
 export class FontStore {
-  private readonly byRef = new Map<string, Promise<PdfFont>>();
-  private readonly byDict = new WeakMap<PDFDict, Promise<PdfFont>>();
+  private readonly fonts = new Map<string, Promise<PdfFont>>();
+  private readonly inlineKeys = new WeakMap<PDFDict, string>();
 
   constructor(private readonly loadCMap: CMapLoader) {}
 
   get(object: PDFObject | undefined, dict: PDFDict): Promise<PdfFont> {
-    if (object instanceof PDFRef) {
-      const key = `${object.objectNumber}.${object.generationNumber}`;
-      let font = this.byRef.get(key);
-      if (!font) this.byRef.set(key, (font = loadPdfFont(dict, object, this.loadCMap)));
-      return font;
-    }
-    let font = this.byDict.get(dict);
-    if (!font) this.byDict.set(dict, (font = loadPdfFont(dict, undefined, this.loadCMap)));
+    const ref = object instanceof PDFRef ? object : undefined;
+    const key = ref ? `${ref.objectNumber}.${ref.generationNumber}` : this.inlineKey(dict);
+    let font = this.fonts.get(key);
+    if (!font) this.fonts.set(key, (font = loadPdfFont(key, dict, ref, this.loadCMap)));
     return font;
+  }
+
+  /** A font by its key: one that was opened before, or any font object of the document. */
+  async find(key: string, doc: PDFDocument): Promise<PdfFont | undefined> {
+    const known = this.fonts.get(key);
+    const numbers = /^(\d+)\.(\d+)$/.exec(key);
+    if (known || !numbers) return known;
+    const ref = PDFRef.of(Number(numbers[1]), Number(numbers[2]));
+    const dict = doc.context.lookup(ref);
+    return dict instanceof PDFDict && getName(dict, 'Type') === 'Font' ? this.get(ref, dict) : undefined;
+  }
+
+  /** The codes each font is known to draw. */
+  async usedCodes(): Promise<Record<string, number[]>> {
+    const fonts = await Promise.all(this.fonts.values());
+    return Object.fromEntries(fonts.map((font) => [font.key, font.usedCodes]));
+  }
+
+  /** Fonts written directly into the resources are told apart by their content, so the key is the same whenever the file is opened. */
+  private inlineKey(dict: PDFDict): string {
+    let key = this.inlineKeys.get(dict);
+    if (key === undefined) {
+      let hash = 0xcbf29ce484222325n;
+      for (const c of dict.toString()) hash = ((hash ^ BigInt(c.codePointAt(0)!)) * 0x100000001b3n) & 0xffffffffffffffffn;
+      key = `inline-${hash.toString(36)}`;
+      this.inlineKeys.set(dict, key);
+    }
+    return key;
   }
 }
 
@@ -266,18 +297,19 @@ interface Subpath {
 
 class Interpreter {
   readonly root: State;
-  private readonly rootScope: Scope;
   private readonly units: ContentUnit[];
   private readonly shows: TextShow[] = [];
   private readonly images: ImageDraw[] = [];
   private readonly rules: Rule[] = [];
   private readonly covers: { box: Box; order: number }[] = [];
+  private readonly strayRestores: ContentOp[] = [];
   private order = 0;
-  private textObject = 0;
+  private textObject: TextObject = {};
+  private openText = false;
+  private openScopes = 0;
   private glyphCount = 0;
   private operatorCount = 0;
   private truncated = false;
-  private rootClipped = false;
 
   constructor(
     private readonly page: ContentUnit,
@@ -285,16 +317,17 @@ class Interpreter {
     private readonly layers: LayerStates,
   ) {
     this.units = [page];
-    this.rootScope = { unit: page, parent: undefined, outerClip: undefined, outerCtm: [1, 0, 0, 1, 0, 0] };
-    this.root = new State(this.rootScope);
+    this.root = new State({ unit: page, parent: undefined, outer: undefined });
   }
 
   finish(): PageContent {
     for (const item of [...this.shows, ...this.images]) {
       item.hidden ??= this.hiddenReason(item);
     }
-    const { page, units, shows, images, rules, rootScope, rootClipped, truncated } = this;
-    return { page, units, shows: shows.filter((show) => show.glyphs.length > 0), images, rules, rootScope, rootClipped, truncated };
+    const { page, units, images, rules, openScopes, openText, strayRestores, truncated } = this;
+    const shows = this.shows.filter((show) => show.glyphs.length > 0);
+    applyActualText(shows);
+    return { page, units, shows, images, rules, openScopes, openText, strayRestores, truncated };
   }
 
   private hiddenReason(item: TextShow | ImageDraw): HiddenReason | undefined {
@@ -339,7 +372,7 @@ class Interpreter {
       switch (op.op) {
         // Graphics state
         case 'q': {
-          const scope: Scope = { unit, parent: state.scope, outerClip: state.clip, outerCtm: state.ctm };
+          const scope: Scope = { unit, parent: state.scope, outer: state };
           stack.push({ state, scope });
           state = state.clone();
           state.scope = scope;
@@ -347,10 +380,13 @@ class Interpreter {
         }
         case 'Q': {
           const saved = stack.pop();
-          if (!saved) break;
+          if (!saved) {
+            if (depth === 0) this.strayRestores.push(op);
+            break;
+          }
           saved.scope.end = op;
           const { marked } = state; // marked content is not part of the graphics state
-          state = saved.state;
+          state = saved.state.clone();
           state.marked = marked;
           break;
         }
@@ -428,7 +464,6 @@ class Interpreter {
               grow(box, [part.box[2], part.box[3]]);
             }
             state.clip = { box: intersect(state.clip?.box, box) };
-            if (state.scope === this.rootScope) this.rootClipped = true;
           }
           clipPending = false;
           path = [];
@@ -442,10 +477,13 @@ class Interpreter {
         case 'BT':
           state.tm = [1, 0, 0, 1, 0, 0];
           state.tlm = [1, 0, 0, 1, 0, 0];
-          this.textObject++;
+          this.textObject = {};
+          this.openText = true;
           break;
         case 'ET':
-          this.textObject++;
+          if (this.openText) this.textObject.end = { op, ctm: state.ctm };
+          this.textObject = {};
+          this.openText = false;
           break;
         case 'Tc':
           state.charSpacing = num(0);
@@ -526,6 +564,8 @@ class Interpreter {
           break;
       }
     }
+    if (depth === 0) this.openScopes = stack.length;
+    else this.openText = false;
   }
 
   private async fontByName(unit: ContentUnit, fontName: string): Promise<PdfFont | undefined> {
@@ -577,7 +617,7 @@ class Interpreter {
       adjust: [],
       advance: 0,
       // Height of the letters, measured at right angles to the line.
-      size: Math.abs(size * (horizontal[0] * upward[1] - horizontal[1] * upward[0])) / across,
+      size: Math.abs(size * use.font.em * (horizontal[0] * upward[1] - horizontal[1] * upward[0])) / across,
       textObject: this.textObject,
       hidden: state.render === 3 || state.render === 7 ? 'invisible' : undefined,
     };
@@ -588,7 +628,7 @@ class Interpreter {
 
     const place = (glyph: FontGlyph): void => {
       const isWordSpace = glyph.length === 1 && glyph.code === 32;
-      const own = glyph.width * size * horizontalScale;
+      const own = glyph.width * use.font.em * size * horizontalScale;
       const next = position + own + (charSpacing + (isWordSpace ? wordSpacing : 0)) * horizontalScale;
       const direction = vertical ? upward : horizontal;
       // Vertical glyphs hang below their origin, centred on the line.
@@ -706,7 +746,7 @@ class Interpreter {
     };
     this.units.push(form);
     const inner = state.clone();
-    inner.scope = { unit, parent: state.scope, outerClip: state.clip, outerCtm: state.ctm, end: op };
+    inner.scope = { unit, parent: state.scope, outer: state.clone(), end: op };
     const matrix = getNumbers(dict, 'Matrix', 6) as Matrix | undefined;
     if (matrix) inner.ctm = multiplyMatrix(matrix, inner.ctm);
     const bbox = getNumbers(dict, 'BBox', 4) as Box | undefined;
@@ -833,6 +873,26 @@ function showBox(show: TextShow): Box | undefined {
     for (const h of [font.ascent * 0.75, font.descent * 0.5]) grow(box, [x + ux * h * show.size, y + uy * h * show.size]);
   }
   return box;
+}
+
+/** Some files say what a stretch of glyphs reads, which is more reliable than what each glyph stands for. */
+function applyActualText(shows: readonly TextShow[]): void {
+  const parts = new Map<MarkedContent, ShownGlyph[]>();
+  for (const show of shows) {
+    const { marked } = show.state;
+    if (marked?.actualText === undefined) continue;
+    const glyphs = parts.get(marked);
+    if (glyphs) glyphs.push(...show.glyphs);
+    else parts.set(marked, [...show.glyphs]);
+  }
+  for (const [{ actualText }, glyphs] of parts) {
+    const text = [...actualText!.normalize('NFC')];
+    if (/[\u0590-\u08ff]/.test(actualText!)) continue; // drawn in another order than it is read
+    if (text.length === glyphs.length) glyphs.forEach((glyph, i) => (glyph.text = text[i]!));
+    else if (glyphs.length === 1 && text.length > 0 && text.length <= 8) glyphs[0]!.text = text.join('');
+    // A hyphen that is not part of the text only divides a word.
+    else if (glyphs.length === 1 && text.length === 0 && /^[-\u2010]$/.test(glyphs[0]!.text ?? '')) glyphs[0]!.text = '\u00ad';
+  }
 }
 
 /** Text strings are UTF-16BE or UTF-8 with a byte order mark, otherwise PDFDocEncoding. */

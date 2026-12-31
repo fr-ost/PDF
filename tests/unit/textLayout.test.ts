@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PDFContext } from '@cantoo/pdf-lib';
 import { layoutText, type TextBlock } from '@/pdf/text/layout';
-import { helvetica, rawPdf } from '../helpers/rawPdf';
+import { drawnFont, helvetica, rawPdf } from '../helpers/rawPdf';
 import { readContent } from '../helpers/textEngine';
 import { LOREM, textWidth, typeset } from '../helpers/typeset';
 
@@ -25,6 +25,15 @@ describe('lines', () => {
   it('puts words in reading order, whatever order they are drawn in', async () => {
     const blocks = await layout('BT /F1 10 Tf 80 700 Td (world) Tj ET BT /F1 10 Tf 53 700 Td (Hello) Tj ET');
     expect(texts(blocks)).toEqual(['Hello world']);
+  });
+
+  it('measures drawn letters by their height, whatever size the file states', async () => {
+    const words = (x: number, y: number): string => `1 0 0 1 ${x / 0.12} ${y / 0.12} Tm (Hello) Tj 1 0 0 1 ${(x + 26) / 0.12} ${y / 0.12} Tm (big) Tj 1 0 0 1 ${(x + 44) / 0.12} ${y / 0.12} Tm (world) Tj`;
+    for (const [perEm, x, y, size] of [[1000 / 12, 1, 1, 1], [1000, 0.001, 0.001, 1000 / 12], [500, 0.01, 0.01, 1000 / 60], [1000 / 12, 1, -1, 1]] as const) {
+      const blocks = await layout(`q 0.12 0 0 0.12 0 0 cm BT /T ${size} Tf ${words(50, 700)} ${words(50, 688)} ET Q`, { resources: (c) => ({ Font: { T: drawnFont(c, 'Helo bigwrd', perEm, { matrix: [x, 0, 0, y, 0, 0] }) } }) });
+      expect(texts(blocks)).toEqual(['Hello big world', 'Hello big world']);
+      expect(blocks[0]!.styles[0]!.size).toBeCloseTo(10, 0);
+    }
   });
 
   it('does not take wide letter spacing for spaces', async () => {
@@ -54,6 +63,15 @@ describe('lines', () => {
     const blocks = await layout('BT /F1 10 Tf 50 700 Td (Bold) Tj ET BT /F1 10 Tf 50.3 700 Td (Bold) Tj ET');
     expect(texts(blocks)).toEqual(['Bold']);
     expect(blocks[0]!.lines[0]!.chars[0]!.glyphs).toHaveLength(2);
+  });
+
+  it('takes the look of the copy on top when text has a shadow', async () => {
+    const [block] = await layout('BT /F1 10 Tf 0.7 g 50.6 699.4 Td (Shadow) Tj ET BT /F1 10 Tf 0 0 1 rg 50 700 Td (Shadow) Tj ET');
+    const [line] = block!.lines;
+    expect(line!.chars.map((c) => c.text).join('')).toBe('Shadow');
+    expect(line!.chars.map((c) => c.glyphs[0]!.show.state.fill.css)).toEqual(Array(6).fill('#0000ff'));
+    expect(line!.chars.map((c) => c.copies?.length)).toEqual(Array(6).fill(1));
+    expect([line!.s0, line!.t]).toEqual([50, 700]);
   });
 
   it('reads an accent and the letter below it as one character', async () => {

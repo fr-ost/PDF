@@ -19,6 +19,7 @@ import {
   ZAPF_DINGBATS_ENCODING,
 } from './data/encodings';
 import { expandLigatures, glyphNameToText } from './glyphNames';
+import { ContentReader } from './lexer';
 import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, streamBytes } from './pdfObjects';
 import { TrueTypeFont } from './trueType';
 import { Type1Font } from './type1';
@@ -29,7 +30,7 @@ export interface FontGlyph {
   length: number;
   /** Undefined when the file does not say which character the glyph shows. */
   text: string | undefined;
-  /** Advance as a fraction of the font size (along the line; negative-down for vertical fonts). */
+  /** Advance in ems (along the line; negative-down for vertical fonts). */
   width: number;
 }
 
@@ -82,7 +83,12 @@ export class PdfFont {
   readonly symbolic: boolean;
   readonly embedded: boolean;
   readonly vertical: boolean;
-  /** Height above and depth below the baseline, as fractions of the font size (descent is negative). */
+  /**
+   * Size of the letters when the page asks for size 1. Fonts of drawn letters
+   * (Type 3) have units of their own; for all others this is 1.
+   */
+  readonly em: number = 1;
+  /** Height above and depth below the baseline in ems (descent is negative). */
   readonly ascent: number;
   readonly descent: number;
 
@@ -104,6 +110,7 @@ export class PdfFont {
   private reverse: Map<string, number[]> | undefined;
   private longestText = 1;
   private standardMetrics: Font | undefined;
+  private lettersMatch: boolean | undefined;
 
   constructor(init: FontInit) {
     this.key = init.key;
@@ -131,7 +138,6 @@ export class PdfFont {
     const matrix = this.kind === 'type3' ? getNumbers(this.dict, 'FontMatrix', 6) : undefined;
     this.unit = matrix ? Math.abs(matrix[0]!) || Math.abs(matrix[1]!) || 0.001 : 0.001;
     this.defaultWidth = this.readWidths();
-    [this.ascent, this.descent] = this.readVerticalExtent(matrix);
 
     const encoding = lookup(this.dict, 'Encoding');
     const encodingDict = encoding instanceof PDFDict ? encoding : undefined;
@@ -139,6 +145,11 @@ export class PdfFont {
     this.baseEncoding = encodingName ? BASE_ENCODINGS[encodingName] : undefined;
     this.hasEncoding = this.baseEncoding !== undefined || encodingDict !== undefined;
     this.readDifferences(getArray(encodingDict, 'Differences'));
+    if (matrix) {
+      this.em = this.drawnSize(matrix[3]!);
+      for (const [code, width] of this.widths) this.widths.set(code, width / this.em);
+    }
+    [this.ascent, this.descent] = this.readVerticalExtent(matrix);
   }
 
   // --- Reading -----------------------------------------------------------------
@@ -171,7 +182,13 @@ export class PdfFont {
 
   /** Remembers that the document draws this code, which proves that it works. */
   markUsed(code: number): void {
+    if (this.used.has(code)) return;
     this.used.add(code);
+    if (this.kind === 'composite' && !this.toUnicode.has(code)) this.reverse = undefined;
+  }
+
+  get usedCodes(): number[] {
+    return [...this.used];
   }
 
   private textOf(code: number): string | undefined {
@@ -188,7 +205,16 @@ export class PdfFont {
       if (text !== undefined) return text;
     }
     const { trueType } = this.program;
-    return (trueType && trueTypeText(trueType, this.trueTypeGlyph(code))) ?? (glyphName ? numberedGlyphText(glyphName) : undefined);
+    const text = (trueType && trueTypeText(trueType, this.trueTypeGlyph(code))) ?? (glyphName ? numberedGlyphText(glyphName, code) : undefined);
+    return text ?? (this.kind === 'type3' && this.codesAreLetters ? asciiText(code) : undefined);
+  }
+
+  /** Whether the letters of a drawn font are as wide as if their codes meant what they usually do. */
+  private get codesAreLetters(): boolean {
+    this.lettersMatch ??= resemble(
+      [...this.widths].flatMap(([code, width]) => (/^[A-Za-z]$/.test(asciiText(code) ?? '') && width > 0 ? [[width, usualWidth(String.fromCharCode(code))] as const] : [])),
+    );
+    return this.lettersMatch;
   }
 
   private compositeText(code: number): string | undefined {
@@ -271,13 +297,47 @@ export class PdfFont {
     return this.kind === 'type3' ? 0 : (getNumber(this.descriptor, 'MissingWidth') ?? 0) / 1000;
   }
 
+  /** Compares drawn letters with those of ordinary fonts: first their heights, then their widths. */
+  private drawnSize(unit: number): number {
+    const procs = getDict(this.dict, 'CharProcs');
+    const heights = new Map<number, number[]>();
+    let [own, usual, tallest] = [0, 0, 0];
+    for (let code = 0; code < 256; code++) {
+      const glyphName = this.nameOf(code);
+      const drawing = glyphName === undefined ? undefined : getStream(procs, glyphName);
+      if (!drawing) continue;
+      const box = letterBox(streamBytes(drawing));
+      const height = box ? Math.max(Math.abs(box[0]), Math.abs(box[1])) * Math.abs(unit) : 0;
+      tallest = Math.max(tallest, height);
+      const text = this.textOf(code) ?? '';
+      const expected = usualHeight(text);
+      if (!expected) continue;
+      if (height > 0) heights.set(expected, [...(heights.get(expected) ?? []), height / expected]);
+      const width = this.widths.get(code) ?? 0;
+      if (width > 0) {
+        own += width;
+        usual += usualWidth(text);
+      }
+    }
+    const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1]!;
+    const [small, large] = [heights.get(SMALL_LETTER), heights.get(TALL_LETTER)].map((ratios) => ratios && median(ratios));
+    // Some files give every letter the same box.
+    const isMeasured = small !== undefined || large !== undefined;
+    const isPlausible = isMeasured && (small === undefined || large === undefined || Math.abs(small / large - 1) < 0.35);
+    // The weaker the evidence, the further off the stated size must be.
+    const [size, doubt] = isPlausible
+      ? [median([...(heights.get(SMALL_LETTER) ?? []), ...(heights.get(TALL_LETTER) ?? [])]), 1.35]
+      : usual > 0 ? [own / usual, 1.7] : [tallest / TALL_LETTER, 2.5];
+    return Number.isFinite(size) && size > 0 && (size > doubt || size < 1 / doubt) ? size : 1;
+  }
+
   private readVerticalExtent(type3Matrix: number[] | undefined): [number, number] {
     const box = getNumbers(this.kind === 'type3' ? this.dict : this.descriptor, 'FontBBox', 4);
     let ascent = (getNumber(this.descriptor, 'Ascent') ?? 0) / 1000;
     let descent = (getNumber(this.descriptor, 'Descent') ?? 0) / 1000;
     if (type3Matrix && box) {
-      ascent = Math.max(box[1]!, box[3]!) * Math.abs(type3Matrix[3]!);
-      descent = Math.min(box[1]!, box[3]!) * Math.abs(type3Matrix[3]!);
+      ascent = (Math.max(box[1]!, box[3]!) * Math.abs(type3Matrix[3]!)) / this.em;
+      descent = (Math.min(box[1]!, box[3]!) * Math.abs(type3Matrix[3]!)) / this.em;
     }
     if (descent > 0) descent = -descent; // a common mistake
     if (ascent < 0.4 || ascent > 1.4) ascent = box && box[3]! / 1000 >= 0.6 && box[3]! / 1000 <= 1.2 ? box[3]! / 1000 : 0.9;
@@ -372,7 +432,16 @@ export class PdfFont {
     if (this.widthOf(code) <= 0 && !/^\p{M}+$/u.test(text)) return false;
     // A space has no outline, so only its width can vouch for it.
     if (isSpace) return this.kind !== 'type3' && (!this.embedded || this.hasExplicitWidth(code));
-    return this.hasGlyph(code);
+    return this.hasGlyph(code) && this.hasReliableWidth(code, text);
+  }
+
+  /** Files often list only the widths of the letters they use, and all others get the same one. */
+  private hasReliableWidth(code: number, text: string): boolean {
+    if (this.hasExplicitWidth(code) || (this.kind === 'simple' && this.widths.size === 0)) return true;
+    const { trueType } = this.program;
+    if (!trueType) return this.kind === 'composite' && this.widthOf(code) === 1 && /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/.test(text);
+    const glyph = this.kind === 'composite' ? this.glyphIndex(this.cmap?.cid(code) ?? 0) : this.trueTypeGlyph(code);
+    return Math.abs(trueType.advance(glyph) / trueType.unitsPerEm - this.widthOf(code)) < 0.01;
   }
 
   private hasExplicitWidth(code: number): boolean {
@@ -394,6 +463,14 @@ export class PdfFont {
       else {
         const codes = new Set<number>([...this.toUnicode.keys(), ...this.used]);
         if (this.cmap && this.collection) for (const { code } of this.cmap.codes()) codes.add(code);
+        // Letters that only the font program knows, where codes and glyph numbers are the same.
+        const { trueType } = this.program;
+        if (trueType && !this.collection) {
+          for (const cp of trueType.characters()) {
+            const glyph = trueType.glyphForUnicode(cp);
+            if (this.cmap?.cid(glyph) === glyph && this.glyphIndex(glyph) === glyph) codes.add(glyph);
+          }
+        }
         for (const code of [...codes].sort((a, b) => a - b)) add(code);
       }
     }
@@ -408,9 +485,22 @@ export class PdfFont {
     return codes?.find((code) => this.used.has(code)) ?? codes?.find((code) => this.canWrite(code, text));
   }
 
+  /** Every text that one glyph of the font can write, with its width in ems. */
+  writableTexts(limit = 30_000): Map<string, number> {
+    const widths = new Map<string, number>();
+    for (const text of this.codesByText.keys()) {
+      const code = this.codeFor(text);
+      if (code !== undefined) widths.set(text, this.widthOf(code));
+      if (widths.size >= limit) break;
+    }
+    const space = widths.get(' ');
+    if (space !== undefined && !widths.has('\u00a0')) widths.set('\u00a0', space);
+    return widths;
+  }
+
   /** Width of the font's space in ems; undefined when it has none. */
   get spaceWidth(): number | undefined {
-    const code = this.codesByText.get(' ')?.find((c) => this.used.has(c) || this.hasExplicitWidth(c));
+    const code = this.codesByText.get(' ')?.find((c) => this.used.has(c) || this.hasExplicitWidth(c) || (!this.embedded && this.widths.size === 0));
     return code === undefined ? undefined : this.widthOf(code);
   }
 
@@ -446,6 +536,46 @@ function trueTypeText(font: TrueTypeFont, glyph: number): string | undefined {
   return glyphName ? glyphNameToText(glyphName) : undefined;
 }
 
+const asciiText = (code: number): string | undefined => (code >= 0x20 && code < 0x7f ? String.fromCharCode(code) : undefined);
+
+/** Whether two lists of numbers rise and fall together. */
+function resemble(pairs: readonly (readonly [number, number])[]): boolean {
+  if (pairs.length < 5) return false;
+  const mean = (i: 0 | 1): number => pairs.reduce((sum, pair) => sum + pair[i], 0) / pairs.length;
+  const [a, b] = [mean(0), mean(1)];
+  let [both, own, usual] = [0, 0, 0];
+  for (const [x, y] of pairs) {
+    both += (x - a) * (y - b);
+    own += (x - a) ** 2;
+    usual += (y - b) ** 2;
+  }
+  return both / Math.sqrt(own * usual) > 0.75;
+}
+
+/** Heights of letters without and with a stem, in ems. */
+const [SMALL_LETTER, TALL_LETTER] = [0.46, 0.7];
+const usualHeight = (text: string): number => (/^[acemnorsuvwxz]$/.test(text) ? SMALL_LETTER : /^[A-Zbdfhkl0-9]$/.test(text) ? TALL_LETTER : 0);
+
+let helvetica: Font | undefined;
+function usualWidth(letter: string): number {
+  helvetica ??= Font.load(FontNames.Helvetica);
+  return (helvetica.getWidthOfGlyph(WIN_ANSI_ENCODING[letter.charCodeAt(0)] ?? '') ?? 556) / 1000;
+}
+
+/** Lower and upper edge of a drawn letter, if its drawing states them. */
+function letterBox(drawing: Uint8Array | undefined): [number, number] | undefined {
+  if (!drawing) return undefined;
+  const reader = new ContentReader(drawing);
+  for (let i = 0; i < 4; i++) {
+    const op = reader.next();
+    if (!op || op.op === 'd0') return undefined;
+    if (op.op !== 'd1') continue;
+    const [bottom, top] = [op.args[3], op.args[5]];
+    return typeof bottom === 'number' && typeof top === 'number' && bottom !== top ? [bottom, top] : undefined;
+  }
+  return undefined;
+}
+
 function firstDict(array: PDFArray | undefined): PDFDict | undefined {
   const value = array && array.size() > 0 ? array.lookup(0) : undefined;
   return value instanceof PDFDict ? value : undefined;
@@ -465,15 +595,17 @@ function readProgram(data: Uint8Array): Program {
 }
 
 /** Names like "g41", "C65" or "G41" that some producers use for renumbered glyphs. */
-function numberedGlyphText(glyphName: string): string | undefined {
+function numberedGlyphText(glyphName: string, charCode: number): string | undefined {
   let code = 0;
+  // A name that only repeats the code, as TeX writes them: its fonts follow ASCII and mostly Latin-1.
+  if (glyphName.replace(/^[a-z]/i, '') === String(charCode)) return asciiText(charCode) ?? (charCode >= 192 && ![215, 223, 247, 255].includes(charCode) ? String.fromCharCode(charCode) : undefined);
   if (/^G[0-9A-Fa-f]{2}$/.test(glyphName)) code = Number.parseInt(glyphName.slice(1), 16);
   else if (/^g[0-9A-Fa-f]{4}$/.test(glyphName)) code = Number.parseInt(glyphName.slice(1), 16);
   else if (/^[Cc]\d{2,3}$/.test(glyphName)) code = Number(glyphName.slice(1));
   return code >= 0x20 ? String.fromCodePoint(code) : undefined;
 }
 
-export async function loadPdfFont(dict: PDFDict, ref: PDFRef | undefined, load: CMapLoader): Promise<PdfFont> {
+export async function loadPdfFont(key: string, dict: PDFDict, ref: PDFRef | undefined, load: CMapLoader): Promise<PdfFont> {
   const read = async (key: string): Promise<CMap | undefined> => {
     const value = lookup(dict, key);
     const known = asName(value);
@@ -501,7 +633,7 @@ export async function loadPdfFont(dict: PDFDict, ref: PDFRef | undefined, load: 
   const toUnicode = await read('ToUnicode');
   let text: ReadonlyMap<number, string> = toUnicode?.text ?? new Map();
   if (toUnicode?.identity) text = new IdentityText();
-  return new PdfFont({ key: ref ? `${ref.objectNumber}.${ref.generationNumber}` : `inline-${inlineKey(dict)}`, dict, ref, cmap, toUnicode: text, collection });
+  return new PdfFont({ key, dict, ref, cmap, toUnicode: text, collection });
 }
 
 /** /ToUnicode /Identity-H: the code is the character. */
@@ -509,17 +641,6 @@ class IdentityText extends Map<number, string> {
   override get(code: number): string | undefined {
     return code >= 0x20 && code < 0xd800 ? String.fromCharCode(code) : undefined;
   }
-}
-
-const inlineKeys = new WeakMap<PDFDict, number>();
-let nextInlineKey = 1;
-function inlineKey(dict: PDFDict): number {
-  let key = inlineKeys.get(dict);
-  if (key === undefined) {
-    key = nextInlineKey++;
-    inlineKeys.set(dict, key);
-  }
-  return key;
 }
 
 // --- Names -------------------------------------------------------------------------

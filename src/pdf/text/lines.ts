@@ -15,6 +15,8 @@ export interface TextChar {
   text: string;
   /** What draws it, main glyph first; empty for a gap that is not drawn. */
   glyphs: ShownGlyph[];
+  /** Those of the glyphs that draw the whole letter again, for bold or shadowed text. */
+  copies?: ShownGlyph[];
   s: number;
   t: number;
   width: number;
@@ -134,7 +136,6 @@ class Direction {
 
   /** A letter printed again at the same place makes text look bold; both copies are one character. */
   private joinTwin(char: TextChar): boolean {
-    if (isSpace(char)) return false;
     const near = 0.12 * char.size;
     for (let i = -1; i <= 1; i++) {
       for (let k = -1; k <= 1; k++) {
@@ -143,7 +144,14 @@ class Direction {
             other.text === char.text && Math.abs(other.s - char.s) < near && Math.abs(other.t - char.t) < near &&
             Math.abs(other.size - char.size) < near && other.glyphs[0]!.show !== char.glyphs[0]!.show
           ) {
-            other.glyphs.push(...char.glyphs);
+            const [below, above] = [other.glyphs[0]!, char.glyphs[0]!];
+            if (below.show.state.fill.css !== above.show.state.fill.css) {
+              // The copy on top is what one sees, the other one is a shadow.
+              Object.assign(other, { s: char.s, t: char.t, width: char.width, size: char.size, glyphs: [...char.glyphs, ...other.glyphs], copies: [...(other.copies ?? []), below] });
+            } else {
+              other.glyphs.push(...char.glyphs);
+              (other.copies ??= []).push(above);
+            }
             return true;
           }
         }

@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { CMapLoader } from '@/pdf/text/cmap';
 import { loadPdfFont, type PdfFont } from '@/pdf/text/pdfFont';
 import { makeType1, standardFont } from '../helpers/fonts';
-import { latin1, rawPdf, subsetFont } from '../helpers/rawPdf';
+import { drawnFont, latin1, rawPdf, subsetFont } from '../helpers/rawPdf';
 
 const load: CMapLoader = async (name) =>
   new Uint8Array(await readFile(resolve(import.meta.dirname, `../../public/vendor/pdfjs/cmaps/${name}.bcmap`)));
@@ -15,7 +15,7 @@ const load: CMapLoader = async (name) =>
 async function open(build: (context: PDFContext) => Promise<PDFRef> | PDFRef): Promise<PdfFont> {
   const doc = await rawPdf(async (context) => [{ content: '', resources: { Font: { F1: await build(context) } } }]);
   const fonts = doc.getPage(0).node.Resources()!.lookup(PDFName.of('Font'), PDFDict);
-  return loadPdfFont(fonts.lookup(PDFName.of('F1'), PDFDict), fonts.get(PDFName.of('F1')) as PDFRef, load);
+  return loadPdfFont('font', fonts.lookup(PDFName.of('F1'), PDFDict), fonts.get(PDFName.of('F1')) as PDFRef, load);
 }
 
 const text = (font: PdfFont, data: string | Uint8Array) =>
@@ -195,10 +195,25 @@ describe('embedded fonts', () => {
         Encoding: { Type: 'Encoding', Differences: [65, 'A', 'B'] },
       });
     });
-    expect(widths(font, 'A')).toEqual([1.2]);
+    expect(widths(font, 'A')[0]! * font.em).toBeCloseTo(1.2, 6);
     expect(text(font, 'A')).toBe('A');
     expect(font.encode('A')).toHaveLength(1);
     expect(font.encode('B')).toBeUndefined();
+  });
+});
+
+describe('fonts without a word about their letters', () => {
+  const drawn = (letters: string, options: Parameters<typeof drawnFont>[3]): Promise<PdfFont> => open((c) => drawnFont(c, letters, 100, { toUnicode: false, ...options }));
+
+  it('reads glyphs that are named after their code', async () => {
+    for (const name of [(c: string) => `a${c.charCodeAt(0)}`, (c: string) => `${c.charCodeAt(0)}`]) expect(text(await drawn('Teaching', { name }), 'Teach')).toBe('Teach');
+    expect(text(await drawn('Tech\u00e9', { name: (c) => `a${c.charCodeAt(0)}` }), '\u00e9')).toBe('\u00e9');
+  });
+
+  it('takes codes for letters when the widths agree', async () => {
+    expect(text(await drawn('quantile copula', { name: (c) => `X${c.charCodeAt(0) * 7}` }), 'quantile')).toBe('quantile');
+    const other = await drawn('quantile copula', { name: (c) => `X${c.charCodeAt(0) * 7}`, width: (c) => ((c.charCodeAt(0) * 37) % 11) * 10 + 5 });
+    expect(other.decode(Uint8Array.from([113]))[0]!.text).toBeUndefined();
   });
 });
 
@@ -230,5 +245,28 @@ describe('hostile fonts', () => {
     expect(widths(font, '\x00\x05')).toEqual([0.4]);
     font.encode('A');
     expect(performance.now() - start).toBeLessThan(3000);
+  });
+});
+
+describe('what a font can write', () => {
+  it('is known for every letter, with its width', async () => {
+    const font = await open((c) => type1(c, { BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' }));
+    const texts = font.writableTexts();
+    expect([texts.get('A'), texts.get(' '), texts.get('\u00a0'), texts.get('€'), texts.get('Ж')]).toEqual([0.667, 0.278, 0.278, 0.556, undefined]);
+  });
+
+  it('includes letters that only the font program knows', async () => {
+    const font = await open(async (c) => (await subsetFont(c, 'abc', { toUnicode: false, whole: true })).ref);
+    expect(font.writableTexts().get('W')).toBeUndefined(); // no width in the file
+    expect([...'abc'].map((c) => font.writableTexts().get(c))).toEqual([0.556, 0.556, 0.5]);
+    expect(font.encode('cab')?.map((g) => g.code)).toEqual([0x46, 0x44, 0x45]);
+  });
+
+  it('remembers the codes that are found in use', async () => {
+    const font = await open(async (c) => (await subsetFont(c, 'abc')).ref);
+    font.markUsed(0x44);
+    font.markUsed(0x44);
+    font.markUsed(0x46);
+    expect(font.usedCodes).toEqual([0x44, 0x46]);
   });
 });

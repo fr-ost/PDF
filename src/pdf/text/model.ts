@@ -32,8 +32,12 @@ export interface StyleInfo {
   stretch: number;
   /** Horizontal shift per unit of height, for slanted upright fonts. */
   slant: number;
+  /** Bold without a bold font: the letters are drawn thicker. */
+  heavy?: boolean;
   underline?: DecorationInfo;
   strike?: DecorationInfo;
+  /** New styles only: the block's own style that this one was made from. It decides everything that is not listed here. */
+  base?: number;
 }
 
 export interface CharInfo {
@@ -117,4 +121,25 @@ export interface BlockEdit {
   /** New column. */
   left?: number;
   right?: number;
+}
+
+export interface BlockChange {
+  id: string;
+  edit?: BlockEdit;
+  /** Moves the block, in points of the page. */
+  dx?: number;
+  dy?: number;
+  deleted?: boolean;
+}
+
+export interface ImageChange {
+  id: string;
+  /** Where every point of the picture goes on the page. */
+  transform?: [number, number, number, number, number, number];
+  deleted?: boolean;
+}
+
+export interface PageChanges {
+  blocks?: BlockChange[];
+  images?: ImageChange[];
 }

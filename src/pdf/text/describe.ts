@@ -1,15 +1,20 @@
 /** Turns what the engine knows about a page's text into plain data for the editor. */
-import { wordGap, type Decoration, type TextBlock } from './layout';
+import { wordGap, type Decoration, type StyledChar, type TextBlock } from './layout';
 import { isSpace, median } from './lines';
 import type { BlockInfo, CharInfo, DecorationInfo, LineInfo, StyleInfo } from './model';
 
 export function describeBlock(block: TextBlock): BlockInfo {
   const chars: CharInfo[] = [];
-  const lines = block.lines.map((line): LineInfo => {
+  const sources = sourcesOf(block);
+  const lines = block.lines.map((line, i): LineInfo => {
     const from = chars.length;
-    for (const { text, s, width, style, gap } of line.chars) chars.push({ text, s, width, style, ...(gap && { kind: 'gap' as const }) });
-    const last = line.chars.at(-1)!;
-    if (line.end === 'wrap' && !isSpace(last)) chars.push({ text: ' ', s: last.s + last.width, width: 0, style: last.style, kind: 'wrap' });
+    for (const char of sources[i]!) {
+      if (char) chars.push({ text: char.text, s: char.s, width: char.width, style: char.style, ...(char.gap && { kind: 'gap' as const }) });
+      else {
+        const last = line.chars.at(-1)!;
+        chars.push({ text: ' ', s: last.s + last.width, width: 0, style: last.style, kind: 'wrap' });
+      }
+    }
     return { t: line.t, s0: line.s0, s1: line.s1, from, to: chars.length, end: line.end };
   });
   const isSingle = lines.length === 1;
@@ -30,6 +35,10 @@ export function describeBlock(block: TextBlock): BlockInfo {
   };
 }
 
+/** What each character of a described block is on the page, line by line; undefined for the space that a wrapped line stands for. */
+export const sourcesOf = (block: TextBlock): (StyledChar | undefined)[][] =>
+  block.lines.map((line) => (line.end === 'wrap' && !isSpace(line.chars.at(-1)!) ? [...line.chars, undefined] : line.chars));
+
 function describeStyle(style: TextBlock['styles'][number]): StyleInfo {
   const { state, tm } = style.show;
   const { ctm } = state;
@@ -46,6 +55,7 @@ function describeStyle(style: TextBlock['styles'][number]): StyleInfo {
     spacing: style.spacing,
     stretch: (state.scale * across) / height,
     slant: (a * c + b * d) / across / height,
+    ...(style.heavy && { heavy: true }),
     ...(style.underline && { underline: decoration(style.underline) }),
     ...(style.strike && { strike: decoration(style.strike) }),
   };

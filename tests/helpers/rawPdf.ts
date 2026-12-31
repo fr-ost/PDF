@@ -2,6 +2,7 @@
 import { PDFDocument, PDFName, PDFString, type PDFContext, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
 import { TrueTypeFont, subsetTrueType } from '@/pdf/text/trueType';
 import { standardFont } from './fonts';
+import { textWidth } from './typeset';
 
 type Literal = Parameters<PDFContext['obj']>[0];
 
@@ -41,18 +42,19 @@ const hex4 = (n: number): string => n.toString(16).padStart(4, '0').toUpperCase(
 /**
  * Embeds Liberation Sans the way word processors do: a Type 0 font with only
  * the letters of `letters`, two-byte glyph codes and a ToUnicode map.
- * Returns the font and a function that encodes text for it.
+ * `whole` embeds the complete font program. Returns the font and a function
+ * that encodes text for it.
  */
 export async function subsetFont(
   context: PDFContext,
   letters: string,
-  options: { file?: string; name?: string; toUnicode?: boolean; flags?: number } = {},
+  options: { file?: string; name?: string; toUnicode?: boolean; flags?: number; whole?: boolean } = {},
 ): Promise<{ ref: PDFRef; encode: (text: string) => string }> {
   const data = await standardFont(options.file ?? 'LiberationSans-Regular.ttf');
   const font = TrueTypeFont.parse(data)!;
   const glyph = (c: string): number => font.glyphForUnicode(c.codePointAt(0)!);
   const chars = [...new Set(letters)];
-  const file = context.register(context.flateStream(subsetTrueType(data, new Set(chars.map(glyph)))!));
+  const file = context.register(context.flateStream(options.whole ? data : subsetTrueType(data, new Set(chars.map(glyph)))!));
   const name = `ABCDEF+${options.name ?? 'LiberationSans'}`;
   const descriptor = context.register(
     context.obj({
@@ -77,4 +79,35 @@ export async function subsetFont(
     } as Literal) as PDFObject,
   );
   return { ref, encode: (text) => `<${[...text].map((c) => hex4(glyph(c))).join('')}>` };
+}
+
+/**
+ * A font of drawn letters, the way TeX and scanners write them: `perEm` units
+ * of its own make up the height of an ordinary font. Letters are plain boxes.
+ */
+export function drawnFont(
+  context: PDFContext,
+  letters: string,
+  perEm: number,
+  options: { matrix?: number[]; name?: (letter: string) => string; toUnicode?: boolean; width?: (letter: string) => number } = {},
+): PDFRef {
+  const chars = [...new Set(letters)].sort();
+  const names = new Map(chars.map((c) => [c, options.name?.(c) ?? `letter${c.charCodeAt(0)}`]));
+  const width = options.width ?? ((c: string): number => textWidth(c, perEm));
+  const procs = chars.map((c) => {
+    const [bottom, top] = [/[gjpqy]/.test(c) ? -0.21 : 0, /[acegmnopqrsuvwxyz]/.test(c) ? 0.45 : /[a-zA-Z0-9]/.test(c) ? 0.7 : 0.1].map((v) => v * perEm) as [number, number];
+    const right = width(c) * 0.9;
+    const drawing = c === ' ' ? `${width(c)} 0 d0` : `${width(c)} 0 0 ${bottom} ${right} ${top} d1 0 ${bottom} ${right} ${top - bottom} re f`;
+    return [names.get(c)!, context.register(context.flateStream(latin1(drawing)))] as const;
+  });
+  const [first, last] = [chars[0]!.charCodeAt(0), chars.at(-1)!.charCodeAt(0)];
+  const map = `1 begincodespacerange <00> <FF> endcodespacerange ${chars.length} beginbfchar ${chars.map((c) => `<${c.charCodeAt(0).toString(16).padStart(2, '0')}> <${hex4(c.charCodeAt(0))}>`).join(' ')} endbfchar`;
+  return context.register(
+    context.obj({
+      Type: 'Font', Subtype: 'Type3', FontBBox: [0, 0, 0, 0], FontMatrix: options.matrix ?? [1, 0, 0, 1, 0, 0], CharProcs: Object.fromEntries(procs),
+      Encoding: { Type: 'Encoding', Differences: chars.flatMap((c) => [c.charCodeAt(0), names.get(c)!]) }, FirstChar: first, LastChar: last,
+      Widths: Array.from({ length: last - first + 1 }, (_, i) => (names.has(String.fromCharCode(first + i)) ? width(String.fromCharCode(first + i)) : 0)),
+      ...(options.toUnicode === false ? {} : { ToUnicode: context.register(context.flateStream(latin1(map))) }),
+    } as Literal) as PDFObject,
+  );
 }

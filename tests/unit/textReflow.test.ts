@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { describeBlock } from '@/pdf/text/describe';
 import { layoutText } from '@/pdf/text/layout';
-import type { BlockEdit, BlockInfo, EditedChar } from '@/pdf/text/model';
+import type { BlockEdit, BlockInfo } from '@/pdf/text/model';
 import { reflow, type Placement } from '@/pdf/text/reflow';
+import { original, plain, replace } from '../helpers/editing';
 import { helvetica, rawPdf } from '../helpers/rawPdf';
 import { readContent } from '../helpers/textEngine';
 import { LOREM, textWidth, typeset, type TypesetOptions } from '../helpers/typeset';
@@ -19,17 +20,6 @@ const paragraph = async (text: string, options: Partial<TypesetOptions> = {}): P
   return { block: await blockOf(set.content), lines: set.lines };
 };
 
-/** The block's text as it is, ready to be changed. */
-const original = (block: BlockInfo): BlockEdit => ({ chars: block.chars.map(({ text, style }, from) => ({ text, style, from })), styles: block.styles });
-const plain = (chars: readonly { text: string }[]): string => chars.map((c) => c.text).join('');
-
-/** Replaces the first occurrence of `find`; the new letters have the style of the first replaced one. */
-function replace(edit: BlockEdit, find: string, text: string): BlockEdit {
-  const at = plain(edit.chars).indexOf(find);
-  if (at < 0) throw new Error(`"${find}" not found in "${plain(edit.chars)}"`);
-  const { style } = edit.chars[Math.min(at, edit.chars.length - 1)]!;
-  return { ...edit, chars: [...edit.chars.slice(0, at), ...[...text].map((c): EditedChar => ({ text: c, style })), ...edit.chars.slice(at + find.length)] };
-}
 const run = (block: BlockInfo, edit: BlockEdit): Placement => reflow(block, edit, measure, PAGE);
 const rows = (edit: BlockEdit, placement: Placement): string[] => placement.lines.map((line) => plain(edit.chars.slice(line.from, line.to)).replace(/\u00ad$/, '-').trimEnd());
 const rowsOf = (edit: BlockEdit, block: BlockInfo): string[] => rows(edit, run(block, edit));

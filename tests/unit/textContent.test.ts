@@ -89,8 +89,25 @@ describe('graphics state', () => {
     const scope = shows[0]!.state.scope;
     expect(source.slice(scope.end!.start, scope.end!.end)).toBe('Q');
     expect(scope.end!.start).toBe(source.indexOf('Q'));
-    expect(scope.outerClip?.box).toEqual([10, 10, 210, 60]);
-    expect(scope.parent!.outerClip).toBeUndefined();
+    expect(scope.outer!.clip?.box).toEqual([10, 10, 210, 60]);
+    expect(scope.parent!.outer!.clip).toBeUndefined();
+  });
+
+  it('knows the state after a scope, whatever the page changes later', async () => {
+    const { shows, page } = await read('0.5 g 2 0 0 2 0 0 cm q 1 0 0 rg BT /F1 9 Tf (a) Tj ET Q 0 1 0 rg 3 0 0 3 0 0 cm BT /F1 9 Tf (b) Tj ET');
+    const { outer } = shows[0]!.state.scope;
+    expect([outer!.fill.css, outer!.ctm, outer!.font]).toEqual(['#808080', [2, 0, 0, 2, 0, 0], undefined]);
+    expect(shows[1]!.state.scope).toEqual({ unit: page, parent: undefined, outer: undefined });
+  });
+
+  it('knows where text objects end and what a page leaves unfinished', async () => {
+    const source = '1 0 0 rg Q q BT /F1 9 Tf (a) Tj (b) Tj ET q 2 0 0 2 0 0 cm BT (c) Tj';
+    const content = await read(source);
+    const [a, b, c] = content.shows;
+    expect(a!.textObject).toBe(b!.textObject);
+    expect(source.slice(a!.textObject.end!.op.start, a!.textObject.end!.op.end)).toBe('ET');
+    expect(c!.textObject.end).toBeUndefined();
+    expect([content.openScopes, content.openText, content.strayRestores.map((op) => op.start)]).toEqual([2, true, [9]]);
   });
 });
 
@@ -146,6 +163,24 @@ describe('forms, images and marked content', () => {
       ['Span', 9, undefined],
     ]);
     expect(shows[0]!.state.marked!.parent!.mcid).toBe(7);
+  });
+
+  it('reads glyphs the way the file says they read', async () => {
+    const span = (text: string, glyphs: string): string => `/Span <</ActualText ${text}>> BDC (${glyphs}) Tj EMC`;
+    const { shows } = await read(`BT /F1 9 Tf ${span('(co)', 'xy')} ${span('<FEFF00660066>', 'z')} ${span('()', '-')} ${span('(longer text)', 'as is')} ET`);
+    expect(shows.map(textOf)).toEqual(['co', 'ff', '\u00ad', 'as is']);
+  });
+
+  it('names fonts without an object number after their content', async () => {
+    const font = (base: string) => ({ Type: 'Font', Subtype: 'Type1', BaseFont: base, Encoding: 'WinAnsiEncoding' });
+    const doc = await rawPdf(() => [
+      { content: 'BT /F1 9 Tf (a) Tj /F2 9 Tf (b) Tj ET', resources: { Font: { F1: font('Helvetica'), F2: font('Courier') } } },
+      { content: 'BT /X 9 Tf (c) Tj ET', resources: { Font: { X: font('Courier') } } },
+    ]);
+    const keys = (content: Awaited<ReturnType<typeof readContent>>) => content.shows.map((show) => show.state.font!.font.key);
+    const [first, second] = [keys(await readContent(doc, 0)), keys(await readContent(doc, 1))];
+    expect(second[0]).toBe(first[1]);
+    expect(first[0]).not.toBe(first[1]);
   });
 
   it('leaves out layers that are switched off', async () => {
