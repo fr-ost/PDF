@@ -1,0 +1,308 @@
+/** The bar below the tools: everything about what is selected or about the chosen tool. */
+import { useMemo, type ReactNode } from 'react';
+import {
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRight, Bold, BringToFront, CalendarDays, Check, Circle, CircleSmall, Copy, Highlighter, ImageUp, Info, Italic,
+  Minus, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
+} from 'lucide-react';
+import { linkTarget, type EditorObject } from '../../pdf/engines/annotations';
+import { BUNDLED_FACES, bundledFace } from '../../pdf/text/bundled';
+import type { Align } from '../../pdf/text/model';
+import { isMac } from '../../app/shell/CommandPalette';
+import { cn } from '../../utils/cn';
+import { BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, OpacityButton, Separator, SizeField, WidthButton } from './controls';
+import type { Item, ToolId } from './editor';
+import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
+import { useDocument, useEditorState } from './hooks';
+import { withColor, withSize } from './looks';
+import type { Session } from './session';
+import { runsOf } from './shownText';
+import { toggleFace, toggleLine } from './textCommands';
+
+const MOD = isMac ? '⌘' : 'Ctrl+';
+
+const ALIGNMENTS: { value: Align; label: string; icon: LucideIcon }[] = [
+  { value: 'left', label: 'Align left', icon: AlignLeft },
+  { value: 'center', label: 'Centre', icon: AlignCenter },
+  { value: 'right', label: 'Align right', icon: AlignRight },
+  { value: 'justify', label: 'Justify', icon: AlignJustify },
+];
+
+function Note({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warning' }) {
+  const Icon = tone === 'info' ? Info : TriangleAlert;
+  return (
+    <p className={cn('flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[12.5px]', tone === 'info' ? 'text-fg-muted' : 'text-warning')}>
+      <Icon size={14} aria-hidden className="shrink-0" />
+      {children}
+    </p>
+  );
+}
+
+const same = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
+
+function TextControls({ session: { document, editor }, item }: { session: Session; item: Item }) {
+  const looks = editor.looks();
+  const fonts = editor.fonts();
+  const isTypable = editor.isTypable(item);
+  const shown = editor.shown(item)!;
+  const page = document.page(item.page);
+
+  const families = useMemo(() => {
+    const own = familiesOf(fonts.onPage).map((family, i) => ({ value: `page ${i}`, label: family.name, family }));
+    const included = familiesOf(BUNDLED_FACES.flatMap(({ id }) => fonts.book.get(id) ?? [])).map((family, i) => ({ value: `included ${i}`, label: `${family.name} (like ${bundledFace(family.faces[0]!.id)!.like})`, family }));
+    return { own, included, all: [...own, ...included] };
+  }, [fonts]);
+  const chosen = same(looks.map(({ font }) => families.all.find(({ family }) => family.faces.some(({ id }) => id === font))?.value)) ?? '';
+  const pageColors = useMemo(() => [...new Set(page?.text.blocks.flatMap(({ styles }) => styles.map(({ color }) => color.toLowerCase())))].slice(0, 7), [page]);
+  const size = same(looks.map((look) => Math.round(look.size * 10) / 10));
+
+  // Letters that the font of the document does not have come from another one.
+  const standIn = useMemo(() => runsOf(shown).find((run) => run.font !== undefined && run.font !== run.style.font), [shown]);
+  const familyOf = (id: string | undefined): string | undefined => (id === undefined ? undefined : fonts.book.get(id)?.family);
+
+  return (
+    <>
+      <FontSelect
+        value={chosen}
+        isDisabled={!isTypable}
+        groups={[{ label: 'On this page', options: families.own }, { label: 'Included with Unique PDF', options: families.included }].filter(({ options }) => options.length > 0)}
+        onChange={(value) => {
+          const family = families.all.find((entry) => entry.value === value)?.family;
+          const sample = editor.sample();
+          if (family) editor.format((style) => withFamily(style, fonts, sample, family));
+        }}
+      />
+      <SizeField value={size} onChange={(next) => editor.format((style) => withSize(style, next))} />
+      <Separator />
+      <BarButton icon={Bold} label="Bold" shortcut={`${MOD}B`} isOn={looks.every((look) => isBold(look, fonts))} disabled={!isTypable} onClick={() => toggleFace(editor, 'bold')} />
+      <BarButton icon={Italic} label="Italic" shortcut={`${MOD}I`} isOn={looks.every((look) => isItalic(look, fonts))} disabled={!isTypable} onClick={() => toggleFace(editor, 'italic')} />
+      <BarButton icon={Underline} label="Underline" shortcut={`${MOD}U`} isOn={looks.every((look) => look.underline !== undefined)} onClick={() => toggleLine(editor, 'underline')} />
+      <BarButton icon={Strikethrough} label="Strikethrough" isOn={looks.every((look) => look.strike !== undefined)} onClick={() => toggleLine(editor, 'strike')} />
+      <ColorButton label="Text colour" value={same(looks.map(({ color }) => color))} own={pageColors} glyph={<span className="text-[13px] font-semibold leading-none">A</span>} onChange={(color) => color && editor.format((style) => withColor(style, color))} />
+      <Separator />
+      {ALIGNMENTS.map(({ value, label, icon }) => (
+        <BarButton key={value} icon={icon} label={label} isOn={shown.align === value} disabled={!isTypable} onClick={() => editor.setAlign(value)} />
+      ))}
+      <Separator />
+      <OpacityButton value={editor.opacity()} onChange={(value) => editor.setOpacity(value)} />
+      {!isTypable ? (
+        <Hint icon={Info} label="Can’t be retyped">
+          Right-to-left and vertical text can be moved, recoloured, resized or deleted, but its letters can’t be changed here.
+        </Hint>
+      ) : standIn ? (
+        <Hint icon={Info} label={`Some letters in ${familyOf(standIn.font)}`}>
+          This PDF contains only the letters of {familyOf(standIn.style.font)} that it needed so far. The missing ones are written in {familyOf(standIn.font)}, the closest font that comes with Unique PDF.
+        </Hint>
+      ) : null}
+    </>
+  );
+}
+
+function ObjectControls({ object, session: { editor } }: { object: Exclude<EditorObject, { type: 'text' }>; session: Session }) {
+  const opacity = <OpacityButton value={object.opacity} onChange={(value) => editor.setOpacity(value)} />;
+  switch (object.type) {
+    case 'rect':
+    case 'ellipse':
+      return (
+        <>
+          <ColorButton label="Outline" value={object.stroke} isOptional onChange={(stroke) => editor.change({ stroke })} />
+          <ColorButton label="Fill" value={object.fill} isOptional onChange={(fill) => editor.change({ fill })} />
+          <WidthButton value={object.strokeWidth} onChange={(strokeWidth) => editor.change({ strokeWidth })} />
+          {opacity}
+        </>
+      );
+    case 'draw':
+    case 'line':
+    case 'arrow':
+      return (
+        <>
+          <ColorButton label="Colour" value={object.color} onChange={(color) => color && editor.change({ color })} />
+          <WidthButton value={object.width} onChange={(width) => editor.change({ width })} />
+          {opacity}
+        </>
+      );
+    case 'whiteout':
+      return (
+        <>
+          <ColorButton label="Colour" value={object.color} onChange={(color) => color && editor.change({ color })} />
+          <WhiteoutNote />
+        </>
+      );
+    case 'link': {
+      const isWrong = object.url.trim() !== '' && !linkTarget(object.url);
+      return (
+        <>
+          <label className="flex shrink-0 items-center gap-2 pl-1.5 text-[13px] font-medium">
+            Opens
+            <input
+              type="text"
+              inputMode="url"
+              data-link-address
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="example.com or name@example.com"
+              value={object.url}
+              aria-invalid={isWrong || undefined}
+              onChange={(event) => editor.change({ url: event.target.value })}
+              className="h-8 w-72 rounded-lg border border-line-strong/80 bg-surface px-2.5 text-[13px] font-normal outline-none placeholder:text-fg-subtle focus:border-primary aria-[invalid=true]:border-danger dark:bg-surface-2/60"
+            />
+          </label>
+          {isWrong ? <Note tone="warning">This is not a web or email address.</Note> : null}
+        </>
+      );
+    }
+    case 'image':
+      return opacity;
+    default:
+      return (
+        <>
+          <ColorButton label="Colour" value={object.color} colors={object.type === 'highlight' && !object.line ? HIGHLIGHTS : undefined} onChange={(color) => color && editor.change({ color })} />
+          {opacity}
+        </>
+      );
+  }
+}
+
+const WhiteoutNote = () => <Note>Covers what is below it, but does not remove it. For secrets, use Redact PDF.</Note>;
+
+const MARKUPS = [
+  { value: 'highlight', label: 'Highlight', icon: Highlighter, shortcut: 'H' },
+  { value: 'underline', label: 'Underline', icon: Underline, shortcut: 'U' },
+  { value: 'strike', label: 'Strikethrough', icon: Strikethrough },
+] as const;
+const SHAPES = [
+  { value: 'rect', label: 'Rectangle', icon: Square, shortcut: 'R' },
+  { value: 'ellipse', label: 'Ellipse', icon: Circle, shortcut: 'E' },
+  { value: 'line', label: 'Line', icon: Minus, shortcut: 'L' },
+  { value: 'arrow', label: 'Arrow', icon: ArrowRight, shortcut: 'A' },
+] as const;
+const MARKS = [
+  { value: 'check', label: 'Check', icon: Check, shortcut: 'M' },
+  { value: 'cross', label: 'Cross', icon: X },
+  { value: 'dot', label: 'Dot', icon: CircleSmall },
+] as const;
+
+const kindIn = <T extends { value: ToolId }>(kinds: readonly T[], tool: ToolId): T['value'] | undefined => kinds.find(({ value }) => value === tool)?.value;
+
+function ToolControls({ session: { document, editor }, tool, page, onDate }: { session: Session; tool: ToolId; page: number; onDate: () => void }) {
+  const { defaults } = useEditorState(editor);
+  const pick = (value: ToolId): void => editor.setTool(value);
+  const markup = kindIn(MARKUPS, tool);
+  if (markup) {
+    const { color, opacity } = defaults[markup];
+    return (
+      <>
+        <Choices label="Kind of marking" value={markup} onChange={pick} options={MARKUPS} />
+        <ColorButton label="Colour" value={color} colors={markup === 'highlight' ? HIGHLIGHTS : undefined} onChange={(next) => next && editor.setDefaults(markup, { color: next })} />
+        <OpacityButton value={opacity} onChange={(next) => editor.setDefaults(markup, { opacity: next })} />
+        <Note>Drag over text, or click a word.</Note>
+      </>
+    );
+  }
+  const shape = kindIn(SHAPES, tool);
+  if (shape) {
+    const isLine = shape === 'line' || shape === 'arrow';
+    return (
+      <>
+        <Choices label="Kind of shape" value={shape} onChange={pick} options={SHAPES} />
+        {isLine ? (
+          <>
+            <ColorButton label="Colour" value={defaults.line.color} onChange={(color) => color && editor.setDefaults('line', { color })} />
+            <WidthButton value={defaults.line.width} onChange={(width) => editor.setDefaults('line', { width })} />
+          </>
+        ) : (
+          <>
+            <ColorButton label="Outline" value={defaults.shape.stroke} isOptional onChange={(stroke) => editor.setDefaults('shape', { stroke })} />
+            <ColorButton label="Fill" value={defaults.shape.fill} isOptional onChange={(fill) => editor.setDefaults('shape', { fill })} />
+            <WidthButton value={defaults.shape.strokeWidth} onChange={(strokeWidth) => editor.setDefaults('shape', { strokeWidth })} />
+          </>
+        )}
+        <Note>Drag on the page. Hold Shift for {isLine ? 'straight lines' : 'equal sides'}.</Note>
+      </>
+    );
+  }
+  const mark = kindIn(MARKS, tool);
+  if (mark) {
+    return (
+      <>
+        <Choices label="Kind of mark" value={mark} onChange={pick} options={MARKS} />
+        <ColorButton label="Colour" value={defaults.mark.color} onChange={(color) => color && editor.setDefaults('mark', { color })} />
+        <Separator />
+        <BarButton icon={CalendarDays} label="Add today's date" onClick={onDate} data-testid="add-date">
+          Today’s date
+        </BarButton>
+        <Note>Click where the mark should go.</Note>
+      </>
+    );
+  }
+  switch (tool) {
+    case 'text':
+      return <Note>Click where the new text should start, or drag a box for it.</Note>;
+    case 'draw':
+      return (
+        <>
+          <ColorButton label="Colour" value={defaults.draw.color} onChange={(color) => color && editor.setDefaults('draw', { color })} />
+          <WidthButton value={defaults.draw.width} onChange={(width) => editor.setDefaults('draw', { width })} />
+          <OpacityButton value={defaults.draw.opacity} onChange={(opacity) => editor.setDefaults('draw', { opacity })} />
+          <Note>Draw on the page.</Note>
+        </>
+      );
+    case 'whiteout':
+      return (
+        <>
+          <Note>Drag over what should be covered.</Note>
+          <WhiteoutNote />
+        </>
+      );
+    case 'link':
+      return <Note>Drag over what people should click to open a link.</Note>;
+    default: {
+      const model = document.page(page);
+      if (model?.isUnreadable) return <Note tone="warning">What is on this page can’t be changed. You can still add to it.</Note>;
+      if (model?.text.isScan) return <Note tone="warning">This page is a scan, so its text is part of a picture. Cover it with Whiteout and write over it.</Note>;
+      return <Note>Click text to change it, or a picture to move or replace it.</Note>;
+    }
+  }
+}
+
+export function ContextBar({ session, page, onReplace, onDate }: { session: Session; /** The page that someone is looking at. */ page: number; onReplace: () => void; onDate: () => void }) {
+  const { editor, document } = session;
+  const { selected, tool } = useEditorState(editor);
+  useDocument(document);
+  const object = selected && editor.object(selected);
+  const isText = selected && editor.shown(selected) !== undefined;
+  const isPicture = selected && editor.picture(selected) !== undefined;
+  const isThere = isText || isPicture || object;
+  const isDraft = object?.type === 'text' && object.chars.length === 0;
+  return (
+    <div role="toolbar" aria-label={isThere ? 'Selection' : 'Tool settings'} className="flex h-11 shrink-0 items-center border-b border-line bg-surface-2/50" data-testid="context-bar">
+      <div className="scroll-fade-x flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto px-3">
+        {isText ? (
+          <TextControls session={session} item={selected} />
+        ) : isPicture ? (
+          <>
+            <BarButton icon={ImageUp} label="Replace picture" onClick={onReplace} data-testid="replace-picture">
+              Replace
+            </BarButton>
+            <OpacityButton value={editor.opacity()} onChange={(value) => editor.setOpacity(value)} />
+          </>
+        ) : object && object.type !== 'text' ? (
+          <ObjectControls object={object} session={session} />
+        ) : (
+          <ToolControls session={session} tool={tool} page={page} onDate={onDate} />
+        )}
+      </div>
+      {isThere ? (
+        <span className="flex shrink-0 items-center gap-0.5 pr-3">
+          <Separator />
+          {object && !isDraft ? (
+            <>
+              <BarButton icon={Copy} label="Duplicate" shortcut={`${MOD}D`} onClick={() => editor.duplicate()} />
+              <BarButton icon={BringToFront} label="Bring to front" onClick={() => editor.toFront()} />
+            </>
+          ) : null}
+          <BarButton icon={Trash2} label="Delete" isDanger onClick={() => editor.remove()} data-testid="delete-selection" />
+        </span>
+      ) : null}
+    </div>
+  );
+}

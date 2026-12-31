@@ -6,6 +6,13 @@ import { AnnotationMode, type PDFPageProxy } from './pdfjs';
 export const MAX_CANVAS_SIDE = 16384;
 export const MAX_CANVAS_PIXELS = 100_000_000;
 
+/**
+ * How far a page is shifted, in pixels. Chrome puts the lines of a text on whole pixels, and many
+ * lines are exactly between two of them. Rounding errors would then move them up or down, differently
+ * each time a page is drawn. This is far too little to be seen, but more than those errors.
+ */
+export const NUDGE = 0.01;
+
 export interface RenderedCanvas {
   canvas: HTMLCanvasElement;
   scale: number;
@@ -30,7 +37,7 @@ export async function renderPageToCanvas(
   scale: number,
   options: { canvas?: HTMLCanvasElement; background?: string; signal?: AbortSignal; extraRotation?: number } = {},
 ): Promise<RenderedCanvas> {
-  const viewport = page.getViewport({ scale, rotation: (page.rotate + (options.extraRotation ?? 0)) % 360 });
+  const viewport = page.getViewport({ scale, rotation: (page.rotate + (options.extraRotation ?? 0)) % 360, offsetX: NUDGE, offsetY: NUDGE });
   const canvas = options.canvas ?? document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(viewport.width));
   canvas.height = Math.max(1, Math.floor(viewport.height));

@@ -5,6 +5,8 @@
  * Positions are in points along the line (`s`) and at right angles to it (`t`),
  * see `Frame` in lines.ts. For upright text that is x and y of the page.
  */
+import type { Matrix } from '../matrix';
+
 export type Align = 'left' | 'center' | 'right' | 'justify';
 /** How a line ends: it wrapped at a space, it wrapped inside a word, or it ends there on purpose. */
 export type LineEnd = 'wrap' | 'hyphen' | 'break';
@@ -15,6 +17,9 @@ export interface DecorationInfo {
   thickness: number;
   color: string;
 }
+
+/** Thickness of the outline that makes letters bold, in ems. */
+export const HEAVY_OUTLINE = 0.03;
 
 export interface StyleInfo {
   /** Identifier of a font, see FontInfo. */
@@ -125,6 +130,15 @@ export interface BlockEdit {
   right?: number;
 }
 
+/** Text that was not in the document before. All of its fonts are bundled ones. */
+export interface AddedText {
+  chars: EditedChar[];
+  styles: StyleInfo[];
+  align: Align;
+  /** Lines wrap here. Without it, they only end where someone pressed Enter. */
+  width?: number;
+}
+
 export interface BlockChange {
   id: string;
   edit?: BlockEdit;
@@ -133,8 +147,6 @@ export interface BlockChange {
   dy?: number;
   deleted?: boolean;
 }
-
-type Matrix = [number, number, number, number, number, number];
 
 /** A picture that is already on the page. */
 export interface ImageInfo {

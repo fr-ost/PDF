@@ -1,0 +1,702 @@
+/**
+ * The editor without its looks: what is selected, what is being typed, and what
+ * every command does to the document. It knows nothing about the screen; the
+ * components show its state and pass on what someone does.
+ */
+import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
+import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
+import { bundledFace, faceId } from '../../pdf/text/bundled';
+import type { FontBook, PageFonts } from '../../pdf/text/metrics';
+import type { Align, BlockChange, BlockInfo, ImageChange, ImageInfo, StyleInfo } from '../../pdf/text/model';
+import { isEqual } from '../../utils/isEqual';
+import { EMPTY_EDITS, withBlock, withImage, withObject, withoutObject, type Edits } from './edits';
+import { findAll, type FindOptions } from './findText';
+import { emptyHistory, record, redo, undo, type History } from './history';
+import type { Look } from './looks';
+import { DEFAULTS, areaAround, backInReach, kindOf, moveObject, newId, objectBounds, resizeObject, type Defaults, type Handle } from './objects';
+import { cornersOf, fitPicture, moveMatrix, scaleMatrix } from './pictures';
+import { originalText, showAdded, showBlock, type PageModel, type ShownText } from './shownText';
+import type { Position } from './textLayout';
+import { lengthOf, plainText, replaceText, restyle, sizeOf, styleForTyping, styleWith, stylesIn, typeInto, type StyledText } from './typing';
+
+/** Something on a page: a text or a picture of the document, or an added object. */
+export interface Item {
+  page: number;
+  kind: 'block' | 'image' | 'object';
+  id: string;
+}
+
+export type ToolId = 'edit' | 'text' | 'draw' | 'highlight' | 'underline' | 'strike' | 'rect' | 'ellipse' | 'line' | 'arrow' | 'whiteout' | 'check' | 'cross' | 'dot' | 'link';
+
+/** Tools for things that are usually needed more than once. */
+const LASTING: ReadonlySet<ToolId> = new Set(['draw', 'highlight', 'underline', 'strike', 'whiteout', 'check', 'cross', 'dot']);
+
+export interface Typing {
+  /** Where the selection began. The caret is its other end. */
+  anchor: number;
+  caret: Position;
+  /** Distance along the line that the caret keeps while it goes up and down. */
+  goal?: number;
+  /** A look that was chosen for what is typed next. */
+  next?: { text: StyledText; style: number };
+}
+
+export interface EditorState {
+  edits: Edits;
+  canUndo: boolean;
+  canRedo: boolean;
+  tool: ToolId;
+  selected?: Item;
+  /** Set while someone types in the selected text. */
+  typing?: Typing;
+  /** An added text that is still, or again, without letters. */
+  draft?: TextObject;
+  /** Whether something is being moved or resized. */
+  isDragging: boolean;
+  /** Letters that were just typed and that no font has. */
+  missing: readonly string[];
+  defaults: Defaults;
+}
+
+export interface EditorDocument {
+  readonly pageCount: number;
+  /** What is known about a page. Undefined while it is still being read. */
+  page(index: number): PageModel | undefined;
+  readonly book: FontBook;
+}
+
+export interface Match {
+  item: Item;
+  from: number;
+  to: number;
+}
+
+export type CaretMove = 'up' | 'down' | 'lineStart' | 'lineEnd' | 'start' | 'end';
+/** The sides of a text's column, or the corner of a picture, see `cornersOf`. */
+export type Grip = Handle | 'left' | 'right' | 0 | 1 | 2 | 3;
+/** What can be changed about added objects. */
+export type ObjectLook = Partial<{ stroke: string | null; fill: string | null; strokeWidth: number; color: string; width: number; url: string }>;
+
+const FIRST_FONT = 'arimo-regular';
+const FIRST_SIZE = 12;
+/** Distance between an object and its copy, in points. */
+const COPY_SHIFT = 12;
+
+/** Removes the traces of calculations with fractions. */
+const tidy = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+
+const rangeOf = ({ anchor, caret: { offset } }: Typing): [number, number] => [Math.min(anchor, offset), Math.max(anchor, offset)];
+const itemOf = ({ page, id }: EditorObject): Item => ({ page, kind: 'object', id });
+
+export class Editor {
+  state: EditorState = { edits: EMPTY_EDITS, canUndo: false, canRedo: false, tool: 'edit', isDragging: false, missing: [], defaults: DEFAULTS };
+
+  private history: History<Edits> = emptyHistory(EMPTY_EDITS);
+  /** Counts what separates steps for undo, such as moving the caret. */
+  private step = 0;
+  private readonly listeners = new Set<() => void>();
+  /** Added text is written with the fonts of the extension only. */
+  private readonly ownFonts: PageFonts;
+  private readonly shownBlocks = new Map<string, { change: BlockChange | undefined; shown: ShownText }>();
+  private readonly shownObjects = new WeakMap<TextObject, ShownText>();
+
+  constructor(
+    readonly document: EditorDocument,
+    private readonly now: () => number = () => performance.now(),
+  ) {
+    this.ownFonts = document.book.page([]);
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  private update(patch: Partial<EditorState>): void {
+    const next = { ...this.state, ...patch };
+    if (isEqual(next, this.state)) return;
+    this.state = next;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Records a change. Changes with the same key belong to one step. */
+  private commit(edits: Edits, key?: string, patch: Partial<EditorState> = {}, now = this.now()): void {
+    this.history = record(this.history, edits, key, now);
+    const { past, present, future } = this.history;
+    this.update({ edits: present, canUndo: past.length > 0, canRedo: future.length > 0, ...patch });
+  }
+
+  // --- What is there ----------------------------------------------------------------
+
+  private blockOf({ page, kind, id }: Item): BlockInfo | undefined {
+    return kind === 'block' ? this.document.page(page)?.text.blocks.find((block) => block.id === id) : undefined;
+  }
+
+  private imageOf({ page, kind, id }: Item): ImageInfo | undefined {
+    return kind === 'image' ? this.document.page(page)?.text.images.find((image) => image.id === id) : undefined;
+  }
+
+  /** The added object that an item stands for. */
+  object({ kind, id }: Item): EditorObject | undefined {
+    if (kind !== 'object') return undefined;
+    const { edits, draft } = this.state;
+    return edits.objects.find((object) => object.id === id) ?? (draft?.id === id ? draft : undefined);
+  }
+
+  /** What was changed of a text of the document. */
+  private changeOf({ page, id }: Item): BlockChange | undefined {
+    return this.state.edits.pages[page]?.blocks[id];
+  }
+
+  /** A picture of the document as it is now. Undefined if it is gone. */
+  picture(item: Item): (ImageInfo & { change?: ImageChange }) | undefined {
+    const info = this.imageOf(item);
+    const change = this.state.edits.pages[item.page]?.images[item.id];
+    if (!info || change?.deleted) return undefined;
+    return { ...info, opacity: change?.opacity ?? info.opacity, change };
+  }
+
+  private textOf(item: Item): StyledText | undefined {
+    const object = this.object(item);
+    if (object) return object.type === 'text' ? object : undefined;
+    const block = this.blockOf(item);
+    const change = this.changeOf(item);
+    return block && !change?.deleted ? (change?.edit ?? originalText(block)) : undefined;
+  }
+
+  /** How a text looks and where it is. Undefined for everything else. */
+  shown(item: Item): ShownText | undefined {
+    const object = this.object(item);
+    if (object) return object.type === 'text' ? this.shownObject(object) : undefined;
+    const page = this.document.page(item.page);
+    const block = this.blockOf(item);
+    const change = this.changeOf(item);
+    if (!page || !block || change?.deleted) return undefined;
+    const key = `${item.page} ${item.id}`;
+    const known = this.shownBlocks.get(key);
+    if (known && known.change === change) return known.shown;
+    const shown = showBlock(page, block, change);
+    this.shownBlocks.set(key, { change, shown });
+    return shown;
+  }
+
+  private shownObject(object: TextObject): ShownText {
+    let shown = this.shownObjects.get(object);
+    if (!shown) this.shownObjects.set(object, (shown = showAdded(object, this.ownFonts)));
+    return shown;
+  }
+
+  private readonly sizeOfText = (object: TextObject): { width: number; height: number } => {
+    const { column, layout } = this.shownObject(object);
+    return { width: column.s1 - column.s0, height: layout.frame.top - layout.frame.bottom };
+  };
+
+  /** Everything on a page that can be selected: what the document has, then what was added. */
+  items(page: number): Item[] {
+    const model = this.document.page(page);
+    const own: Item[] = model ? [...model.text.images.map(({ id }): Item => ({ page, kind: 'image', id })), ...model.text.blocks.map(({ id }): Item => ({ page, kind: 'block', id }))] : [];
+    return [...own.filter((item) => this.exists(item)), ...this.state.edits.objects.filter((object) => object.page === page).map(itemOf)];
+  }
+
+  private exists(item: Item): boolean {
+    if (item.kind === 'object') return this.object(item) !== undefined;
+    return item.kind === 'image' ? this.picture(item) !== undefined : this.textOf(item) !== undefined;
+  }
+
+  /** Whether the letters of a text are known, so that it can be typed in. */
+  isTypable(item: Item): boolean {
+    return this.object(item)?.type === 'text' || !!this.blockOf(item)?.editable;
+  }
+
+  /** The area of an item on the displayed page. */
+  bounds(item: Item): Area | undefined {
+    const object = this.object(item);
+    if (object) return objectBounds(object, this.sizeOfText);
+    const shown = this.shown(item);
+    const picture = this.picture(item);
+    const toView = this.document.page(item.page)?.toView;
+    let corners: [number, number][] = [];
+    if (shown) {
+      const { s0, s1, top, bottom } = shown.layout.frame;
+      corners = [[s0, bottom], [s1, bottom], [s1, top], [s0, top]].map(([s, t]) => applyMatrix(shown.matrix, s!, t!));
+    } else if (picture && toView) corners = cornersOf(picture, toView, picture.change?.matrix);
+    return corners.length ? areaAround(corners.map(([x]) => x), corners.map(([, y]) => y)) : undefined;
+  }
+
+  // --- Selecting --------------------------------------------------------------------
+
+  /** Goes to an item, or to none. */
+  private go(selected: Item | undefined, typing?: Typing, patch: Partial<EditorState> = {}): void {
+    this.step++;
+    const { draft } = this.state;
+    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, missing: [], ...patch });
+  }
+
+  setTool(tool: ToolId): void {
+    this.go(undefined, undefined, { tool });
+  }
+
+  select(item: Item | undefined): void {
+    this.go(item);
+  }
+
+  /** Goes to the next (1) or previous (-1) item of a page, from top to bottom. Returns false behind the last one. */
+  selectNext(page: number, direction: 1 | -1): boolean {
+    const { selected, typing } = this.state;
+    const placed = this.items(page).map((item) => ({ item, area: this.bounds(item)! }));
+    const items = placed.sort((a, b) => a.area.y - b.area.y || a.area.x - b.area.x).map(({ item }) => item);
+    const at = selected?.page === page ? items.findIndex((item) => isEqual(item, selected)) : -1;
+    const next = items[at < 0 ? (direction > 0 ? 0 : items.length - 1) : at + direction];
+    if (next && typing) this.startTyping(next, { offset: this.shown(next)?.layout.length ?? 0 });
+    else this.select(next);
+    return next !== undefined;
+  }
+
+  /** Leaves the text, then the selection, then the tool. */
+  escape(): void {
+    const { selected, typing, draft } = this.state;
+    if (typing && selected && draft?.id !== selected.id) this.go(selected);
+    else if (selected) this.go(undefined);
+    else this.setTool('edit');
+  }
+
+  /** Puts the caret into a text, or selects the text if its letters are unknown. */
+  startTyping(item: Item, caret: Position, anchor = caret.offset): void {
+    this.go(item, this.isTypable(item) ? { anchor, caret } : undefined);
+  }
+
+  setCaret(anchor: number, caret: Position, goal?: number): void {
+    const { selected, typing } = this.state;
+    if (!typing || (isEqual(typing.caret, caret) && typing.anchor === anchor && typing.goal === goal)) return;
+    this.go(selected, { anchor, caret, ...(goal !== undefined && { goal }) });
+  }
+
+  moveCaret(move: CaretMove, isExtending: boolean): void {
+    const { selected, typing } = this.state;
+    const layout = selected && this.shown(selected)?.layout;
+    if (!typing || !layout) return;
+    const { caret } = typing;
+    let goal: number | undefined;
+    let next: Position;
+    if (move === 'up' || move === 'down') {
+      goal = typing.goal ?? layout.caret(caret).s;
+      next = layout.vertical(caret, move === 'up' ? -1 : 1, goal);
+    } else if (move === 'lineStart' || move === 'lineEnd') next = layout.lineEdge(caret, move === 'lineStart' ? 'start' : 'end');
+    else next = { offset: move === 'start' ? 0 : layout.length };
+    this.setCaret(isExtending ? typing.anchor : next.offset, next, goal);
+  }
+
+  // --- Typing -----------------------------------------------------------------------
+
+  /** Takes over what the text field contains: its text, and where the caret is. */
+  type(next: string, caret: number): void {
+    const { selected, typing } = this.state;
+    const current = selected && this.textOf(selected);
+    if (!typing || !current) return;
+    const result = typeInto(typing.next?.text ?? current, next, caret, typing.next?.style);
+    const missing = new Set<string>();
+    let position = 0;
+    let dropped = 0;
+    const chars = result.text.chars.filter((char) => {
+      const start = position;
+      position += sizeOf(char);
+      if (char.from !== undefined || this.canWrite(selected, result.text.styles[char.style]!, char.text)) return true;
+      missing.add(char.text);
+      if (start < result.caret) dropped += sizeOf(char);
+      return false;
+    });
+    const offset = result.caret - dropped;
+    const text = isEqual(chars, current.chars) ? current : { ...result.text, chars };
+    this.commitText(selected, text, `typing-${this.step}`, { typing: { anchor: offset, caret: { offset }, ...(text === current && { next: typing.next }) }, missing: [...missing] });
+  }
+
+  private canWrite(item: Item, { font }: StyleInfo, text: string): boolean {
+    if (!text.trim() || sizeOf({ text, style: 0 }) === 0) return true;
+    const fonts = item.kind === 'object' ? this.ownFonts : this.document.page(item.page)!.fonts;
+    return fonts.writer(font, text) !== undefined;
+  }
+
+  private commitText(item: Item, text: StyledText, key: string, patch: Partial<EditorState> = {}): void {
+    const { edits } = this.state;
+    const object = this.object(item) as TextObject | undefined;
+    if (object) {
+      const next = { ...object, chars: text.chars, styles: text.styles };
+      if (text.chars.length) this.commit(withObject(edits, next), key, { draft: undefined, ...patch });
+      else this.commit(withoutObject(edits, item.id), key, { draft: next, ...patch });
+      return;
+    }
+    const { align, left, right } = this.changeOf(item)?.edit ?? {};
+    this.commit(withBlock(edits, item.page, this.blockOf(item)!, { edit: { chars: text.chars, styles: text.styles, align, left, right }, deleted: undefined }), key, patch);
+  }
+
+  /** Begins a new text where someone clicked, or in the box that they drew. */
+  placeText(page: number, x: number, y: number, width?: number): void {
+    const model = this.document.page(page);
+    if (!model) return;
+    const draft: TextObject = { id: newId(), page, type: 'text', x, y, opacity: 1, align: 'left', chars: [], styles: [this.styleOfNewText(model)], ...(width !== undefined && { width }) };
+    // A click is where the middle of the line should be.
+    if (width === undefined) draft.y -= this.sizeOfText(draft).height / 2;
+    this.go(undefined, undefined, { tool: 'edit' });
+    this.update({ selected: itemOf(draft), typing: { anchor: 0, caret: { offset: 0 } }, draft });
+  }
+
+  /** Adds a finished text, such as a date. */
+  addText(page: number, x: number, y: number, text: string): void {
+    this.placeText(page, x, y);
+    this.type(text, text.length);
+  }
+
+  /** New text looks like most of the text on the page, unless something else was chosen. */
+  private styleOfNewText({ text: { blocks }, fonts }: PageModel): StyleInfo {
+    const used = new Map<string, { style: StyleInfo; count: number }>();
+    for (const { chars, styles } of blocks) {
+      for (const char of chars) {
+        const style = styles[char.style]!;
+        const key = `${style.font} ${style.size} ${style.color}`;
+        const entry = used.get(key);
+        if (entry) entry.count++;
+        else used.set(key, { style, count: 1 });
+      }
+    }
+    const usual = [...used.values()].reduce<{ style: StyleInfo; count: number } | undefined>((best, next) => (best && best.count >= next.count ? best : next), undefined)?.style;
+    const substitute = usual && fonts.book.get(usual.font)?.substitute;
+    const font = substitute && bundledFace(substitute) ? faceId(substitute.replace(/-[a-z]+$/, ''), false, false) : FIRST_FONT;
+    return {
+      font, size: usual ? Math.round(usual.size * 10) / 10 : FIRST_SIZE, color: usual?.color ?? '#000000', opacity: 1, rise: 0, spacing: 0, stretch: 1, slant: 0,
+      ...this.state.defaults.text,
+    };
+  }
+
+  // --- Looks ------------------------------------------------------------------------
+
+  /** The looks of the selected letters, of the whole selected text, or of what is typed next. */
+  looks(): StyleInfo[] {
+    const { selected, typing } = this.state;
+    const text = selected && this.textOf(selected);
+    if (!text) return [];
+    if (typing?.next) return [typing.next.text.styles[typing.next.style]!];
+    const [from, to] = typing ? rangeOf(typing) : [0, lengthOf(text.chars)];
+    return stylesIn(text, from, to).map((style) => text.styles[style]!);
+  }
+
+  /** The letters that a look is for, to find a font that has them. */
+  sample(): string {
+    const { selected, typing } = this.state;
+    const text = selected && this.textOf(selected);
+    if (!text) return '';
+    const all = plainText(text.chars);
+    const [from, to] = typing ? rangeOf(typing) : [0, 0];
+    return from === to ? all : all.slice(from, to);
+  }
+
+  /** The fonts that the selected text can use. */
+  fonts(): PageFonts {
+    const { selected } = this.state;
+    return (selected?.kind === 'block' && this.document.page(selected.page)?.fonts) || this.ownFonts;
+  }
+
+  format(look: (style: StyleInfo) => Look): void {
+    const { selected, typing } = this.state;
+    const text = selected && this.textOf(selected);
+    if (!text) return;
+    const [from, to] = typing ? rangeOf(typing) : [0, lengthOf(text.chars)];
+    const key = `format-${this.step}`;
+    if (text.chars.length === 0) {
+      const [first, ...others] = text.styles as [StyleInfo, ...StyleInfo[]];
+      this.commitText(selected, { chars: [], styles: [{ ...first, ...look(first) }, ...others] }, key);
+    } else if (typing && from === to) {
+      const next = typing.next ?? { text, style: styleForTyping(text, from) };
+      this.update({ typing: { ...typing, next: styleWith(next.text, next.style, look) } });
+    } else this.commitText(selected, restyle(text, from, to, look), key);
+    if (selected.kind === 'object') this.rememberText();
+  }
+
+  /** The next new text looks like this one. */
+  private rememberText(): void {
+    const [look] = this.looks();
+    if (look) this.update({ defaults: { ...this.state.defaults, text: { font: look.font, size: look.size, color: look.color } } });
+  }
+
+  setAlign(align: Align): void {
+    const { selected, edits } = this.state;
+    const text = selected && this.textOf(selected);
+    if (!text) return;
+    const object = this.object(selected) as TextObject | undefined;
+    if (object) {
+      if (object.chars.length) this.commit(withObject(edits, { ...object, align }));
+      else this.update({ draft: { ...object, align } });
+      return;
+    }
+    const { left, right } = this.changeOf(selected)?.edit ?? {};
+    this.commit(withBlock(edits, selected.page, this.blockOf(selected)!, { edit: { chars: text.chars, styles: text.styles, align, left, right } }));
+  }
+
+  /** Changes the selected object. The next one of its kind looks the same. */
+  change(look: ObjectLook): void {
+    const { selected, edits, defaults } = this.state;
+    const object = selected && this.object(selected);
+    if (!object) return;
+    const own = Object.fromEntries(Object.entries(look).filter(([key]) => key in object));
+    const kind = kindOf(object);
+    this.commit(withObject(edits, { ...object, ...own } as EditorObject), `change-${Object.keys(own).join()}-${this.step}`, kind && { defaults: { ...defaults, [kind]: { ...defaults[kind], ...own } } });
+  }
+
+  setDefaults<K extends keyof Defaults>(kind: K, look: Partial<Defaults[K]>): void {
+    const { defaults } = this.state;
+    this.update({ defaults: { ...defaults, [kind]: { ...defaults[kind], ...look } } });
+  }
+
+  /** Opacity of what is selected. */
+  opacity(): number {
+    const { selected } = this.state;
+    if (!selected) return 1;
+    return this.object(selected)?.opacity ?? this.picture(selected)?.opacity ?? this.looks()[0]?.opacity ?? 1;
+  }
+
+  setOpacity(opacity: number): void {
+    const { selected, edits, defaults } = this.state;
+    if (!selected) return;
+    const key = `opacity-${this.step}`;
+    const object = this.object(selected);
+    const image = this.imageOf(selected);
+    if (object) {
+      const kind = kindOf(object);
+      this.commit(withObject(edits, { ...object, opacity }), key, kind && { defaults: { ...defaults, [kind]: { ...defaults[kind], opacity } } });
+    } else if (image) this.commit(withImage(edits, selected.page, selected.id, { opacity: opacity === image.opacity ? undefined : opacity }), key);
+    else {
+      const text = this.textOf(selected);
+      if (text) this.commitText(selected, restyle(text, 0, lengthOf(text.chars), () => ({ opacity })), key);
+    }
+  }
+
+  // --- Moving and resizing ----------------------------------------------------------
+
+  /** Moves an item by a distance on the displayed page, counted from where it is now. */
+  private mover(item: Item): (dx: number, dy: number) => Edits {
+    const { edits } = this.state;
+    const page = this.document.page(item.page);
+    const bounds = this.bounds(item);
+    if (!page || !bounds) return () => edits;
+    const { toView, width, height } = page;
+    const object = this.object(item);
+    const block = this.blockOf(item);
+    const change = this.changeOf(item);
+    const image = this.picture(item);
+    const back = invertMatrix(toView) ?? [1, 0, 0, 1, 0, 0];
+    return (x, y) => {
+      const [correctionX, correctionY] = backInReach({ ...bounds, x: bounds.x + x, y: bounds.y + y }, width, height);
+      const [dx, dy] = [x + correctionX, y + correctionY];
+      if (object) return withObject(edits, moveObject(object, dx, dy));
+      if (image) return this.placePicture(edits, item, image, moveMatrix(image.change?.matrix ?? image.matrix, toView, dx, dy));
+      const [ax, ay] = [back[0] * dx + back[2] * dy, back[1] * dx + back[3] * dy];
+      return withBlock(edits, item.page, block!, { dx: tidy((change?.dx ?? 0) + ax), dy: tidy((change?.dy ?? 0) + ay) });
+    };
+  }
+
+  private placePicture(edits: Edits, { page, id }: Item, { matrix: original }: ImageInfo, next: Matrix): Edits {
+    const matrix = next.map(tidy) as Matrix;
+    return withImage(edits, page, id, { matrix: matrix.every((v, i) => Math.abs(v - original[i]!) < 1e-5) ? undefined : matrix });
+  }
+
+  /** Runs a gesture: everything until `drop` is one step. */
+  private gesture<T extends unknown[]>(item: Item, change: (...to: T) => Edits): (...to: T) => void {
+    if (!isEqual(this.state.selected, item)) this.select(item);
+    const key = `gesture-${++this.step}`;
+    return (...to) => this.commit(change(...to), key, { isDragging: true }, 0);
+  }
+
+  drag(item: Item): (dx: number, dy: number) => void {
+    return this.gesture(item, this.mover(item));
+  }
+
+  resize(item: Item, grip: Grip): (x: number, y: number) => void {
+    return this.gesture(item, this.resizer(item, grip));
+  }
+
+  drop(): void {
+    this.step++;
+    this.update({ isDragging: false });
+  }
+
+  nudge(dx: number, dy: number): void {
+    const { selected } = this.state;
+    if (selected) this.commit(this.mover(selected)(dx, dy), `nudge-${this.step}`);
+  }
+
+  private resizer(item: Item, grip: Grip): (x: number, y: number) => Edits {
+    const { edits } = this.state;
+    const object = this.object(item);
+    if (grip === 'left' || grip === 'right') return this.columnResizer(item, grip);
+    if (typeof grip === 'number') {
+      const image = this.picture(item);
+      const toView = this.document.page(item.page)?.toView;
+      if (!image || !toView) return () => edits;
+      const matrix = image.change?.matrix ?? image.matrix;
+      const corners = cornersOf(image, toView, matrix);
+      return (x, y) => this.placePicture(edits, item, image, scaleMatrix(matrix, toView, corners[(grip + 2) % 4]!, corners[grip]!, [x, y]));
+    }
+    return (x, y) => (object ? withObject(edits, resizeObject(object, grip, x, y)) : edits);
+  }
+
+  /** Makes the column of a text wider or narrower. */
+  private columnResizer(item: Item, side: 'left' | 'right'): (x: number, y: number) => Edits {
+    const { edits } = this.state;
+    const shown = this.shown(item);
+    const back = shown && invertMatrix(shown.matrix);
+    if (!back) return () => edits;
+    const { text, align, column: { s0, s1 } } = shown;
+    const least = 2 * Math.max(...text.styles.map(({ size }) => size));
+    return (x, y) => {
+      const [s] = applyMatrix(back, x, y);
+      const [left, right] = side === 'left' ? [Math.min(s, s1 - least), s1] : [s0, Math.max(s, s0 + least)];
+      const object = this.object(item);
+      if (object?.type === 'text') return withObject(edits, { ...object, x: tidy(shown.matrix[4] + left), width: tidy(right - left) });
+      return withBlock(edits, item.page, this.blockOf(item)!, { edit: { chars: text.chars, styles: text.styles, align, left: tidy(left), right: tidy(right) } });
+    };
+  }
+
+  // --- Objects ----------------------------------------------------------------------
+
+  add(object: EditorObject): void {
+    this.step++;
+    const isLasting = LASTING.has(this.state.tool);
+    this.commit(withObject(this.state.edits, object), undefined, { typing: undefined, draft: undefined, ...(isLasting ? { selected: undefined } : { selected: itemOf(object), tool: 'edit' }) });
+  }
+
+  duplicate(): void {
+    const { selected } = this.state;
+    const object = selected && this.object(selected);
+    if (!object) return;
+    const copy = { ...moveObject(object, COPY_SHIFT, COPY_SHIFT), id: newId() };
+    this.commit(withObject(this.state.edits, copy));
+    this.select(itemOf(copy));
+  }
+
+  toFront(): void {
+    const { selected, edits } = this.state;
+    const object = selected && this.object(selected);
+    if (object) this.commit(withObject(withoutObject(edits, object.id), object));
+  }
+
+  remove(): void {
+    const { selected, edits } = this.state;
+    if (!selected) return;
+    const { page, id } = selected;
+    const block = this.blockOf(selected);
+    let next = withoutObject(edits, id);
+    if (block) next = withBlock(edits, page, block, { edit: undefined, dx: undefined, dy: undefined, deleted: true });
+    else if (this.imageOf(selected)) next = withImage(edits, page, id, { matrix: undefined, replacement: undefined, opacity: undefined, deleted: true });
+    this.commit(next, undefined, { selected: undefined, typing: undefined, draft: undefined });
+  }
+
+  /** Puts another picture where the selected picture of the document is. */
+  replacePicture(picture: string, size: { width: number; height: number }): void {
+    const { selected, edits } = this.state;
+    const image = selected && this.imageOf(selected);
+    const toView = selected && this.document.page(selected.page)?.toView;
+    if (image && toView) this.commit(withImage(edits, selected.page, selected.id, { replacement: { picture, fit: fitPicture(image, size, toView).map(tidy) as Matrix } }));
+  }
+
+  // --- Undo -------------------------------------------------------------------------
+
+  undo(): void {
+    this.travel(undo(this.history));
+  }
+
+  redo(): void {
+    this.travel(redo(this.history));
+  }
+
+  /** Goes to another state of the document, and to the place where it differs. */
+  private travel(history: History<Edits>): void {
+    const { edits: before, selected, typing } = this.state;
+    if (history.present === before) return;
+    const oldTexts = new Map<Item, StyledText | undefined>();
+    const changed = changedItems(before, history.present);
+    for (const item of changed) oldTexts.set(item, this.textOf(item));
+    this.history = history;
+    const { past, present, future } = history;
+    this.step++;
+    this.state = { ...this.state, edits: present, canUndo: past.length > 0, canRedo: future.length > 0, draft: undefined, missing: [] };
+    let next = changed.length === 1 ? changed[0] : selected;
+    if (next && !this.exists(next)) next = undefined;
+    const text = next && this.textOf(next);
+    const old = next && oldTexts.get(next);
+    const caret = typing && text && old && this.isTypable(next!) ? { offset: endOfChange(old, text) } : undefined;
+    this.state = { ...this.state, selected: next, typing: caret && { anchor: caret.offset, caret } };
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  // --- Find and replace -------------------------------------------------------------
+
+  /** Finds text in all pages that have been read, in the document's text and in added text. */
+  find(query: string, options: FindOptions): Match[] {
+    const matches: Match[] = [];
+    for (let page = 0; page < this.document.pageCount; page++) {
+      for (const item of this.items(page)) {
+        const text = this.textOf(item);
+        if (text) for (const [from, to] of findAll(plainText(text.chars), query, options)) matches.push({ item, from, to });
+      }
+    }
+    return matches;
+  }
+
+  showMatch({ item, from, to }: Match): void {
+    this.startTyping(item, { offset: to }, from);
+  }
+
+  /** Replaces what was found, in one step. Returns how often; nothing changes if a font lacks a letter. */
+  replaceMatches(matches: readonly Match[], replacement: string): number {
+    const texts = new Map<string, { item: Item; text: StyledText }>();
+    const missing = new Set<string>();
+    let count = 0;
+    // From the back, so that the places of the others stay the same.
+    for (const { item, from, to } of matches.toSorted((a, b) => b.from - a.from)) {
+      const key = `${item.page} ${item.kind} ${item.id}`;
+      const text = texts.get(key)?.text ?? this.textOf(item);
+      if (!text || !this.isTypable(item)) continue;
+      const next = replaceText(text, from, to, replacement);
+      const known = new Set(text.chars);
+      for (const char of next.chars) if (!known.has(char) && !this.canWrite(item, next.styles[char.style]!, char.text)) missing.add(char.text);
+      texts.set(key, { item, text: next });
+      count++;
+    }
+    if (missing.size) {
+      this.update({ missing: [...missing] });
+      return 0;
+    }
+    const { edits } = this.state;
+    let result = edits;
+    for (const { item, text } of texts.values()) {
+      const object = this.object(item);
+      const { align, left, right } = this.changeOf(item)?.edit ?? {};
+      if (object) result = text.chars.length ? withObject(result, { ...object, ...text } as TextObject) : withoutObject(result, item.id);
+      else result = withBlock(result, item.page, this.blockOf(item)!, { edit: { ...text, align, left, right } });
+    }
+    this.commit(result, undefined, { selected: undefined, typing: undefined, draft: undefined, missing: [] });
+    return count;
+  }
+}
+
+/** The items that differ between two states of the document. */
+function changedItems(before: Edits, after: Edits): Item[] {
+  const items: Item[] = [];
+  const old = new Map(before.objects.map((object) => [object.id, object]));
+  const now = new Map(after.objects.map((object) => [object.id, object]));
+  for (const object of new Map([...old, ...now]).values()) if (old.get(object.id) !== now.get(object.id)) items.push(itemOf(object));
+  for (const page of new Set([...Object.keys(before.pages), ...Object.keys(after.pages)].map(Number))) {
+    for (const [kind, part] of [['block', 'blocks'], ['image', 'images']] as const) {
+      const [a, b] = [before.pages[page]?.[part] ?? {}, after.pages[page]?.[part] ?? {}];
+      for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[id] !== b[id]) items.push({ page, kind, id });
+    }
+  }
+  return items;
+}
+
+/** Where the part ends that was changed. */
+function endOfChange(old: StyledText, text: StyledText): number {
+  let tail = 0;
+  const [a, b] = [old.chars, text.chars];
+  while (tail < Math.min(a.length, b.length) && isEqual(a[a.length - 1 - tail], b[b.length - 1 - tail])) tail++;
+  return lengthOf(b.slice(0, b.length - tail));
+}

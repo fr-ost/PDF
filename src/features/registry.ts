@@ -64,7 +64,7 @@ function tool(def: Omit<ToolDefinition, 'component' | 'preload'>, load: () => Pr
 export const CATEGORY_INFO: Record<Category, { title: string; description: string }> = {
   organize: { title: 'Organize PDF', description: 'Merge, split and rearrange documents and pages.' },
   convert: { title: 'Convert PDF', description: 'Compress PDFs and convert between PDFs and images.' },
-  edit: { title: 'Edit PDF', description: 'Add text, drawings, signatures, watermarks and page numbers.' },
+  edit: { title: 'Edit PDF', description: 'Change text and pictures, sign, and add watermarks or page numbers.' },
   security: { title: 'Security', description: 'Protect, unlock, redact and clean up documents.' },
   ai: { title: 'Unique AI', description: 'Chat with your PDFs and get instant summaries with Unique AI.' },
 };
@@ -80,7 +80,7 @@ export const TOOLS: ToolDefinition[] = [
   tool({ id: 'compress', name: 'Compress PDF', description: 'Reduce file size by optimising images and removing unused data.', category: 'convert', icon: Minimize2, accepts: 'pdf', multiple: false, keywords: ['reduce', 'shrink', 'optimize', 'smaller'] }, () => import('./compress/CompressTool')),
   tool({ id: 'images-to-pdf', name: 'Images to PDF', description: 'Turn JPG, PNG, WebP and other images into a PDF.', category: 'convert', icon: ImagePlus, accepts: 'image', multiple: true, keywords: ['jpg to pdf', 'png to pdf', 'photo', 'scan'] }, () => import('./image-to-pdf/ImageToPdfTool')),
   tool({ id: 'pdf-to-images', name: 'PDF to images', description: 'Export pages as high-quality PNG or JPEG images.', category: 'convert', icon: FileImage, accepts: 'pdf', multiple: false, keywords: ['pdf to jpg', 'pdf to png', 'export'] }, () => import('./pdf-to-image/PdfToImageTool')),
-  tool({ id: 'edit', name: 'Edit PDF', description: 'Add text, drawings, shapes, highlights and images on top of pages.', category: 'edit', icon: PenLine, accepts: 'pdf', multiple: false, keywords: ['annotate', 'write', 'draw', 'markup'] }, () => import('./editor/EditorTool')),
+  tool({ id: 'edit', name: 'Edit PDF', description: 'Change the text and pictures of a PDF, and add your own.', category: 'edit', icon: PenLine, accepts: 'pdf', multiple: false, keywords: ['change text', 'annotate', 'write', 'draw', 'markup', 'highlight', 'whiteout', 'link', 'find and replace'] }, () => import('./editor/EditorTool')),
   tool({ id: 'sign', name: 'Sign PDF', description: 'Draw your signature and place it anywhere on the document.', category: 'edit', icon: Signature, accepts: 'pdf', multiple: false, keywords: ['signature', 'e-sign', 'initials'] }, () => import('./editor/SignTool')),
   tool({ id: 'watermark', name: 'Watermark', description: 'Stamp text or an image across pages with full control over style.', category: 'edit', icon: Droplet, accepts: 'pdf', multiple: false, keywords: ['stamp', 'confidential', 'draft', 'logo'] }, () => import('./watermark/WatermarkTool')),
   tool({ id: 'page-numbers', name: 'Page numbers', description: 'Number pages with your choice of position, format and style.', category: 'edit', icon: Hash, accepts: 'pdf', multiple: false, keywords: ['numbering', 'pagination', 'footer'] }, () => import('./page-number/PageNumberTool')),

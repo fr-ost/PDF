@@ -98,58 +98,10 @@ function useFitToViewport(ref: RefObject<HTMLElement | null>, active: boolean) {
   }, [ref, active]);
 }
 
-export function ToolShell({
-  tool,
-  files,
-  task,
-  children,
-  options,
-  primary,
-  result,
-  emptyHint,
-  onRetry,
-  intake,
-  layout = 'split',
-}: {
-  tool: ToolDefinition;
-  files: FileListApi;
-  task?: TaskView;
-  children: ReactNode;
-  options?: ReactNode;
-  primary?: PrimaryAction;
-  result?: ReactNode;
-  emptyHint?: ReactNode;
-  onRetry?: () => void;
-  /** Replaces the default dropzone shown before any file is added. */
-  intake?: ReactNode;
-  /** `full`: the tool lays out its own workspace (no options panel). */
-  layout?: 'split' | 'full';
-}) {
-  task ??= IDLE_TASK;
-  const hasFiles = files.entries.length > 0;
-  const showResult = task.status === 'success' && !!result;
-  const asideRef = useRef<HTMLElement>(null);
-  useFitToViewport(asideRef, hasFiles && !showResult && layout === 'split');
-  const footer = task.status === 'error' || task.status === 'running' || !!primary;
-  const footerRef = useRef<HTMLDivElement>(null);
-  const [footerInView, setFooterInView] = useState(true);
-  useEffect(() => {
-    const el = footerRef.current;
-    if (!el || !hasFiles || showResult || layout !== 'split') return;
-    const observer = new IntersectionObserver(([item]) => setFooterInView(!!item?.isIntersecting), { rootMargin: '0px 0px -8px 0px' });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasFiles, showResult, layout, footer]);
-  const floating = !footerInView && !!primary && hasFiles && !showResult && layout === 'split' && task.status !== 'running';
-
-  useEffect(() => {
-    setLeaveGuard(hasFiles && !showResult ? 'Your selected files and changes in this tool will be discarded.' : null);
-    return () => setLeaveGuard(null);
-  }, [hasFiles, showResult]);
-
+/** What someone should know about the chosen files. */
+function Notices({ tool, files, showResult }: { tool: ToolDefinition; files: FileListApi; showResult: boolean }) {
   return (
-    <div className={cn('mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-10', floating && 'pb-28 lg:pb-8')} data-tool={tool.id}>
-      <ToolHeader tool={tool} />
+    <>
       {files.rejections.length > 0 ? (
         <Alert
           tone="warning"
@@ -177,6 +129,77 @@ export function ToolShell({
           Large documents can take a while and use a lot of memory. Keep this tab open until processing finishes.
         </Alert>
       ) : null}
+    </>
+  );
+}
+
+export function ToolShell({
+  tool,
+  files,
+  task,
+  children,
+  options,
+  primary,
+  result,
+  emptyHint,
+  onRetry,
+  intake,
+  layout = 'split',
+  leaveMessage = 'Your selected files and changes in this tool will be discarded.',
+}: {
+  tool: ToolDefinition;
+  files: FileListApi;
+  task?: TaskView;
+  children: ReactNode;
+  options?: ReactNode;
+  primary?: PrimaryAction;
+  result?: ReactNode;
+  emptyHint?: ReactNode;
+  onRetry?: () => void;
+  /** Replaces the default dropzone shown before any file is added. */
+  intake?: ReactNode;
+  /** `full`: the tool lays out its own workspace (no options panel). `workspace`: it also fills the window. */
+  layout?: 'split' | 'full' | 'workspace';
+  /** What is lost when the tool is left while files are open. Null if that is nothing. */
+  leaveMessage?: string | null;
+}) {
+  task ??= IDLE_TASK;
+  const hasFiles = files.entries.length > 0;
+  const showResult = task.status === 'success' && !!result;
+  const asideRef = useRef<HTMLElement>(null);
+  useFitToViewport(asideRef, hasFiles && !showResult && layout === 'split');
+  const footer = task.status === 'error' || task.status === 'running' || !!primary;
+  const footerRef = useRef<HTMLDivElement>(null);
+  const [footerInView, setFooterInView] = useState(true);
+  useEffect(() => {
+    const el = footerRef.current;
+    if (!el || !hasFiles || showResult || layout !== 'split') return;
+    const observer = new IntersectionObserver(([item]) => setFooterInView(!!item?.isIntersecting), { rootMargin: '0px 0px -8px 0px' });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasFiles, showResult, layout, footer]);
+  const floating = !footerInView && !!primary && hasFiles && !showResult && layout === 'split' && task.status !== 'running';
+
+  useEffect(() => {
+    setLeaveGuard(hasFiles && !showResult ? leaveMessage : null);
+    return () => setLeaveGuard(null);
+  }, [hasFiles, showResult, leaveMessage]);
+
+  const notices = <Notices tool={tool} files={files} showResult={showResult} />;
+  if (layout === 'workspace' && hasFiles && !showResult) {
+    return (
+      <div data-tool={tool.id} data-workspace className="relative flex h-[calc(100dvh-3.5rem)] flex-col overflow-hidden bg-surface lg:h-dvh">
+        <div className="space-y-2 bg-surface px-3 [&>*]:mt-2">{notices}</div>
+        {children}
+        <PasswordPrompt files={files} />
+      </div>
+    );
+  }
+
+  return (
+    <div className={cn('mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-10', floating && 'pb-28 lg:pb-8')} data-tool={tool.id}>
+      <ToolHeader tool={tool} />
+      {notices}
 
       <div className="mt-6">
         {showResult ? (

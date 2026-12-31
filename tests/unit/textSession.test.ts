@@ -1,12 +1,14 @@
 /** The editing session: what the editor on the page asks the worker for while a document is open. */
 import { PDFDocument, PDFName, type PDFContext } from '@cantoo/pdf-lib';
+import { OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import { FontBook } from '@/pdf/text/metrics';
 import type { BlockInfo, PageText } from '@/pdf/text/model';
 import { reflow } from '@/pdf/text/reflow';
 import { EditSession } from '@/pdf/text/session';
 import { openPage, original, pageWith, plain, replace, restyle, texts } from '../helpers/editing';
-import { helvetica, rawPdf, subsetFont } from '../helpers/rawPdf';
+import { openWithPdfjs } from '../helpers/pdfjs';
+import { drawnFont, helvetica, rawPdf, subsetFont } from '../helpers/rawPdf';
 import { loadCMap, loadFontFile } from '../helpers/textEngine';
 import { PNG_1X1 } from '../helpers/pictures';
 
@@ -25,6 +27,11 @@ const twoPages = (): Promise<PDFDocument> =>
   });
 
 describe('an editing session', () => {
+  it('knows the size of every page as it is shown', async () => {
+    const session = await open(await twoPages());
+    expect(session.pages).toEqual([{ width: 612, height: 792 }, { width: 300, height: 400 }]);
+  });
+
   it('describes pages, and every font once', async () => {
     const session = await open(await twoPages());
     const first = await session.page(0);
@@ -86,10 +93,10 @@ describe('an editing session', () => {
     const { content } = await read(await session.preview(0, change, pictures));
     expect(content.images.map((i) => i.matrix)).toEqual([[100, 0, 0, 100, 100, 60]]);
     expect(content.images[0]!.pixelWidth).toBe(1);
-    // The picture is kept for the next preview, but only once.
+    // The picture is kept for the next preview, which does not need the file again.
     const withPicture = session.objectCount;
     expect(withPicture).toBeGreaterThan(size);
-    await session.preview(0, change, pictures);
+    expect((await read(await session.preview(0, change))).content.images[0]!.pixelWidth).toBe(1);
     expect(session.objectCount).toBe(withPicture);
   });
 
@@ -119,6 +126,24 @@ describe('an editing session', () => {
     const result = await read(await session.preview(0, { blocks: [{ id: block!.id, dx: 10 }] }));
     expect(texts(result)).toEqual(['Text']);
     expect(result.doc.getPage(0).node.Annots()!.size()).toBe(1);
+  });
+});
+
+describe('previews of forms', () => {
+  it('show the answers every time, even those that the file leaves to the viewer to draw', async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([300, 300]);
+    const field = doc.getForm().createTextField('name');
+    field.setText('Ada');
+    field.addToPage(page, { x: 20, y: 200, width: 100, height: 20 });
+    for (const widget of field.acroField.getWidgets()) widget.dict.delete(PDFName.of('AP'));
+    doc.getForm().acroForm.dict.set(PDFName.of('NeedAppearances'), doc.context.obj(true));
+    const session = await EditSession.open({ bytes: await doc.save({ updateFieldAppearances: false }), name: 'form.pdf' }, { loadCMap, loadFontFile });
+    for (let i = 0; i < 2; i++) {
+      const preview = await PDFDocument.load(await session.preview(0, {}));
+      const widget = preview.getPage(0).node.Annots()!.lookup(0) as unknown as { lookup(key: PDFName): { lookup(key: PDFName): unknown } | undefined };
+      expect(widget.lookup(PDFName.of('AP'))?.lookup(PDFName.of('N'))).toBeDefined();
+    }
   });
 });
 
@@ -162,6 +187,29 @@ describe('fonts as the page knows them', () => {
       const edit = replace(replace(original(block), 'and', 'and\u00a05\u00a0\u20ac'), 'bold', 'big\u00a0bold');
       return restyle(edit, 'big\u00a0bold', { font: 'caladea-bolditalic', size: 18, spacing: 0.5, stretch: 0.9 });
     });
+  });
+
+  it('can be shown in the browser, which knows them by other names', async () => {
+    const doc = await rawPdf(async (c) => {
+      const font = await subsetFont(c, 'Hello');
+      const resources = { Font: { F1: font.ref, F2: helvetica(c), T: drawnFont(c, 'a', 10, { matrix: [0.1, 0, 0, 0.1, 0, 0] }) } };
+      return [{ content: `BT /F2 12 Tf 50 700 Td (abc) Tj /F1 12 Tf 0 -20 Td ${font.encode('Hello')} Tj /T 12 Tf 0 -20 Td (a) Tj ET`, resources }];
+    });
+    const session = await open(doc);
+    const { fonts } = await session.page(0);
+    expect(fonts).toHaveLength(3);
+    const { bytes, rows } = await session.fontSheet(fonts);
+    // Browsers have no fonts whose letters are drawings.
+    expect(rows.map(({ font }) => font)).toEqual(fonts.slice(0, 2));
+    const pdf = await openWithPdfjs(bytes);
+    const { fnArray, argsArray } = await (await pdf.getPage(1)).getOperatorList();
+    const names = fnArray.flatMap((fn, i) => (fn === OPS.setFont ? [(argsArray[i] as [string])[0]] : []));
+    expect(new Set(names).size).toBe(2);
+    // Every row shows the letters that its font has, one glyph for each, so that the page learns how to draw them.
+    const shown = fnArray.flatMap((fn, i) => (fn === OPS.showText ? [(argsArray[i] as [{ unicode: string }[]])[0].map(({ unicode }) => unicode)] : []));
+    // A space that must not break is the same glyph as any other.
+    expect(shown).toEqual(rows.map(({ texts }) => texts.map((text) => (text === '\u00a0' ? ' ' : text))));
+    expect(shown[0]!.length).toBeGreaterThan(2);
   });
 
   it('do not learn letters later, so that the layout stays the same', async () => {

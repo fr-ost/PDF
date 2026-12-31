@@ -272,6 +272,27 @@
   35% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-primary) 25%, transparent); }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+@property --fade-left {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-right {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-left {
+  from { --fade-left: 0px; }
+  8%, to { --fade-left: 32px; }
+}
+@keyframes scroll-fade-right {
+  from, 92% { --fade-right: 32px; }
+  to { --fade-right: 0px; }
+}
+@keyframes caret-blink {
+  50% { opacity: 0; }
+}
 @keyframes caret {
   50% { opacity: 0; }
 }
@@ -414,6 +435,13 @@ html.theme-reveal::view-transition-group(*) {
   .scroll-fade {
     mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
   }
+  /* For bars that scroll sideways: fades out on the sides where there is more. */
+  .scroll-fade-x {
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+    animation: scroll-fade-left 1s linear both, scroll-fade-right 1s linear both;
+    animation-timeline: scroll(self inline);
+  }
 
   /* Surfaces ---------------------------------------------------------------- */
   .glass {
@@ -545,6 +573,80 @@ html.theme-reveal::view-transition-group(*) {
   .dark .page-shadow {
     box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 24px -8px rgb(0 0 0 / 0.8);
   }
+
+  /* The editor. Pages are white in both themes, and so is everything that is drawn on them. */
+  .page-sheet {
+    --page-accent: #3d5afe;
+  }
+  .page-overlay {
+    outline: none;
+  }
+  .page-overlay:focus-visible {
+    outline: 2px solid var(--page-accent);
+    outline-offset: 3px;
+  }
+  .page-text,
+  .page-picture {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transition: stroke 120ms, fill 120ms;
+  }
+  .page-text {
+    cursor: text;
+    rx: 1px;
+  }
+  .page-picture {
+    cursor: move;
+  }
+  .is-editing .page-text {
+    stroke: color-mix(in srgb, var(--page-accent) 20%, transparent);
+  }
+  .is-editing .page-text:hover,
+  .is-editing .page-picture:hover {
+    stroke: var(--page-accent);
+    fill: color-mix(in srgb, var(--page-accent) 5%, transparent);
+  }
+  .is-editing .is-selected :is(.page-text, .page-picture) {
+    stroke: transparent;
+    fill: transparent;
+  }
+  .is-selected {
+    touch-action: none;
+  }
+  .page-frame {
+    fill: none;
+    stroke: var(--page-accent);
+    stroke-width: 1.25;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .page-handle {
+    fill: #fff;
+    stroke: var(--page-accent);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .page-selection {
+    fill: color-mix(in srgb, var(--page-accent) 26%, transparent);
+  }
+  .page-caret {
+    fill: #111;
+    animation: caret-blink 1.06s step-end infinite;
+  }
+  .page-match {
+    fill: #fde047;
+  }
+  .page-match.is-current {
+    fill: #fb923c;
+  }
+  /* The editor fills the window, there is nothing below it. */
+  body:has([data-workspace]) footer {
+    display: none;
+  }
+
   .checkerboard {
     background-image: linear-gradient(45deg, var(--color-surface-3) 25%, transparent 25%), linear-gradient(-45deg, var(--color-surface-3) 25%, transparent 25%),
       linear-gradient(45deg, transparent 75%, var(--color-surface-3) 75%), linear-gradient(-45deg, transparent 75%, var(--color-surface-3) 75%);

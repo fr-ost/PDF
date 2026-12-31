@@ -11,8 +11,8 @@
  * the page's native user space, including the rotation.
  */
 import { PDFArray, PDFDict, PDFName, PDFNumber, type PDFPage } from '@cantoo/pdf-lib';
+import type { Matrix } from '../matrix';
 
-export type Matrix = [number, number, number, number, number, number];
 export type Rotation = 0 | 90 | 180 | 270;
 export type Box = [number, number, number, number];
 
@@ -41,22 +41,18 @@ export function pageRotation(page: PDFPage): Rotation {
   return angle % 90 === 0 ? normalizeRotation(angle) : 0;
 }
 
+/** A page's box, its own or an inherited one. The nearest one counts, and only if it has a size, as in viewers. */
 function readBox(dict: PDFDict, key: string): Box | undefined {
-  // Walk the inheritance chain (MediaBox/CropBox can be inherited).
   let node: PDFDict | undefined = dict;
   const visited = new Set<PDFDict>();
   while (node && !visited.has(node)) {
     visited.add(node);
     const value = node.lookup(PDFName.of(key));
-    if (value instanceof PDFArray && value.size() === 4) {
-      const nums = [0, 1, 2, 3].map((i) => {
-        const n = value.lookup(i);
-        return n instanceof PDFNumber ? n.asNumber() : Number.NaN;
-      });
-      if (nums.every((n) => Number.isFinite(n))) {
-        const [a, b, c, d] = nums as [number, number, number, number];
-        return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
-      }
+    if (value !== undefined) {
+      const nums = value instanceof PDFArray ? value.asArray().map((_, i) => value.lookup(i)) : [];
+      if (nums.length !== 4 || !nums.every((n) => n instanceof PDFNumber && Number.isFinite(n.asNumber()))) return undefined;
+      const [a, b, c, d] = nums.map((n) => (n as PDFNumber).asNumber()) as Box;
+      return a !== c && b !== d ? [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)] : undefined;
     }
     const parent: unknown = node.lookup(PDFName.of('Parent'));
     node = parent instanceof PDFDict ? parent : undefined;
@@ -69,7 +65,7 @@ export function intersectBoxes(a: Box, b: Box): Box {
   const y0 = Math.max(a[1], b[1]);
   const x1 = Math.min(a[2], b[2]);
   const y1 = Math.min(a[3], b[3]);
-  if (x1 - x0 < 1 || y1 - y0 < 1) return a; // degenerate crop box: fall back
+  if (x1 <= x0 || y1 <= y0) return a; // they have nothing in common
   return [x0, y0, x1, y1];
 }
 
@@ -99,20 +95,5 @@ export function displayToUserMatrix(g: PageGeometry): Matrix {
   }
 }
 
-export function applyMatrix(m: Matrix, x: number, y: number): [number, number] {
-  return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
-}
-
-export function multiplyMatrix(m1: Matrix, m2: Matrix): Matrix {
-  // Result applies m1 first, then m2 (PDF convention: m1 × m2).
-  return [
-    m1[0] * m2[0] + m1[1] * m2[2],
-    m1[0] * m2[1] + m1[1] * m2[3],
-    m1[2] * m2[0] + m1[3] * m2[2],
-    m1[2] * m2[1] + m1[3] * m2[3],
-    m1[4] * m2[0] + m1[5] * m2[2] + m2[4],
-    m1[4] * m2[1] + m1[5] * m2[3] + m2[5],
-  ];
-}
-
+export { applyMatrix, multiplyMatrix, type Matrix } from '../matrix';
 export { PAPER_SIZES, MM_TO_PT, IN_TO_PT, type PaperSize } from '../paper';

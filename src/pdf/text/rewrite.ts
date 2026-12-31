@@ -7,8 +7,9 @@
  * copied in the right order. What follows keeps its position and its look.
  */
 import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
-import { applyMatrix, getPageGeometry, multiplyMatrix, type Box, type Matrix } from '../engines/geometry';
-import { bundledFace, fontChain, type Typeface } from './bundled';
+import { getPageGeometry, type Box } from '../engines/geometry';
+import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../matrix';
+import type { Typeface } from './bundled';
 import { BundledFont, type BundledFonts, type WritableFont } from './bundledFonts';
 import {
   State, boxOfMatrix, contains, groupsOf, readPageContent, transformBox,
@@ -18,16 +19,15 @@ import { describeBlock, imageId, sourcesOf, visibleBox } from './describe';
 import { layoutText, lineWidthOf, type StyledChar, type TextBlock } from './layout';
 import { DictToken, NameToken, type ContentOp } from './lexer';
 import { isSpace, type Frame } from './lines';
-import type { BlockChange, BlockEdit, BlockInfo, DecorationInfo, ImageChange, PageChanges, StyleInfo } from './model';
+import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type DecorationInfo, type ImageChange, type PageChanges, type StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
 import { getDict, getName, getNumbers, lookup, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
-import { UnitWriter, num, operandText, rewriteForm, stringOperand, textString } from './units';
+import { StringBuilder, Typesetter, fillOperator } from './typesetting';
+import { UnitWriter, num, operandText, rewriteForm } from './units';
 
 /** Movements smaller than this, in points, are none. */
 const STILL = 0.01;
-/** Thickness of the outline that makes letters bold, in ems. */
-const HEAVY_OUTLINE = 0.03;
 
 /** Applies changes to a page. The bundled fonts are written by `bundled.finish` once all pages are done. */
 export async function changePage(
@@ -70,13 +70,6 @@ type Linear = [number, number, number, number];
 
 const linear = (m: Matrix): Linear => [m[0], m[1], m[2], m[3]];
 const times = (a: Linear, b: Linear): Linear => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3]];
-
-function invert(m: Matrix): Matrix | undefined {
-  const det = m[0] * m[3] - m[1] * m[2];
-  if (Math.abs(det) < 1e-12) return undefined;
-  const [a, b, c, d] = [m[3] / det, -m[1] / det, -m[2] / det, m[0] / det];
-  return [a, b, c, d, -(m[4] * a + m[5] * c), -(m[4] * b + m[5] * d)];
-}
 
 const areaScale = (m: Matrix): number => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
 
@@ -129,10 +122,7 @@ function lookOf(show: TextShow): Look {
   });
 }
 
-function solid(css: string): Paint {
-  const [r, g, b] = [1, 3, 5].map((i) => num(Math.round((Number.parseInt(css.slice(i, i + 2), 16) / 255) * 10_000) / 10_000)) as [string, string, string];
-  return { ops: r === g && g === b ? `${r} g` : `${r} ${g} ${b} rg`, css, isPattern: false, unit: undefined };
-}
+const solid = (css: string): Paint => ({ ops: fillOperator(css), css, isPattern: false, unit: undefined });
 
 /** The same colour for outlines. */
 const asStroke = (paint: Paint): Paint => ({ ...paint, ops: new UnitWriter({ id: '', bytes: new Uint8Array(), resources: undefined }, undefined as never).paintOps({ ...paint, unit: undefined }, 'stroke', 'fill') });
@@ -179,46 +169,6 @@ interface PreparedStyle {
   grow: number;
   /** Further copies of every letter: shadows, or a second print that makes text bold. */
   copies: { ds: number; dt: number; look: Look; show: TextShow }[];
-}
-
-/** Finds a font for every letter: the one of its style, or the most similar one that has it. */
-class Typesetter {
-  private readonly found = new Map<string, { font: WritableFont; glyphs: EncodedGlyph[] } | undefined>();
-  private readonly chains = new Map<string, string[]>();
-
-  constructor(
-    private readonly open: (id: string) => Promise<WritableFont | undefined>,
-    private readonly onPage: readonly Typeface[],
-  ) {}
-
-  async prepare(font: WritableFont, text: string): Promise<void> {
-    const key = `${font.key}|${text}`;
-    if (this.found.has(key)) return;
-    const glyphs = font.encode(text);
-    this.found.set(key, glyphs ? { font, glyphs } : await this.search(font, text));
-  }
-
-  private async search(font: WritableFont, text: string): Promise<{ font: WritableFont; glyphs: EncodedGlyph[] } | undefined> {
-    let chain = this.chains.get(font.key);
-    if (!chain) {
-      const face = bundledFace(font.key) ?? this.onPage.find((other) => other.id === font.key);
-      this.chains.set(font.key, (chain = face ? fontChain(face, this.onPage) : []));
-    }
-    for (const id of chain) {
-      const other = await this.open(id);
-      const glyphs = other && other.vertical === font.vertical ? other.encode(text) : undefined;
-      if (glyphs) return { font: other!, glyphs };
-    }
-    return undefined;
-  }
-
-  get(font: WritableFont, text: string): { font: WritableFont; glyphs: EncodedGlyph[] } | undefined {
-    return this.found.get(`${font.key}|${text}`);
-  }
-
-  width(font: WritableFont, text: string): number | undefined {
-    return this.get(font, text)?.glyphs.reduce((sum, glyph) => sum + glyph.width, 0);
-  }
 }
 
 // --- Runs ---------------------------------------------------------------------------------
@@ -354,7 +304,7 @@ class Pen {
   draw(run: Run): void {
     const { look, items } = run;
     const { ctm, charSpacing, wordSpacing, rise } = this.host;
-    const back = invert(ctm);
+    const back = invertMatrix(ctm);
     if (!back) return;
     const { em: letters } = look.font;
     const em = times(look.em, linear(back)).map((v) => v / letters) as Linear;
@@ -407,58 +357,6 @@ class Pen {
     if (this.render !== host.render) this.out.push(`${host.render} Tr`);
     this.render = host.render;
     this.setAlpha(host.fillAlpha, host.strokeAlpha);
-  }
-}
-
-/** Writes TJ operators: strings with movements between them. */
-class StringBuilder {
-  private readonly out: string[] = [];
-  private parts: string[] = [];
-  private codes: { code: number; length: number }[] = [];
-  private position = 0;
-
-  constructor(
-    /** Movement of one thousand units. */
-    private readonly unit: number,
-    private readonly isSimple: boolean,
-    /** Smallest movement that is written, in thousandths. */
-    private readonly tolerance: number,
-  ) {}
-
-  startAt(position: number): void {
-    this.position = position;
-  }
-
-  moveTo(position: number): void {
-    const distance = this.unit === 0 ? 0 : ((this.position - position) * 1000) / this.unit;
-    if (Math.abs(distance) <= this.tolerance) return;
-    this.closeString();
-    this.parts.push(num(Math.round(distance * 1000) / 1000));
-    this.position = position;
-  }
-
-  add(glyph: { code: number; length: number }, advance: number, reads?: string): void {
-    if (reads !== undefined) {
-      this.closeOperator();
-      this.out.push(`/Span <</ActualText ${textString(reads)}>> BDC ${stringOperand([glyph], this.isSimple)} Tj EMC`);
-    } else this.codes.push(glyph);
-    this.position += advance;
-  }
-
-  private closeString(): void {
-    if (this.codes.length) this.parts.push(stringOperand(this.codes, this.isSimple));
-    this.codes = [];
-  }
-
-  private closeOperator(): void {
-    this.closeString();
-    if (this.parts.length) this.out.push(`[${this.parts.join(' ')}] TJ`);
-    this.parts = [];
-  }
-
-  finish(): string[] {
-    this.closeOperator();
-    return this.out.splice(0);
   }
 }
 
@@ -668,7 +566,7 @@ class PageRewriter {
       state.ctm = end.ctm;
       spot = { writer, state, insert: (text) => writer.insert(end.op.end, text) };
     } else spot = this.spotOutside(show.state.scope, box, 0.5);
-    const back = invert(spot.state.ctm);
+    const back = invertMatrix(spot.state.ctm);
     if (!back) return;
     const corners = [frame.toPage(s0, t + line.offset - half), frame.toPage(s1, t + line.offset - half), frame.toPage(s1, t + line.offset + half), frame.toPage(s0, t + line.offset + half)].map(([x, y]) => applyMatrix(back, x + dx, y + dy));
     const isUpright = Math.abs(corners[0]![1] - corners[1]![1]) + Math.abs(corners[1]![0] - corners[2]![0]) < 1e-4;
@@ -691,7 +589,7 @@ class PageRewriter {
       writer.replace(op, '');
       return;
     }
-    const back = invert(image.matrix);
+    const back = invertMatrix(image.matrix);
     if (!back) return;
     const place = change.matrix ?? image.matrix;
     const move = multiplyMatrix(back, place);
@@ -707,7 +605,7 @@ class PageRewriter {
       let ctm = at.ctm;
       // Everything is written in its old coordinates, which move as a whole.
       const enter = (next: Matrix): void => {
-        const change = multiplyMatrix(next, invert(ctm) ?? [1, 0, 0, 1, 0, 0]);
+        const change = multiplyMatrix(next, invertMatrix(ctm) ?? [1, 0, 0, 1, 0, 0]);
         if (change.some((v, i) => Math.abs(v - (i === 0 || i === 3 ? 1 : 0)) > 1e-9)) out.push(`${change.map(num).join(' ')} cm`);
         ctm = next;
       };

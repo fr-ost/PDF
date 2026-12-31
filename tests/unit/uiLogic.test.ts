@@ -5,12 +5,10 @@ import { formatBytes, percentSaved, pluralize } from '../../src/utils/format';
 import { moveKeys } from '../../src/components/tool/PageGrid';
 import { normalizeStrokes } from '../../src/features/editor/SignaturePad';
 import { passwordStrength } from '../../src/features/security/ProtectTool';
-import { moveObject, resizeObject, clampToPage } from '../../src/features/editor/model';
 import { splitFileName } from '../../src/features/split/SplitTool';
 import { computePlacement } from '../../src/pdf/imageLayout';
 import { anchorCenters } from '../../src/pdf/placement';
 import { TOOLS } from '../../src/features/registry';
-import type { EditorObject } from '../../src/pdf/engines/annotations';
 
 describe('router', () => {
   it('parses routes and rejects unknown or unsafe ones', () => {
@@ -68,26 +66,7 @@ describe('page grid multi-move', () => {
   });
 });
 
-describe('editor geometry', () => {
-  const rect: EditorObject = { id: '1', page: 0, type: 'rect', x: 10, y: 10, w: 100, h: 50, stroke: '#000', strokeWidth: 1, fill: null, opacity: 1 };
-  it('moves and resizes from corners', () => {
-    expect(moveObject(rect, 5, -5)).toMatchObject({ x: 15, y: 5 });
-    expect(resizeObject(rect, 'se', 210, 110)).toMatchObject({ x: 10, y: 10, w: 200, h: 100 });
-    expect(resizeObject(rect, 'nw', 0, 0)).toMatchObject({ x: 0, y: 0, w: 110, h: 60 });
-    // Dragging past the anchor flips the box instead of producing negative sizes.
-    expect(resizeObject(rect, 'se', 0, 0)).toMatchObject({ x: 0, y: 0, w: 10, h: 10 });
-  });
-  it('keeps aspect ratio for images and signatures', () => {
-    const img: EditorObject = { id: '2', page: 0, type: 'image', x: 0, y: 0, w: 100, h: 50, assetId: 'a', opacity: 1 };
-    const r = resizeObject(img, 'se', 300, 60);
-    expect((r as { w: number; h: number }).w / (r as { h: number }).h).toBeCloseTo(2);
-  });
-  it('keeps objects reachable on the page', () => {
-    const far = moveObject(rect, 5000, 5000);
-    const clamped = clampToPage(far, 600, 800) as { x: number; y: number };
-    expect(clamped.x).toBeLessThan(600);
-    expect(clamped.y).toBeLessThan(800);
-  });
+describe('drawn signatures', () => {
   it('normalises signature strokes into a unit box', () => {
     const n = normalizeStrokes([[10, 10, 110, 60]])!;
     for (const v of n.strokes.flat()) {

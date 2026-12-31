@@ -2,13 +2,14 @@
  * Modal dialog built on the native <dialog> element, which provides focus
  * trapping, Escape-to-close and an inert background for free.
  */
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Button, IconButton } from './Button';
 
 export function Dialog({ open, onClose, title, description, children, footer, size = 'md', dismissible = true }: { open: boolean; onClose: () => void; title: ReactNode; description?: ReactNode; children?: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl'; dismissible?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -26,6 +27,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         if (dismissible) onClose();
@@ -49,7 +51,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         <div className="flex max-h-[85vh] flex-col">
           <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-6">
             <div>
-              <h2 className="text-[17px] font-semibold leading-6 tracking-tight">{title}</h2>
+              <h2 id={titleId} className="text-[17px] font-semibold leading-6 tracking-tight">{title}</h2>
               {description ? <p className="mt-1.5 text-sm leading-relaxed text-fg-muted">{description}</p> : null}
             </div>
             {dismissible ? <IconButton icon={X} label="Close" size="sm" onClick={onClose} className="-mr-2 -mt-1" /> : null}

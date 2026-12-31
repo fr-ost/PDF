@@ -156,6 +156,34 @@ test.describe('accessibility', () => {
     });
   });
 
+  test('PDF editor, light and dark', async ({ app }) => {
+    test.setTimeout(240_000);
+    await inEachTheme(app, async (theme) => {
+      await openTool(app, 'edit');
+      await addFiles(app, [pdfFile('form.pdf', await makeTextPdf({ pages: 3 }))]);
+      await expect(app.getByTestId('page-text').first()).toBeAttached();
+      await expectAccessible(app, `${theme}: editor`);
+      await app.locator('[data-page="0"]').focus();
+      await app.keyboard.press('Enter');
+      await app.keyboard.press('Enter');
+      await expect(app.getByTestId('text-editor')).toBeFocused();
+      await app.getByRole('button', { name: 'Text colour' }).click();
+      await expectAccessible(app, `${theme}: editor with a text and its colours`);
+      await app.keyboard.press('Escape');
+      await app.keyboard.press('Control+f');
+      await app.keyboard.type('page');
+      await app.getByRole('button', { name: 'Show replace' }).click();
+      await expect(app.getByTestId('find-status')).toContainText('of');
+      await expectAccessible(app, `${theme}: editor with find and replace`);
+      await app.keyboard.press('Escape');
+      for (const tool of ['text', 'highlight', 'shapes', 'draw', 'whiteout', 'marks', 'link']) {
+        await app.getByTestId(`tool-${tool}`).click();
+        await expectAccessible(app, `${theme}: editor, ${tool}`);
+      }
+      await goHome(app);
+    });
+  });
+
   test('Unique AI chat and summary, light and dark', async ({ app }) => {
     test.setTimeout(240_000);
     await installFakeLanguageModel(app, 'available');
@@ -195,6 +223,11 @@ test.describe('accessibility', () => {
     await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 12 }))]);
     await expect(app.getByTestId('floating-action')).toBeVisible();
     await expectAccessible(app, 'phone: tool with the floating action bar');
+    await goHome(app);
+    await openTool(app, 'edit');
+    await addFiles(app, [pdfFile('form.pdf', await makeTextPdf({ pages: 2 }))]);
+    await expect(app.getByTestId('page-text').first()).toBeAttached();
+    await expectAccessible(app, 'phone: editor');
   });
 
   test('review prompt and store links (as a store install), light and dark', async ({ app }) => {

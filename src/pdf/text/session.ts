@@ -3,8 +3,9 @@
  * and shows how a page looks with changes. The document itself is never
  * changed; every preview starts from the original page.
  */
-import type { PDFDocument, PDFRef } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName, PDFObjectCopier, type PDFRef } from '@cantoo/pdf-lib';
 import { assembleNewFromDocs } from '../engines/assemble';
+import { drawFieldValues } from '../engines/documentParts';
 import { getPageGeometry } from '../engines/geometry';
 import { loadPdf, type PdfSource } from '../engines/load';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
@@ -17,6 +18,7 @@ import { layoutText } from './layout';
 import type { FontInfo, PageChanges, PageText, PictureFile } from './model';
 import type { PdfFont } from './pdfFont';
 import { changePage, pageTypefaces } from './rewrite';
+import { stringOperand } from './units';
 
 /** Files that come with the extension. */
 export interface EngineFiles {
@@ -24,13 +26,24 @@ export interface EngineFiles {
   loadFontFile: (file: string) => Promise<Uint8Array>;
 }
 
+/** A line of a font sheet: a font, and what each of its glyphs on that line stands for. */
+export interface SheetRow {
+  font: string;
+  texts: string[];
+}
+
+/** Most glyphs that a font sheet shows of one font. Others are drawn by what they stand for. */
+const SHEET_GLYPHS = 4000;
+
 export class EditSession {
+  /** Size of every page as it is shown. */
+  readonly pages: { width: number; height: number }[];
   private readonly fonts: FontStore;
   /** Reads the bundled fonts to measure them. Every preview embeds its own. */
   private readonly faceStore: BundledFonts;
   private readonly fontFiles = new Map<string, Promise<Uint8Array>>();
   private readonly described = new Set<string>();
-  private readonly pictures = new Map<string, Promise<PDFRef>>();
+  private readonly pictures = new Map<string, PDFRef>();
   private last: Promise<unknown> = Promise.resolve();
 
   private constructor(
@@ -44,6 +57,12 @@ export class EditSession {
       return data;
     };
     this.faceStore = new BundledFonts(this.loadFontFile);
+    this.pages = doc.getPages().map((page) => {
+      const { width, height } = getPageGeometry(page);
+      return { width, height };
+    });
+    // Previews take the page out of its form, and what they add to the document does not stay.
+    drawFieldValues(doc);
   }
 
   private readonly loadFontFile: EngineFiles['loadFontFile'];
@@ -99,18 +118,48 @@ export class EditSession {
     return faces.flatMap((face) => (face ? [describeFace(face)] : []));
   }
 
-  /** The page with changes, as a document of one page. */
+  /**
+   * A page that shows the document's fonts, line by line, with every letter
+   * they have. A browser that opens it has the fonts, and tells what it calls
+   * them and their letters.
+   */
+  fontSheet(ids: readonly string[]): Promise<{ bytes: Uint8Array; rows: SheetRow[] }> {
+    return this.queue(async () => {
+      const sheet = await PDFDocument.create({ updateMetadata: false });
+      const copier = PDFObjectCopier.for(this.doc.context, sheet.context);
+      const rows: SheetRow[] = [];
+      const lines: string[] = [];
+      const page = sheet.addPage([100, 100]);
+      for (const id of ids) {
+        const font = await this.fonts.find(id, this.doc);
+        if (!font || font.kind === 'type3' || font.vertical) continue;
+        const glyphs = [...font.writableTexts(SHEET_GLYPHS).keys()].flatMap((text) => {
+          const own = font.encode(text);
+          return own?.length === 1 ? own : [];
+        });
+        if (!glyphs.length) continue;
+        const name = page.node.newFontDictionary('F', copier.copy(font.ref ?? font.dict) as PDFRef);
+        lines.push(`BT ${String(name)} 1 Tf 0 10 Td ${stringOperand(glyphs, font.kind !== 'composite')} Tj ET`);
+        rows.push({ font: id, texts: glyphs.map(({ text }) => text) });
+      }
+      page.node.set(PDFName.of('Contents'), sheet.context.register(sheet.context.flateStream(lines.join('\n'))));
+      return { bytes: await sheet.save({ useObjectStreams: false }), rows };
+    });
+  }
+
+  /** The page with changes, as a document of one page. Each picture is needed once, for the first preview that shows it. */
   preview(index: number, changes: PageChanges, pictures: Readonly<Record<string, PictureFile>> = {}): Promise<Uint8Array> {
     return this.queue(async () => {
       const { doc } = this;
       const { context } = doc;
-      const refs = await this.embed(pictures);
+      // They stay in the document, because encoding them again for every preview takes too long.
+      for (const [id, file] of Object.entries(pictures)) this.pictures.set(id, await embedPicture(doc, file));
       const { node } = doc.getPage(index);
       const entries = new Map(node.entries());
       const last = context.largestObjectNumber;
       try {
         const bundled = new BundledFonts(this.loadFontFile);
-        await changePage(doc, index, changes, this.fonts, bundled, refs);
+        await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
         bundled.finish(doc);
         const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }]);
         return await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
@@ -124,17 +173,6 @@ export class EditSession {
         context.largestObjectNumber = last;
       }
     });
-  }
-
-  /** New pictures stay in the document, because encoding them again for every preview takes too long. */
-  private async embed(pictures: Readonly<Record<string, PictureFile>>): Promise<Map<string, PDFRef>> {
-    const refs = new Map<string, PDFRef>();
-    for (const [id, file] of Object.entries(pictures)) {
-      let ref = this.pictures.get(id);
-      if (!ref) this.pictures.set(id, (ref = embedPicture(this.doc, file)));
-      refs.set(id, await ref);
-    }
-    return refs;
   }
 
   /** The codes the described fonts are known to draw, see FontStore. */

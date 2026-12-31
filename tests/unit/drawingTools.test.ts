@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addWatermark, anchorCenters, originForCenter, type WatermarkOptions } from '../../src/pdf/engines/watermark';
 import { addPageNumbers, formatPageNumber, type PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
-import { applyEditorObjects } from '../../src/pdf/engines/editorExport';
-import type { EditorObject } from '../../src/pdf/engines/annotations';
-import { pointsToSvgPath } from '../../src/pdf/engines/annotations';
 import { displayToUserMatrix, applyMatrix } from '../../src/pdf/engines/geometry';
 import { findUnsupportedChars, toWinAnsi } from '../../src/pdf/winAnsi';
 import { makePng, makeTextPdf, source } from '../helpers/fixtures';
@@ -105,49 +102,6 @@ describe('page numbers', () => {
 
   it('rejects bad start numbers', async () => {
     await expect(addPageNumbers(source(await makeTextPdf({ pages: 1 })), { ...opts, startNumber: -1, pages: [0] })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-  });
-});
-
-describe('editor export', () => {
-  it('draws text at the displayed position, even on rotated pages', async () => {
-    const objects: EditorObject[] = [
-      { id: 't', page: 0, type: 'text', x: 40, y: 40, text: 'Hello editor', font: 'Helvetica', bold: false, italic: false, underline: true, size: 20, color: '#0000ff', opacity: 1 },
-      { id: 'r', page: 0, type: 'rect', x: 300, y: 300, w: 100, h: 50, stroke: null, strokeWidth: 0, fill: '#00ff00', opacity: 1 },
-      { id: 'h', page: 0, type: 'highlight', x: 40, y: 200, w: 100, h: 20, color: '#ffff00', opacity: 0.5 },
-      { id: 'd', page: 0, type: 'draw', points: [10, 500, 50, 520, 90, 500], color: '#000000', width: 2, opacity: 1 },
-      { id: 'a', page: 0, type: 'arrow', x1: 100, y1: 450, x2: 200, y2: 450, color: '#000000', width: 2, opacity: 1 },
-      { id: 's', page: 0, type: 'signature', x: 400, y: 450, w: 100, h: 40, strokes: [[0, 0.5, 0.5, 0.2, 1, 0.8]], color: '#000000', strokeRatio: 0.05, opacity: 1 },
-    ];
-    const out = await applyEditorObjects(source(await makeTextPdf({ pages: 1, rotate: [90] })), objects, {});
-    expect((await extractText(out))[0]).toContain('Hello editor');
-    const page = await renderPage(out, 1);
-    const [r, g, b] = page.pixel(350, 325);
-    expect([r > 200 ? 0 : 1, g > 200 ? 1 : 0, b < 80 ? 1 : 0].join('')).toBe('111');
-    // Blue text ink near (45-200, 45-60)
-    let blue = 0;
-    for (let x = 40; x < 200; x += 2) for (let y = 42; y < 62; y += 2) {
-      const [pr, pg, pb] = page.pixel(x, y);
-      if (pb > 180 && pr < 100 && pg < 100) blue++;
-    }
-    expect(blue).toBeGreaterThan(10);
-  });
-
-  it('embeds image overlays', async () => {
-    const png = makePng(20, 20, (ctx) => {
-      ctx.fillStyle = '#ff00ff';
-      ctx.fillRect(0, 0, 20, 20);
-    });
-    const out = await applyEditorObjects(source(await makeTextPdf({ pages: 1 })), [{ id: 'i', page: 0, type: 'image', x: 100, y: 100, w: 80, h: 80, assetId: 'a1', opacity: 1 }], { a1: { kind: 'png', bytes: png, width: 20, height: 20 } });
-    const [r, g, b] = (await renderPage(out, 1)).pixel(140, 140);
-    expect(r).toBeGreaterThan(200);
-    expect(g).toBeLessThan(60);
-    expect(b).toBeGreaterThan(200);
-  });
-
-  it('builds smooth SVG paths', () => {
-    expect(pointsToSvgPath([])).toBe('');
-    expect(pointsToSvgPath([1, 2, 3, 4])).toBe('M 1 2 L 3 4');
-    expect(pointsToSvgPath([0, 0, 10, 10, 20, 0])).toContain('Q');
   });
 });
 

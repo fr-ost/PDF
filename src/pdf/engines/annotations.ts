@@ -5,7 +5,7 @@
  * pdf-lib so the UI can use it without pulling the PDF writer into the page
  * bundle.
  */
-import type { FontFamily } from '../winAnsi';
+import type { AddedText, PageChanges, PictureFile } from '../text/model';
 
 interface BaseObject {
   id: string;
@@ -13,17 +13,18 @@ interface BaseObject {
   opacity: number;
 }
 
-export interface TextObject extends BaseObject {
-  type: 'text';
+export interface Area {
   x: number;
   y: number;
-  text: string;
-  font: FontFamily;
-  bold: boolean;
-  italic: boolean;
-  underline: boolean;
-  size: number;
-  color: string;
+  w: number;
+  h: number;
+}
+
+export interface TextObject extends BaseObject, AddedText {
+  type: 'text';
+  /** Top left corner. */
+  x: number;
+  y: number;
 }
 
 export interface DrawObject extends BaseObject {
@@ -34,12 +35,8 @@ export interface DrawObject extends BaseObject {
   width: number;
 }
 
-export interface ShapeObject extends BaseObject {
+export interface ShapeObject extends BaseObject, Area {
   type: 'rect' | 'ellipse';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
   stroke: string | null;
   strokeWidth: number;
   fill: string | null;
@@ -57,28 +54,37 @@ export interface LineObject extends BaseObject {
 
 export interface HighlightObject extends BaseObject {
   type: 'highlight';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  /** A line below or through the text instead of colour behind it. */
+  line?: 'underline' | 'strike';
+  /** One for each line of text. */
+  areas: Area[];
   color: string;
 }
 
-export interface ImageObject extends BaseObject {
+/** Covers a part of the page. What is below it stays in the file. */
+export interface WhiteoutObject extends BaseObject, Area {
+  type: 'whiteout';
+  color: string;
+}
+
+export interface MarkObject extends BaseObject, Area {
+  type: 'mark';
+  mark: 'check' | 'cross' | 'dot';
+  color: string;
+}
+
+export interface LinkObject extends BaseObject, Area {
+  type: 'link';
+  url: string;
+}
+
+export interface ImageObject extends BaseObject, Area {
   type: 'image';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
   assetId: string;
 }
 
-export interface SignatureObject extends BaseObject {
+export interface SignatureObject extends BaseObject, Area {
   type: 'signature';
-  x: number;
-  y: number;
-  w: number;
-  h: number;
   /** Strokes as flat [u,v,…] lists normalised to the 0–1 box. */
   strokes: number[][];
   color: string;
@@ -86,13 +92,23 @@ export interface SignatureObject extends BaseObject {
   strokeRatio: number;
 }
 
-export type EditorObject = TextObject | DrawObject | ShapeObject | LineObject | HighlightObject | ImageObject | SignatureObject;
+export type EditorObject = TextObject | DrawObject | ShapeObject | LineObject | HighlightObject | WhiteoutObject | MarkObject | LinkObject | ImageObject | SignatureObject;
 
-export interface EditorAsset {
-  kind: 'png' | 'jpeg';
-  bytes: Uint8Array;
+export interface EditorAsset extends PictureFile {
   width: number;
   height: number;
+}
+
+/** Everything that was done to a document in the editor. */
+export interface DocumentEdits {
+  /** What was added, from back to front. */
+  objects: EditorObject[];
+  /** Picture files: those of added pictures and those that replace pictures of the document. */
+  assets: Record<string, EditorAsset>;
+  /** What changed of the text and pictures that were already there, by page. */
+  pages?: Record<number, PageChanges>;
+  /** What the editing session found out about the document's fonts, see EditSession.usedCodes. */
+  usedCodes?: Record<string, number[]>;
 }
 
 /** Smooth SVG path through points using quadratic curves between midpoints. */
@@ -137,4 +153,35 @@ export function arrowShaftEnd(obj: Pick<LineObject, 'x1' | 'y1' | 'x2' | 'y2' | 
   const total = Math.hypot(obj.x2 - obj.x1, obj.y2 - obj.y1);
   if (total <= len) return [obj.x1, obj.y1];
   return [obj.x2 - len * Math.cos(angle), obj.y2 - len * Math.sin(angle)];
+}
+
+/** What is drawn in an area of text: colour over all of it, or a line. */
+export function markupBox({ line }: Pick<HighlightObject, 'line'>, { x, y, w, h }: Area): Area {
+  if (!line) return { x, y, w, h };
+  const thickness = Math.max(0.6, 0.06 * h);
+  return { x, y: y + (line === 'underline' ? 0.92 : 0.56) * h - thickness / 2, w, h: thickness };
+}
+
+/** Outline of a mark as an SVG path: `width` is that of the stroke, none for marks that are filled. */
+export function markPath({ mark, x, y, w, h }: Pick<MarkObject, 'mark' | keyof Area>): { path: string; width?: number } {
+  const at = (u: number, v: number): string => `${x + u * w} ${y + v * h}`;
+  const width = 0.12 * Math.min(w, h);
+  if (mark === 'check') return { path: `M ${at(0.08, 0.55)} L ${at(0.38, 0.85)} L ${at(0.92, 0.15)}`, width };
+  if (mark === 'cross') return { path: `M ${at(0.14, 0.14)} L ${at(0.86, 0.86)} M ${at(0.86, 0.14)} L ${at(0.14, 0.86)}`, width };
+  return { path: `M ${at(0.16, 0.5)} A ${0.34 * w} ${0.34 * h} 0 1 0 ${at(0.84, 0.5)} A ${0.34 * w} ${0.34 * h} 0 1 0 ${at(0.16, 0.5)} Z` };
+}
+
+const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+
+/** The address a link opens, completed the way someone would mean it. None if it is not one that can be opened safely. */
+export function linkTarget(input: string): string | undefined {
+  const text = input.trim();
+  if (!text) return undefined;
+  const complete = /^[a-z][a-z\d+.-]*:/i.test(text) ? text : /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(text) ? `mailto:${text}` : `https://${text}`;
+  try {
+    const url = new URL(complete);
+    return LINK_SCHEMES.has(url.protocol) ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
 }

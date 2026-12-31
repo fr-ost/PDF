@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { hasPdfHeader, loadPdf } from '../../src/pdf/engines/load';
 import { assembleNew } from '../../src/pdf/engines/assemble';
 import { describeError, PdfToolError, serializeError } from '../../src/pdf/errors';
 import { createZip, uniqueNames } from '../../src/services/zip-service/zip';
 import { unzipSync } from 'fflate';
 import { makeTextPdf, source } from '../helpers/fixtures';
-import { extractText } from '../helpers/pdfjs';
+import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 import { getPageGeometry } from '../../src/pdf/engines/geometry';
 
 describe('malformed and hostile input', () => {
@@ -46,13 +46,12 @@ describe('malformed and hostile input', () => {
     const doc = await PDFDocument.create();
     doc.addPage();
     const js = doc.context.obj({ S: 'JavaScript', JS: 'app.alert("pwned")' });
-    doc.catalog.set((await import('@cantoo/pdf-lib')).PDFName.of('OpenAction'), doc.context.register(js));
+    doc.catalog.set(PDFName.of('OpenAction'), doc.context.register(js));
     const out = await assembleNew([source(await doc.save())], [{ source: 0, page: 0 }]);
     expect(Buffer.from(out).toString('latin1')).not.toContain('pwned');
   });
 
   it('repairs pages that name the wrong parent', async () => {
-    const { PDFName } = await import('@cantoo/pdf-lib');
     const doc = await PDFDocument.create();
     for (let i = 0; i < 2; i++) doc.addPage([200, 300]);
     doc.getPage(0).node.set(PDFName.of('Parent'), doc.context.trailerInfo.Root!);
@@ -67,6 +66,24 @@ describe('malformed and hostile input', () => {
     const pdf = await makeTextPdf({ sizes: [[50, 2000], [3000, 200], [14400, 14400]] });
     const out = await assembleNew([source(pdf)], [{ source: 0, page: 2 }, { source: 0, page: 0 }]);
     expect((await extractText(out)).length).toBe(2);
+  });
+
+  it('takes the size that viewers show for pages without a usable one', async () => {
+    const doc = await PDFDocument.create();
+    const boxes: Record<string, number[]>[] = [
+      { MediaBox: [0, 0, 0, 0] },
+      { MediaBox: [0, 0, 300, 400], CropBox: [10, 10, 10, 300] },
+      { MediaBox: [0, 0, 300, 400], CropBox: [500, 500, 600, 600] },
+      { MediaBox: [300, 400, 0, 0], CropBox: [20, 30, 200, 900] },
+    ];
+    for (const own of boxes) {
+      const page = doc.addPage([612, 792]);
+      for (const [name, box] of Object.entries(own)) page.node.set(PDFName.of(name), doc.context.obj(box));
+    }
+    const bytes = await doc.save({ useObjectStreams: false });
+    const { doc: loaded } = await loadPdf(source(bytes));
+    const viewer = await openWithPdfjs(bytes);
+    for (let i = 0; i < boxes.length; i++) expect([...getPageGeometry(loaded.getPage(i)).box], JSON.stringify(boxes[i])).toEqual((await viewer.getPage(i + 1)).view);
   });
 
   it('handles documents with many pages', async () => {

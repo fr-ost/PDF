@@ -53,7 +53,7 @@ export class FontBook {
 }
 
 export class PageFonts {
-  private readonly onPage: FontInfo[];
+  readonly onPage: readonly FontInfo[];
   private readonly chains = new Map<string, FontInfo[]>();
 
   constructor(

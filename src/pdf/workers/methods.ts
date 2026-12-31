@@ -4,8 +4,8 @@
  */
 import { assembleInPlace, assembleNew, splitDocument, type PagePlanItem, type ProgressFn } from '../engines/assemble';
 import { compressPdf, type CompressOptions } from '../engines/compress';
-import { applyEditorObjects } from '../engines/editorExport';
-import type { EditorAsset, EditorObject } from '../engines/annotations';
+import { exportEdits } from '../engines/editorExport';
+import type { DocumentEdits } from '../engines/annotations';
 import { imagesToPdf, rasterPagesToPdf, type EmbeddableImage, type ImagesToPdfOptions, type RasterPage } from '../engines/imagesToPdf';
 import type { PdfSource } from '../engines/load';
 import { readMetadata, writeMetadata, type EditableMetadata } from '../engines/metadata';
@@ -14,7 +14,10 @@ import { redactPdf, type RedactedPageInput, type RedactOptions } from '../engine
 import { getSecurityInfo, protectPdf, unlockPdf, type ProtectOptions } from '../engines/security';
 import { addWatermark, type WatermarkOptions } from '../engines/watermark';
 import { browserImageCodec } from '../adapters/browserImageCodec';
+import { engineFiles } from '../adapters/engineFiles';
 import { prepareImage, reencodeImage, type RawImageInput } from '../adapters/imagePrep';
+import type { PageChanges, PictureFile } from '../text/model';
+import { EditSession } from '../text/session';
 import { createZip, type ZipEntry } from '../../services/zip-service/zip';
 import { PdfToolError } from '../errors';
 
@@ -39,6 +42,14 @@ async function embedImagesToPdf(images: RawImageInput[], options: ImagesToPdfOpt
   }
 }
 
+/** The document that is open in the editor. The editor has a worker of its own, so there is only one. */
+let session: EditSession | undefined;
+
+function editing(): EditSession {
+  if (!session) throw new PdfToolError('INVALID_INPUT', 'No document is open in the editor.');
+  return session;
+}
+
 export const workerMethods = {
   assembleInPlace: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleInPlace(a.sources, a.plan, r),
   assembleNew: (a: { sources: PdfSource[]; plan: PagePlanItem[] }, r: ProgressFn) => assembleNew(a.sources, a.plan, r),
@@ -48,8 +59,16 @@ export const workerMethods = {
   compress: (a: { source: PdfSource; options: CompressOptions }, r: ProgressFn) => compressPdf(a.source, a.options, browserImageCodec, r),
   watermark: (a: { source: PdfSource; options: WatermarkOptions }, r: ProgressFn) => addWatermark(a.source, a.options, r),
   pageNumbers: (a: { source: PdfSource; options: PageNumberOptions }, r: ProgressFn) => addPageNumbers(a.source, a.options, r),
-  editorExport: (a: { source: PdfSource; objects: EditorObject[]; assets: Record<string, EditorAsset> }, r: ProgressFn) =>
-    applyEditorObjects(a.source, a.objects, a.assets, r),
+  editOpen: async (a: { source: PdfSource }) => {
+    session = await EditSession.open(a.source, engineFiles);
+    return session.pages;
+  },
+  editPage: (a: { page: number }) => editing().page(a.page),
+  editPreview: (a: { page: number; changes: PageChanges; pictures?: Record<string, PictureFile> }) => editing().preview(a.page, a.changes, a.pictures),
+  editFontSheet: (a: { fonts: string[] }) => editing().fontSheet(a.fonts),
+  editFaces: () => editing().faces(),
+  editUsedCodes: () => editing().usedCodes(),
+  editorExport: (a: { source: PdfSource; edits: DocumentEdits }, r: ProgressFn) => exportEdits(a.source, a.edits, engineFiles, r),
   protect: (a: { source: PdfSource; options: ProtectOptions }) => protectPdf(a.source, a.options),
   unlock: (a: { source: PdfSource }) => unlockPdf(a.source),
   securityInfo: (a: { source: PdfSource }) => getSecurityInfo(a.source),

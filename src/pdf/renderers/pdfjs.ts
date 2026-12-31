@@ -8,6 +8,7 @@ import '../../polyfills/modern'; // first: evaluated before pdf.js
 import {
   AnnotationMode,
   GlobalWorkerOptions,
+  PDFWorker,
   PasswordResponses,
   getDocument,
   type PDFDocumentProxy,
@@ -21,12 +22,14 @@ GlobalWorkerOptions.workerSrc = workerSrc;
 const assetUrl = (path: string) => new URL(`/vendor/pdfjs/${path}`, globalThis.location?.href ?? 'http://localhost/').href;
 
 export type { PDFDocumentProxy, PDFPageProxy };
-export { AnnotationMode };
+export { AnnotationMode, PDFWorker };
 
-export async function openPdfDocument(data: Uint8Array, password?: string, fileName?: string): Promise<PDFDocumentProxy> {
+/** `worker` can serve several documents and stays open; without it the document gets one of its own. */
+export async function openPdfDocument(data: Uint8Array, password?: string, fileName?: string, worker?: PDFWorker): Promise<PDFDocumentProxy> {
   const task = getDocument({
     data,
     ...(password ? { password } : {}),
+    ...(worker ? { worker } : {}),
     cMapUrl: assetUrl('cmaps/'),
     cMapPacked: true,
     standardFontDataUrl: assetUrl('standard_fonts/'),

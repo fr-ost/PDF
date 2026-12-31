@@ -1,83 +1,68 @@
-/** Applies editor objects (text, drawings, shapes, images, signatures) to a PDF. */
-import { BlendMode, LineCapStyle, type PDFImage, type PDFPage } from '@cantoo/pdf-lib';
+/** Saves what was done in the editor: changes of the document's own text and pictures, then everything that was added. */
+import { BlendMode, LineCapStyle, PDFString, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
-import { FONT_ASCENT, LINE_HEIGHT, toWinAnsi } from '../winAnsi';
-import { arrowHeadPath, arrowShaftEnd, pointsToSvgPath, signatureToPoints, type EditorAsset, type EditorObject } from './annotations';
+import { BundledFonts } from '../text/bundledFonts';
+import { FontStore } from '../text/content';
+import { TextPainter } from '../text/drawAdded';
+import { changePage } from '../text/rewrite';
+import { embedPicture, type EngineFiles } from '../text/session';
+import { arrowHeadPath, arrowShaftEnd, linkTarget, markPath, markupBox, pointsToSvgPath, signatureToPoints, type DocumentEdits, type EditorObject, type LinkObject, type TextObject } from './annotations';
 import type { ProgressFn } from './assemble';
-import { FontCache, clamp, parseHexColor, withDisplaySpace } from './drawing';
+import { clamp, parseHexColor, withDisplaySpace } from './drawing';
+import { applyMatrix, displayToUserMatrix, getPageGeometry } from './geometry';
 import { loadPdf, savePdf, type PdfSource } from './load';
 
-export async function applyEditorObjects(
-  source: PdfSource,
-  objects: EditorObject[],
-  assets: Record<string, EditorAsset>,
-  progress: ProgressFn = () => undefined,
-): Promise<Uint8Array> {
+export async function exportEdits(source: PdfSource, edits: DocumentEdits, files: EngineFiles, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
+  const { objects, assets, pages: changes = {}, usedCodes = {} } = edits;
   const { doc } = await loadPdf(source);
   const pages = doc.getPages();
-  const fonts = new FontCache(doc);
-  const images = new Map<string, PDFImage>();
+  const bundled = new BundledFonts(files.loadFontFile);
+  const painter = new TextPainter(doc, bundled);
+  const pictures = new Map<string, PDFRef>();
+  const embed = async (id: string): Promise<void> => {
+    if (pictures.has(id)) return;
+    const file = assets[id];
+    if (!file) throw new PdfToolError('INVALID_INPUT', 'An inserted image is missing.');
+    pictures.set(id, await embedPicture(doc, file));
+  };
 
+  const changed = Object.entries(changes).filter(([, { blocks, images }]) => blocks?.length || images?.length);
   const byPage = new Map<number, EditorObject[]>();
-  for (const obj of objects) {
-    if (obj.page < 0 || obj.page >= pages.length) continue;
-    const list = byPage.get(obj.page) ?? [];
-    list.push(obj);
-    byPage.set(obj.page, list);
-  }
-
-  // Embed images first (async), then draw synchronously per page.
-  for (const obj of objects) {
-    if (obj.type !== 'image' || images.has(obj.assetId)) continue;
-    const asset = assets[obj.assetId];
-    if (!asset) throw new PdfToolError('INVALID_INPUT', 'An inserted image is missing.');
-    images.set(obj.assetId, asset.kind === 'png' ? await doc.embedPng(asset.bytes) : await doc.embedJpg(asset.bytes));
-  }
-  const fontFor = new Map<string, Awaited<ReturnType<FontCache['get']>>>();
-  for (const obj of objects) {
-    if (obj.type !== 'text') continue;
-    const key = `${obj.font}-${obj.bold}-${obj.italic}`;
-    if (!fontFor.has(key)) fontFor.set(key, await fonts.get(obj.font, obj.bold, obj.italic));
-  }
-
+  for (const object of objects) if (pages[object.page]) byPage.set(object.page, [...(byPage.get(object.page) ?? []), object]);
+  const steps = changed.length + byPage.size;
   let done = 0;
-  for (const [pageIndex, list] of byPage) {
-    const page = pages[pageIndex]!;
-    withDisplaySpace(page, (g) => {
-      for (const obj of list) drawObjectOnPage(page, g.height, obj, images, fontFor);
-    });
-    done++;
-    progress(done / byPage.size);
+
+  const fonts = new FontStore(files.loadCMap, usedCodes);
+  for (const [page, change] of changed) {
+    for (const { replacement } of change.images ?? []) if (replacement) await embed(replacement.picture);
+    await changePage(doc, Number(page), change, fonts, bundled, pictures);
+    progress(++done / steps);
   }
+  for (const [index, list] of byPage) {
+    for (const object of list) {
+      if (object.type === 'image') await embed(object.assetId);
+      if (object.type === 'text') await painter.prepare(object);
+    }
+    withDisplaySpace(pages[index]!, (g) => {
+      for (const object of list) {
+        if (object.type === 'text') painter.draw(pages[index]!, object, object.x, g.height - object.y, clamp(object.opacity, 0.05, 1));
+        else drawObjectOnPage(pages[index]!, g.height, object, pictures);
+      }
+    });
+    progress(++done / steps);
+  }
+  bundled.finish(doc);
   return savePdf(doc);
 }
 
 function drawObjectOnPage(
   page: PDFPage,
   H: number,
-  obj: EditorObject,
-  images: Map<string, PDFImage>,
-  fonts: Map<string, Awaited<ReturnType<FontCache['get']>>>,
+  obj: Exclude<EditorObject, TextObject>,
+  pictures: ReadonlyMap<string, PDFRef>,
 ): void {
-  const opacity = clamp(obj.opacity ?? 1, 0.05, 1);
+  const opacity = clamp(obj.opacity, 0.05, 1);
   switch (obj.type) {
-    case 'text': {
-      const font = fonts.get(`${obj.font}-${obj.bold}-${obj.italic}`)!;
-      const color = parseHexColor(obj.color);
-      const size = clamp(obj.size, 2, 400);
-      const lines = toWinAnsi(obj.text).split('\n');
-      lines.forEach((line, i) => {
-        const baselineDown = obj.y + size * FONT_ASCENT[obj.font] + i * size * LINE_HEIGHT;
-        const y = H - baselineDown;
-        if (line.length > 0) page.drawText(line, { x: obj.x, y, size, font, color, opacity });
-        if (obj.underline && line.trim()) {
-          const width = font.widthOfTextAtSize(line, size);
-          const uy = y - size * 0.12;
-          page.drawLine({ start: { x: obj.x, y: uy }, end: { x: obj.x + width, y: uy }, thickness: Math.max(0.5, size * 0.06), color, opacity });
-        }
-      });
-      break;
-    }
     case 'draw': {
       const path = pointsToSvgPath(obj.points);
       if (path) page.drawSvgPath(path, { x: 0, y: H, borderColor: parseHexColor(obj.color), borderWidth: clamp(obj.width, 0.25, 100), borderOpacity: opacity, borderLineCap: LineCapStyle.Round });
@@ -124,13 +109,45 @@ function drawObjectOnPage(
       break;
     }
     case 'highlight': {
-      page.drawRectangle({ x: obj.x, y: H - obj.y - obj.h, width: obj.w, height: obj.h, color: parseHexColor(obj.color, parseHexColor('#ffe066')), opacity, blendMode: BlendMode.Multiply, borderWidth: 0 });
+      const color = parseHexColor(obj.color, parseHexColor('#ffe066'));
+      for (const area of obj.areas) {
+        const { x, y, w, h } = markupBox(obj, area);
+        page.drawRectangle({ x, y: H - y - h, width: w, height: h, color, opacity, borderWidth: 0, ...(!obj.line && { blendMode: BlendMode.Multiply }) });
+      }
+      break;
+    }
+    case 'whiteout': {
+      page.drawRectangle({ x: obj.x, y: H - obj.y - obj.h, width: obj.w, height: obj.h, color: parseHexColor(obj.color, parseHexColor('#ffffff')), opacity, borderWidth: 0 });
+      break;
+    }
+    case 'mark': {
+      const { path, width } = markPath(obj);
+      const color = parseHexColor(obj.color);
+      if (width === undefined) page.drawSvgPath(path, { x: 0, y: H, color, opacity });
+      else page.drawSvgPath(path, { x: 0, y: H, borderColor: color, borderWidth: width, borderOpacity: opacity, borderLineCap: LineCapStyle.Round });
+      break;
+    }
+    case 'link': {
+      addLink(page, obj, H);
       break;
     }
     case 'image': {
-      const image = images.get(obj.assetId);
-      if (image) page.drawImage(image, { x: obj.x, y: H - obj.y - obj.h, width: obj.w, height: obj.h, opacity });
+      const state = page.node.newExtGState('UG', page.doc.context.obj({ Type: 'ExtGState', ca: opacity }));
+      const name = page.node.newXObject('UX', pictures.get(obj.assetId)!);
+      page.pushOperators(pushGraphicsState(), setGraphicsState(state), concatTransformationMatrix(obj.w, 0, 0, obj.h, obj.x, H - obj.y - obj.h), drawObject(name), popGraphicsState());
       break;
     }
   }
+}
+
+function addLink(page: PDFPage, { x, y, w, h, url }: LinkObject, H: number): void {
+  const target = linkTarget(url);
+  if (!target) return;
+  const toPage = displayToUserMatrix(getPageGeometry(page));
+  const [x0, y0] = applyMatrix(toPage, x, H - y - h);
+  const [x1, y1] = applyMatrix(toPage, x + w, H - y);
+  const { context } = page.doc;
+  const action = context.obj({ Type: 'Action', S: 'URI', URI: PDFString.of(target.replace(/[\\()]/g, '\\$&')) });
+  const rect = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+  page.node.addAnnot(context.register(context.obj({ Type: 'Annot', Subtype: 'Link', Rect: rect, Border: [0, 0, 0], F: 4, A: action })));
 }

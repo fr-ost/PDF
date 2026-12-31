@@ -121,6 +121,7 @@ export function ResultPanel({
   title = 'Your file is ready',
   zipName,
   onBack,
+  backLabel = 'Back to options',
   onStartOver,
   children,
 }: {
@@ -128,6 +129,7 @@ export function ResultPanel({
   title?: string;
   zipName?: string;
   onBack?: () => void;
+  backLabel?: string;
   onStartOver: () => void;
   children?: ReactNode;
 }) {
@@ -232,7 +234,7 @@ export function ResultPanel({
       <div className="relative flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2/40 px-7 py-3.5">
         {onBack ? (
           <Button variant="ghost" icon={RotateCcw} onClick={onBack}>
-            Back to options
+            {backLabel}
           </Button>
         ) : null}
         <Button variant="secondary" onClick={onStartOver} data-testid="start-over">
