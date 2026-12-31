@@ -46,4 +46,33 @@ export function PageRangeField({ value, onChange, pageCount, label = 'Pages', hi
   );
 }
 
+export interface OutputName {
+  /** What to call the new file, without “.pdf”: the typed name, else the suggested one. */
+  value: string;
+  suggested: string;
+  /** The field as it was typed. */
+  text: string;
+  setText: (text: string) => void;
+  typed: boolean;
+}
+
+/** The name of the new file. A typed name belongs to the selected files: the next ones start with a suggestion again. */
+export function useOutputName(files: { entries: unknown[] }, suggested: string): OutputName {
+  const [text, setText] = useState('');
+  const empty = files.entries.length === 0;
+  useEffect(() => {
+    if (empty) setText('');
+  }, [empty]);
+  const typed = text.trim().replace(/(\.pdf)+$/i, '').trim();
+  return { value: typed || suggested, suggested, text, setText, typed: !!typed };
+}
+
+export function OutputNameField({ id, name }: { id: string; name: OutputName }) {
+  return (
+    <Field label="Output file name" htmlFor={id} hint="“.pdf” is added automatically.">
+      <TextInput id={id} value={name.text} placeholder={name.suggested} onChange={(e) => name.setText(e.target.value)} />
+    </Field>
+  );
+}
+
 export const SOURCE_COLORS = ['#2563eb', '#16a34a', '#d97706', '#9333ea', '#db2777', '#0891b2', '#65a30d', '#dc2626'];

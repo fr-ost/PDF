@@ -95,22 +95,40 @@ export function uniqueInOrder(values: number[]): number[] {
   return out;
 }
 
-/** Formats 0-based page indices as a compact 1-based range string ("1-3, 5"). */
-export function formatPageList(indices: number[]): string {
-  const sorted = uniqueInOrder(indices).sort((a, b) => a - b);
-  const parts: string[] = [];
-  let i = 0;
-  while (i < sorted.length) {
-    const start = sorted[i]!;
-    let end = start;
-    while (i + 1 < sorted.length && sorted[i + 1] === end + 1) {
-      i++;
-      end = sorted[i]!;
-    }
-    parts.push(start === end ? `${start + 1}` : `${start + 1}-${end + 1}`);
-    i++;
+/** Joins neighbouring pages, counting up or down, in the given order: 0-based [2, 1, 0, 4] → "3-1" (3 pages), "5" (1 page). */
+function pageRuns(indices: number[]): { text: string; count: number }[] {
+  const pages = uniqueInOrder(indices);
+  const runs: { text: string; count: number }[] = [];
+  for (let i = 0; i < pages.length; ) {
+    const start = pages[i]!;
+    const step = pages[i + 1] === start - 1 ? -1 : 1;
+    let count = 1;
+    while (pages[i + count] === start + step * count) count++;
+    runs.push({ text: count === 1 ? `${start + 1}` : `${start + 1}-${start + step * (count - 1) + 1}`, count });
+    i += count;
   }
-  return parts.join(', ');
+  return runs;
+}
+
+/** Formats 0-based page indices as a compact 1-based range string in the given order ("1-3, 5"). */
+export function formatPageList(indices: number[]): string {
+  return pageRuns(indices).map((run) => run.text).join(', ');
+}
+
+/** The same for a file name: "1-3_5". Of a long list only the first numbers are named: "1_3_5_7_9-and-45-more". */
+export function pageListForName(indices: number[]): string {
+  const runs = pageRuns(indices);
+  const all = runs.map((run) => run.text).join('_');
+  if (all.length <= 23) return all;
+  let list = '';
+  let rest = runs.reduce((n, run) => n + run.count, 0);
+  for (const { text, count } of runs) {
+    const longer = list ? `${list}_${text}` : text;
+    if (list && longer.length > 9) break;
+    list = longer;
+    rest -= count;
+  }
+  return `${list}-and-${rest}-more`;
 }
 
 export type SplitMode =

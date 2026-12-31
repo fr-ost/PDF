@@ -1,13 +1,11 @@
-import { useState } from 'react';
 import { ArrowDownAZ } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { Dropzone } from '../../components/tool/Dropzone';
 import { FileGrid } from '../../components/tool/FileGrid';
 import { ResultPanel } from '../../components/tool/TaskPanels';
-import { recordHistory, toSource, useToolFiles } from '../../components/tool/helpers';
+import { OutputNameField, recordHistory, toSource, useOutputName, useToolFiles } from '../../components/tool/helpers';
 import { Button } from '../../components/ui/Button';
-import { Field, TextInput } from '../../components/ui/Form';
 import { Alert } from '../../components/ui/Feedback';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
@@ -18,17 +16,16 @@ import { pluralize } from '../../utils/format';
 export default function MergeTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const task = useTask<OutputFile[]>();
-  const [name, setName] = useState('');
   const ready = files.ready;
   const totalPages = ready.reduce((n, e) => n + (e.pageCount ?? 0), 0);
-  const defaultName = ready[0] ? `${baseName(ready[0].name)}-merged` : 'merged';
+  const name = useOutputName(files, ready[0] ? `${baseName(ready[0].name)}-merged` : 'merged');
 
   const merge = () =>
     task.run(async ({ signal, progress }) => {
       const sources = await Promise.all(ready.map(toSource));
       const plan = ready.flatMap((entry, source) => Array.from({ length: entry.pageCount ?? 0 }, (_, page) => ({ source, page })));
       const bytes = await runInWorker('assembleNew', { sources, plan }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${name.trim().replace(/\.pdf$/i, '') || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
+      const outputs = [makeOutput(`${name.value}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
       recordHistory(tool, ready, outputs);
       return outputs;
     });
@@ -45,9 +42,7 @@ export default function MergeTool({ tool, initialFiles }: ToolProps) {
       result={task.result ? <ResultPanel outputs={task.result} title="Your PDFs were merged" onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }} /> : null}
       options={
         <>
-          <Field label="Output file name" htmlFor="merge-name" hint="“.pdf” is added automatically.">
-            <TextInput id="merge-name" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} />
-          </Field>
+          <OutputNameField id="merge-name" name={name} />
           <Alert tone="info">Pages keep their original size and orientation. Bookmarks and interactive form fields from the source files are not carried over.</Alert>
         </>
       }

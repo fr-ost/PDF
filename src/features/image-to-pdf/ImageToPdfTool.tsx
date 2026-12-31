@@ -4,8 +4,8 @@ import { ToolShell } from '../../components/tool/ToolShell';
 import { Dropzone } from '../../components/tool/Dropzone';
 import { FileGrid } from '../../components/tool/FileGrid';
 import { ResultPanel } from '../../components/tool/TaskPanels';
-import { recordHistory, useToolFiles } from '../../components/tool/helpers';
-import { Field, NumberInput, Segmented, Select, TextInput } from '../../components/ui/Form';
+import { OutputNameField, recordHistory, useOutputName, useToolFiles } from '../../components/tool/helpers';
+import { Field, NumberInput, Segmented, Select } from '../../components/ui/Form';
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { computePlacement, type ImagesToPdfOptions } from '../../pdf/imageLayout';
@@ -30,9 +30,8 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
   const [fit, setFit] = useState<ImagesToPdfOptions['fit']>('contain');
   const [customW, setCustomW] = useState(210);
   const [customH, setCustomH] = useState(297);
-  const [name, setName] = useState('');
   const ready = files.ready;
-  const defaultName = ready[0] ? (ready.length === 1 ? baseName(ready[0].name) : 'images') : 'images';
+  const name = useOutputName(files, ready.length === 1 ? baseName(ready[0]!.name) : 'images');
 
   const options: ImagesToPdfOptions = {
     pageSize,
@@ -58,7 +57,7 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
     task.run(async ({ signal, progress }) => {
       const images = await Promise.all(ready.map(async (e) => ({ name: e.name, bytes: await readBytes(e.file) })));
       const bytes = await runInWorker('imagesToPdf', { images, options }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${name.trim() || defaultName}.pdf`, bytes, 'pdf', { pageCount: images.length })];
+      const outputs = [makeOutput(`${name.value}.pdf`, bytes, 'pdf', { pageCount: images.length })];
       recordHistory(tool, ready, outputs);
       return outputs;
     });
@@ -118,9 +117,7 @@ export default function ImageToPdfTool({ tool, initialFiles }: ToolProps) {
               </div>
             </div>
           ) : null}
-          <Field label="Output file name" htmlFor="img-name">
-            <TextInput id="img-name" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} />
-          </Field>
+          <OutputNameField id="img-name" name={name} />
         </>
       }
     >

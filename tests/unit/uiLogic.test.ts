@@ -6,7 +6,7 @@ import { moveKeys } from '../../src/components/tool/PageGrid';
 import { normalizeStrokes } from '../../src/features/editor/SignaturePad';
 import { passwordStrength } from '../../src/features/security/ProtectTool';
 import { moveObject, resizeObject, clampToPage } from '../../src/features/editor/model';
-import { splitFileName } from '../../src/features/split/SplitTool';
+import { pagesFileName } from '../../src/features/shared/pageTools';
 import { computePlacement } from '../../src/pdf/imageLayout';
 import { anchorCenters } from '../../src/pdf/placement';
 import { TOOLS } from '../../src/features/registry';
@@ -38,8 +38,14 @@ describe('file names', () => {
     expect(sanitizeFileName('\u0000\u0007bad\u001fname')).toBe('bad name');
     expect(sanitizeFileName('x'.repeat(300)).length).toBe(120);
     expect(baseName('archive.tar.gz')).toBe('archive.tar');
-    expect(splitFileName('doc', [0])).toBe('doc-page-1.pdf');
-    expect(splitFileName('doc', [0, 1, 2, 5])).toBe('doc-pages-1-3_6.pdf');
+    expect(pagesFileName('doc', [0])).toBe('doc-page-1.pdf');
+    expect(pagesFileName('doc', [0, 1, 2, 5])).toBe('doc-pages-1-3_6.pdf');
+  });
+
+  it('does not collect endings', () => {
+    expect(outputName('Contract.pdf.pdf', 'compressed')).toBe('Contract-compressed.pdf');
+    expect(outputName('Scan.JPG.pdf', 'rotated')).toBe('Scan-rotated.pdf');
+    expect(baseName('Invoice 3.12.pdf')).toBe('Invoice 3.12');
   });
 });
 

@@ -5,9 +5,8 @@ import { ToolShell } from '../../components/tool/ToolShell';
 import { PageGrid } from '../../components/tool/PageGrid';
 import { Dropzone } from '../../components/tool/Dropzone';
 import { ResultPanel } from '../../components/tool/TaskPanels';
-import { SOURCE_COLORS, recordHistory, toSource, useToolFiles } from '../../components/tool/helpers';
+import { OutputNameField, SOURCE_COLORS, recordHistory, toSource, useOutputName, useToolFiles } from '../../components/tool/helpers';
 import { Button, IconButton } from '../../components/ui/Button';
-import { Field, TextInput } from '../../components/ui/Form';
 import { ConfirmDialog } from '../../components/ui/Dialog';
 import { Alert } from '../../components/ui/Feedback';
 import { useTask } from '../../hooks/useTask';
@@ -23,11 +22,10 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const ws = usePageWorkspace(files.entries);
   const task = useTask<OutputFile[]>();
-  const [name, setName] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const keys = ws.pages.map((p) => p.key);
   const first = ws.ready[0];
-  const defaultName = first ? `${baseName(first.name)}-organized` : 'organized';
+  const name = useOutputName(files, first ? `${baseName(first.name)}-organized` : 'organized');
 
   // Retry repeats the action that failed (save everything or only the selected pages).
   const lastSelectedOnly = useRef(false);
@@ -38,7 +36,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
       const { files: used, plan } = ws.plan(list);
       const sources = await Promise.all(used.map(toSource));
       const bytes = await runInWorker(selectedOnly ? 'assembleNew' : 'assembleInPlace', { sources, plan }, { signal, onProgress: progress });
-      const outputs = [makeOutput(`${selectedOnly ? `${defaultName}-selection` : name.trim().replace(/\.pdf$/i, '') || defaultName}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
+      const outputs = [makeOutput(`${name.value}${selectedOnly && !name.typed ? '-selection' : ''}.pdf`, bytes, 'pdf', { pageCount: plan.length })];
       recordHistory(tool, used, outputs);
       return outputs;
     });
@@ -67,9 +65,7 @@ export default function OrganizeTool({ tool, initialFiles }: ToolProps) {
             </ul>
             <Dropzone compact accept={['pdf']} multiple onFiles={(f) => void files.add(f)} className="mt-3" title="Add PDFs" disabled={task.running} />
           </div>
-          <Field label="Output file name" htmlFor="org-name">
-            <TextInput id="org-name" value={name} placeholder={defaultName} onChange={(e) => setName(e.target.value)} />
-          </Field>
+          <OutputNameField id="org-name" name={name} />
           <Button className="w-full" icon={CopyMinus} disabled={ws.selected.size === 0 || task.running} onClick={() => void run(true)}>
             Extract selected as new PDF
           </Button>

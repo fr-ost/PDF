@@ -11,11 +11,11 @@ import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { computeSplitGroups, formatPageList, type SplitMode } from '../../pdf/pageRanges';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
-import { baseName } from '../../utils/filenames';
+import { baseName, uniqueNames } from '../../utils/filenames';
 import { pluralize } from '../../utils/format';
 import { cn } from '../../utils/cn';
 import { usePageWorkspace } from '../shared/usePageWorkspace';
-import { toGridPages } from '../shared/pageTools';
+import { pagesFileName, toGridPages } from '../shared/pageTools';
 
 type ModeKind = SplitMode['kind'];
 const MODES: { value: ModeKind; label: string; description: string }[] = [
@@ -24,11 +24,6 @@ const MODES: { value: ModeKind; label: string; description: string }[] = [
   { value: 'fixed-size', label: 'Equal parts', description: 'Split every N pages.' },
   { value: 'split-before', label: 'At selected pages', description: 'Click pages where a new PDF should begin.' },
 ];
-
-export function splitFileName(stem: string, group: number[]): string {
-  const list = formatPageList(group).replace(/\s/g, '');
-  return group.length === 1 ? `${stem}-page-${group[0]! + 1}.pdf` : `${stem}-pages-${list.replace(/,/g, '_')}.pdf`;
-}
 
 export default function SplitTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
@@ -49,7 +44,7 @@ export default function SplitTool({ tool, initialFiles }: ToolProps) {
 
   const apply = () =>
     task.run(async ({ signal, progress }) => {
-      const parts = await runInWorker('split', { source: await toSource(entry!), groups: valid, names: valid.map((g) => splitFileName(stem, g)) }, { signal, onProgress: progress });
+      const parts = await runInWorker('split', { source: await toSource(entry!), groups: valid, names: uniqueNames(valid.map((g) => pagesFileName(stem, g))) }, { signal, onProgress: progress });
       const outputs = parts.map((p) => makeOutput(p.name, p.bytes, 'pdf', { pageCount: p.pageCount }));
       recordHistory(tool, [entry!], outputs);
       return outputs;

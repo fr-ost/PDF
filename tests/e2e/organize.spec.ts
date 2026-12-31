@@ -52,6 +52,21 @@ test.describe('organize tools', () => {
     expectNoErrors(errors);
   });
 
+  test('split keeps the order of the typed pages and gives every file its own name', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 5 }))]);
+    await waitForPages(app, 5);
+    await app.getByText('Custom ranges').click();
+    await app.getByLabel('Ranges', { exact: true }).fill('5-3, 1, 1');
+    await expect(app.getByRole('list', { name: 'Files to be created' }).getByRole('listitem')).toHaveText([/pages 5-3$/, /page 1$/, /page 1$/]);
+    await runPrimary(app);
+    const files = unzipSync((await downloadResult(app, 'download-all-button')).bytes);
+    expect(Object.keys(files)).toEqual(['doc-pages-5-3.pdf', 'doc-page-1.pdf', 'doc-page-1 (2).pdf']);
+    await expect(app.getByRole('list', { name: 'Output files' }).getByRole('listitem')).toContainText(Object.keys(files));
+    expect(pageNumbers(await extractText(files['doc-pages-5-3.pdf']!))).toEqual(['5', '4', '3']);
+    expectNoErrors(errors);
+  });
+
   test('extract selected pages into one PDF', async ({ app, errors }) => {
     await openTool(app, 'extract');
     await addFiles(app, [pdfFile('book.pdf', await makeTextPdf({ pages: 6 }))]);
@@ -196,6 +211,25 @@ test.describe('organize tools', () => {
     await runPrimary(app);
     const text = await extractText((await downloadResult(app)).bytes);
     expect(text.map((t) => /Locked|Plain/.exec(t)?.[0])).toEqual(['Locked', 'Plain']);
+    expectNoErrors(errors);
+  });
+
+  test('a typed output name also names extracted pages, and is forgotten when starting over', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    await app.getByTestId('page-card').first().click();
+    const extract = app.getByRole('button', { name: 'Extract selected as new PDF' });
+    await extract.click();
+    expect((await downloadResult(app)).name).toBe('doc-organized-selection.pdf');
+    await app.getByRole('button', { name: 'Back to options' }).click();
+    await app.getByLabel('Output file name').fill('Contract');
+    await extract.click();
+    expect((await downloadResult(app)).name).toBe('Contract.pdf');
+    await app.getByTestId('start-over').click();
+    await addFiles(app, [pdfFile('other.pdf', await makeTextPdf({ pages: 1 }))]);
+    await waitForPages(app, 1);
+    await expect(app.getByLabel('Output file name')).toHaveValue('');
     expectNoErrors(errors);
   });
 
