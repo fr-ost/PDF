@@ -212,6 +212,21 @@ test.describe('organize tools', () => {
     expectNoErrors(errors);
   });
 
+  test('organize says which file a page comes from', async ({ app, errors }) => {
+    await openTool(app, 'organize');
+    await addFiles(app, [pdfFile('contract.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    const cards = app.getByTestId('page-card');
+    await expect(cards.nth(1)).toHaveAccessibleName('2 · page 2');
+    await addFiles(app, [pdfFile('invoice.pdf', await makeTextPdf({ pages: 1 }))]);
+    await waitForPages(app, 3);
+    await expect(cards.nth(1)).toHaveAccessibleName('2 · page 2 of contract.pdf');
+    await expect(cards.nth(2)).toHaveAccessibleName('3 · page 1 of invoice.pdf');
+    await app.getByRole('button', { name: 'Delete page 1' }).click();
+    await expect(cards.nth(0)).toHaveAccessibleName('1 · page 2 of contract.pdf');
+    expectNoErrors(errors);
+  });
+
   test('organize keeps deleted pages deleted when another file is added', async ({ app, errors }) => {
     await openTool(app, 'organize');
     await addFiles(app, [pdfFile('a.pdf', await makeTextPdf({ pages: 2, label: 'Alpha' })), pdfFile('b.pdf', await makeTextPdf({ pages: 2, label: 'Beta' }))]);

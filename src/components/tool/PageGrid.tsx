@@ -28,6 +28,8 @@ export interface GridPage {
   key: string;
   docId: string;
   pageIndex: number;
+  /** Place in the grid, counted from 1. */
+  position: number;
   rotation: number;
   label: string;
   /** Optional colour stripe identifying the source file. */
@@ -84,6 +86,7 @@ function sameCard(a: CardProps, b: CardProps): boolean {
     p.key === q.key &&
     p.docId === q.docId &&
     p.pageIndex === q.pageIndex &&
+    p.position === q.position &&
     p.rotation === q.rotation &&
     p.label === q.label &&
     p.color === q.color &&
@@ -160,7 +163,7 @@ const PageCard = memo(function PageCard({ page, selected, sortable, selectable, 
             ) : null}
             {page.badge ? <div className="absolute bottom-1.5 left-1/2 -translate-x-1/2">{page.badge}</div> : null}
           </div>
-          <span className="mt-1.5 truncate text-center text-xs font-medium text-fg-muted">{page.label}</span>
+          <span className="mt-1.5 truncate text-center text-xs font-medium text-fg-muted" title={page.label}>{page.label}</span>
         </div>
         {actions ? (
           <div className="absolute right-3.5 top-3.5 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 group-data-[selected]:opacity-100 [@media(hover:none)]:opacity-100">

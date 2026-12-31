@@ -93,6 +93,7 @@ describe('PageGrid', () => {
       key: `k${i}`,
       docId: 'doc',
       pageIndex: i,
+      position: i + 1,
       rotation: 0,
       label: `Page ${i + 1}`,
       badgeKey: String(fileOf(i)),
