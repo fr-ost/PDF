@@ -105,6 +105,9 @@ test.describe('application shell', () => {
     const stored = await app.evaluate(async () => JSON.stringify(await chrome.storage.local.get(null)));
     expect(stored).toContain('history-a.pdf');
     expect(stored).not.toContain('%PDF');
+    // Every row names what its buttons are for.
+    await expect(app.getByRole('link', { name: 'Open tool: Merge PDF' })).toBeVisible();
+    await expect(app.getByRole('button', { name: 'Remove from history: Merge PDF, history-a.pdf' })).toBeVisible();
     await app.getByRole('button', { name: 'Clear history' }).click();
     await app.getByRole('dialog').getByRole('button', { name: 'Clear history' }).click();
     await expect(app.getByText('No recent tasks')).toBeVisible();
