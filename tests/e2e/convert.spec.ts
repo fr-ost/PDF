@@ -31,6 +31,19 @@ test.describe('convert tools', () => {
     expectNoErrors(errors);
   });
 
+  test('compress does not suggest the level that was just used', async ({ app, errors }) => {
+    await openTool(app, 'compress');
+    await addFiles(app, [pdfFile('small.pdf', await makeTextPdf({ pages: 5 }))]);
+    const advice = app.getByText('We recommend keeping your original file');
+    await runPrimary(app);
+    await expect(advice).toContainText('or trying the Strong level.');
+    await app.getByRole('button', { name: 'Back to options' }).click();
+    await app.getByRole('radio', { name: /Strong/ }).check();
+    await runPrimary(app);
+    await expect(advice).toHaveText(/We recommend keeping your original file\.$/);
+    expectNoErrors(errors);
+  });
+
   test('images to PDF supports JPEG (with EXIF), PNG and WebP', async ({ app, errors }) => {
     await openTool(app, 'images-to-pdf');
     const webp = await app.evaluate(async () => {

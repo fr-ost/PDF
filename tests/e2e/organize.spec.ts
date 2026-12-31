@@ -67,6 +67,37 @@ test.describe('organize tools', () => {
     expectNoErrors(errors);
   });
 
+  test('split counts the files that its preview leaves out', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('long.pdf', await makeTextPdf({ pages: 230 }))]);
+    await expect(app.getByTestId('primary-action')).toHaveText('Split into 230 files');
+    await expect(app.getByRole('list', { name: 'Files to be created' }).getByRole('listitem').last()).toHaveText('and 30 more files');
+    expectNoErrors(errors);
+  });
+
+  test('split says why there is nothing to split', async ({ app, errors }) => {
+    await openTool(app, 'split');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByText('Custom ranges').click();
+    await app.getByLabel('Ranges', { exact: true }).fill('1-last');
+    await expect(app.getByTestId('primary-action')).toBeDisabled();
+    await expect(app.getByText('That is still the whole document in one file.')).toBeVisible();
+    // The same pages backwards are another document.
+    await app.getByLabel('Ranges', { exact: true }).fill('3-1');
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    expectNoErrors(errors);
+  });
+
+  for (const [tool, text] of [['split', 'This PDF has only one page.'], ['extract', 'last (1 page)']] as const) {
+    test(`${tool} describes a PDF with one page as such`, async ({ app, errors }) => {
+      await openTool(app, tool);
+      await addFiles(app, [pdfFile('one.pdf', await makeTextPdf({ pages: 1 }))]);
+      await expect(app.getByText(text)).toBeVisible();
+      expectNoErrors(errors);
+    });
+  }
+
   test('extract selected pages into one PDF', async ({ app, errors }) => {
     await openTool(app, 'extract');
     await addFiles(app, [pdfFile('book.pdf', await makeTextPdf({ pages: 6 }))]);
@@ -151,6 +182,16 @@ test.describe('organize tools', () => {
     await app.getByRole('dialog').getByRole('button', { name: 'Delete pages' }).click();
     const out = await downloadResult(app);
     expect(pageNumbers(await extractText(out.bytes))).toEqual(['2', '4']);
+    expectNoErrors(errors);
+  });
+
+  test('the question before deleting names a single page', async ({ app, errors }) => {
+    await openTool(app, 'delete-pages');
+    await addFiles(app, [pdfFile('trim.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await app.getByTestId('page-card').nth(2).click();
+    await runPrimary(app);
+    await expect(app.getByRole('dialog')).toContainText('Page 3 will be removed from the new PDF. 2 pages will remain.');
     expectNoErrors(errors);
   });
 

@@ -25,6 +25,9 @@ const MODES: { value: ModeKind; label: string; description: string }[] = [
   { value: 'split-before', label: 'At selected pages', description: 'Click pages where a new PDF should begin.' },
 ];
 
+/** Longest list of files in the preview. */
+const PREVIEW_LIMIT = 200;
+
 export default function SplitTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const ws = usePageWorkspace(files.entries);
@@ -40,6 +43,7 @@ export default function SplitTool({ tool, initialFiles }: ToolProps) {
   const mode: SplitMode = kind === 'ranges' ? { kind, ranges } : kind === 'fixed-size' ? { kind, size } : kind === 'split-before' ? { kind, pages: cutPages } : { kind };
   const groups = useMemo(() => (pageCount ? computeSplitGroups(mode, pageCount) : null), [pageCount, kind, ranges, size, cutPages.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const valid = groups?.ok ? groups.groups : [];
+  const whole = valid.length === 1 && valid[0]!.length === pageCount && valid[0]!.every((page, i) => page === i);
   const stem = baseName(entry?.name ?? 'document');
 
   const apply = () =>
@@ -55,7 +59,7 @@ export default function SplitTool({ tool, initialFiles }: ToolProps) {
       tool={tool}
       files={files}
       task={task}
-      primary={{ label: valid.length ? `Split into ${pluralize(valid.length, 'file')}` : 'Split PDF', onClick: () => void apply(), disabled: !entry || valid.length === 0 || (valid.length === 1 && valid[0]!.length === pageCount), hint: groups && !groups.ok && (kind !== 'ranges' || ranges.trim()) ? groups.error : undefined }}
+      primary={{ label: valid.length ? `Split into ${pluralize(valid.length, 'file')}` : 'Split PDF', onClick: () => void apply(), disabled: !entry || valid.length === 0 || whole, hint: groups && !groups.ok && (kind !== 'ranges' || ranges.trim()) ? groups.error : whole ? (pageCount === 1 ? 'This PDF has only one page.' : 'That is still the whole document in one file.') : undefined }}
       result={task.result ? <ResultPanel outputs={task.result} title="Your PDF was split" zipName={`${stem}-split.zip`} onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }} /> : null}
       options={
         <>
@@ -81,12 +85,13 @@ export default function SplitTool({ tool, initialFiles }: ToolProps) {
             <div>
               <p className="mb-1.5 text-[13px] font-medium">Result preview</p>
               <ol className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-line p-2 text-xs" aria-label="Files to be created">
-                {valid.slice(0, 200).map((g, i) => (
+                {valid.slice(0, PREVIEW_LIMIT).map((g, i) => (
                   <li key={i} className="flex justify-between gap-2">
                     <span className="truncate text-fg-muted">File {i + 1}</span>
                     <span className="tabular-nums">{g.length === 1 ? `page ${g[0]! + 1}` : `pages ${formatPageList(g)}`}</span>
                   </li>
                 ))}
+                {valid.length > PREVIEW_LIMIT ? <li className="text-fg-muted">and {pluralize(valid.length - PREVIEW_LIMIT, 'more file')}</li> : null}
               </ol>
             </div>
           ) : null}
