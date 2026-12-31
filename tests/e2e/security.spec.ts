@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import type { Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
@@ -7,6 +8,15 @@ import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 import { protectPdf, ALL_PERMISSIONS } from '../../src/pdf/engines/security';
 
 const fixture = (name: string) => new Uint8Array(readFileSync(resolve(import.meta.dirname, '../fixtures', name)));
+
+/** Adds a PDF with a password to the open tool and enters the password. */
+async function addLocked(app: Page): Promise<void> {
+  const locked = await protectPdf({ bytes: await makeTextPdf({ pages: 1 }), name: 'l.pdf' }, { userPassword: 'pw', permissions: ALL_PERMISSIONS });
+  await addFiles(app, [pdfFile('secret.pdf', locked)]);
+  await app.getByRole('dialog').getByLabel('Password').fill('pw');
+  await app.keyboard.press('Enter');
+  await expect(app.getByRole('dialog')).toHaveCount(0);
+}
 
 test.describe('security tools', () => {
   test('protect encrypts so the file needs the password', async ({ app, errors }) => {
@@ -75,6 +85,32 @@ test.describe('security tools', () => {
     expect((await extractText(out.bytes)).length).toBe(3);
     expectNoErrors(errors);
   });
+
+  test('says that new files made from a protected PDF have no password', async ({ app, errors }) => {
+    const note = app.getByText('New files will have no password.');
+    await openTool(app, 'merge');
+    await addFiles(app, [pdfFile('open.pdf', await makeTextPdf({ pages: 1 }))]);
+    await expect(app.getByTestId('file-tile')).toContainText('1 page');
+    await expect(note).toHaveCount(0);
+    await addLocked(app);
+    await expect(note).toBeVisible();
+    // On phones the note comes along with the button.
+    await app.setViewportSize({ width: 390, height: 500 });
+    await expect(app.getByTestId('floating-action').getByText('New files will have no password.')).toBeVisible();
+    await app.getByRole('button', { name: 'Remove secret.pdf' }).click();
+    await expect(note).toHaveCount(0);
+    expectNoErrors(errors);
+  });
+
+  for (const tool of ['protect', 'unlock', 'pdf-to-images']) {
+    test(`does not say so in ${tool}`, async ({ app, errors }) => {
+      await openTool(app, tool);
+      await addLocked(app);
+      await expect(app.getByTestId('primary-action')).toBeVisible();
+      await expect(app.getByText('New files will have no password.')).toHaveCount(0);
+      expectNoErrors(errors);
+    });
+  }
 
   test('redaction removes searched text and verifies the result', async ({ app, errors }) => {
     const doc = await PDFDocument.create();

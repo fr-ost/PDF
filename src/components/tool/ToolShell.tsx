@@ -17,7 +17,7 @@ import { Card } from '../ui/Card';
 import { Alert } from '../ui/Feedback';
 import { Dropzone } from './Dropzone';
 import { PasswordPrompt } from './PasswordPrompt';
-import { ErrorPanel, TaskProgress } from './TaskPanels';
+import { ErrorPanel, PasswordNote, TaskProgress } from './TaskPanels';
 
 export interface TaskView {
   status: TaskStatus;
@@ -232,6 +232,7 @@ export function ToolShell({
                   {floating ? null : progress}
                   {primary && task.status !== 'running' ? (
                     <>
+                      <PasswordNote tool={tool} files={files} />
                       <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy} data-testid="primary-action">
                         {primary.label}
                       </Button>
@@ -251,9 +252,12 @@ export function ToolShell({
             <div ref={floatingRef} tabIndex={-1} role="group" aria-label={task.status === 'running' ? 'Progress' : tool.name} className="glass fixed inset-x-0 bottom-0 z-30 animate-pop-in space-y-3 border-t border-line px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 outline-none lg:hidden" data-testid="floating-action">
               {progress}
               {primary && task.status !== 'running' ? (
-                <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
-                  {primary.label}
-                </Button>
+                <>
+                  <PasswordNote tool={tool} files={files} />
+                  <Button variant={primary.tone === 'danger' ? 'danger' : 'primary'} size="lg" className="w-full" onClick={primary.onClick} disabled={primary.disabled || files.busy}>
+                    {primary.label}
+                  </Button>
+                </>
               ) : null}
             </div>,
             document.body,

@@ -45,6 +45,8 @@ export interface ToolDefinition {
   multiple: boolean;
   /** Never saves a PDF, so notices about what a new copy loses don't apply. */
   readOnly?: boolean;
+  /** Sets or removes the password itself, so it needs no notice that new files have none. */
+  setsPassword?: boolean;
   keywords: string[];
   component: LazyExoticComponent<ComponentType<ToolProps>>;
   /** Starts loading the tool's code ahead of time (hover, focus, idle). */
@@ -86,8 +88,8 @@ export const TOOLS: ToolDefinition[] = [
   tool({ id: 'sign', name: 'Sign PDF', description: 'Draw your signature and place it anywhere on the document.', category: 'edit', icon: Signature, accepts: 'pdf', multiple: false, keywords: ['signature', 'e-sign', 'initials'] }, () => import('./editor/SignTool')),
   tool({ id: 'watermark', name: 'Watermark', description: 'Stamp text or an image across pages with full control over style.', category: 'edit', icon: Droplet, accepts: 'pdf', multiple: false, keywords: ['stamp', 'confidential', 'draft', 'logo'] }, () => import('./watermark/WatermarkTool')),
   tool({ id: 'page-numbers', name: 'Page numbers', description: 'Number pages with your choice of position, format and style.', category: 'edit', icon: Hash, accepts: 'pdf', multiple: false, keywords: ['numbering', 'pagination', 'footer'] }, () => import('./page-number/PageNumberTool')),
-  tool({ id: 'protect', name: 'Protect PDF', description: 'Encrypt a PDF with a password using AES-256.', category: 'security', icon: Lock, accepts: 'pdf', multiple: false, keywords: ['encrypt', 'password', 'secure'] }, () => import('./security/ProtectTool')),
-  tool({ id: 'unlock', name: 'Unlock PDF', description: 'Remove password protection from a PDF you have the password for.', category: 'security', icon: LockOpen, accepts: 'pdf', multiple: false, keywords: ['decrypt', 'remove password'] }, () => import('./security/UnlockTool')),
+  tool({ id: 'protect', name: 'Protect PDF', description: 'Encrypt a PDF with a password using AES-256.', category: 'security', icon: Lock, accepts: 'pdf', multiple: false, setsPassword: true, keywords: ['encrypt', 'password', 'secure'] }, () => import('./security/ProtectTool')),
+  tool({ id: 'unlock', name: 'Unlock PDF', description: 'Remove password protection from a PDF you have the password for.', category: 'security', icon: LockOpen, accepts: 'pdf', multiple: false, setsPassword: true, keywords: ['decrypt', 'remove password'] }, () => import('./security/UnlockTool')),
   tool({ id: 'redact', name: 'Redact PDF', description: 'Permanently remove sensitive text and areas — not just cover them.', category: 'security', icon: EyeOff, accepts: 'pdf', multiple: false, keywords: ['black out', 'censor', 'privacy', 'hide'] }, () => import('./security/RedactTool')),
   tool({ id: 'ai-chat', name: 'Chat with PDF', description: 'Ask Unique AI anything about your PDF and get answers with page references.', category: 'ai', icon: MessagesSquare, accepts: 'pdf', multiple: false, readOnly: true, keywords: ['ask', 'question', 'chat', 'ai', 'assistant', 'talk to pdf', 'q&a', 'unique ai'] }, () => import('./ai-chat/AiChatTool')),
   tool({ id: 'ai-summary', name: 'AI Summary', description: 'Get the key points of any PDF in seconds with Unique AI.', category: 'ai', icon: Sparkles, accepts: 'pdf', multiple: false, readOnly: true, keywords: ['summarize', 'summary', 'tldr', 'key points', 'ai', 'digest', 'unique ai'] }, () => import('./ai-summary/AiSummaryTool')),

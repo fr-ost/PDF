@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Download, ExternalLink, FileArchive, FileText, Image as ImageIcon, RefreshCw, RotateCcw, ScrollText } from 'lucide-react';
+import { Download, ExternalLink, FileArchive, FileText, Image as ImageIcon, LockOpen, RefreshCw, RotateCcw, ScrollText } from 'lucide-react';
 import { describeError, isFileChanged } from '../../pdf/errors';
 import { openPdfDocument, destroyPdfDocument } from '../../pdf/renderers/pdfjs';
 import { renderPageToCanvas } from '../../pdf/renderers/render';
 import { openInViewer, saveOutput, type OutputFile } from '../../services/export-service/download';
 import { runInWorker } from '../../pdf/workers/client';
+import type { ToolDefinition } from '../../features/registry';
+import type { FileListApi } from '../../hooks/useFileList';
 import { takeLostFocus } from '../../hooks/useFocus';
 import { formatBytes, pluralize } from '../../utils/format';
 import { onFirstClick } from '../../utils/onFirstClick';
@@ -66,6 +68,17 @@ export function ErrorPanel({ error, onRetry, onReplace, onDismiss }: { error: un
     >
       <span data-testid="error-message">{info.message}</span> <span className="text-fg-subtle">{info.recovery}</span>
     </Alert>
+  );
+}
+
+/** Shown with the main button when a PDF needed a password: what is saved from it is open to everyone. */
+export function PasswordNote({ tool, files }: { tool: ToolDefinition; files: FileListApi }) {
+  if (tool.readOnly || tool.setsPassword || !files.entries.some((e) => e.password)) return null;
+  return (
+    <p className="flex items-start gap-2 text-[12.5px] text-fg-muted">
+      <LockOpen size={14} className="mt-0.5 shrink-0" aria-hidden />
+      <span>New files will have no password. Protect PDF can add one.</span>
+    </p>
   );
 }
 
