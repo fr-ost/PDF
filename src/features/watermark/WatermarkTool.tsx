@@ -107,7 +107,7 @@ export default function WatermarkTool({ tool, initialFiles }: ToolProps) {
             </>
           ) : (
             <>
-              <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" className="sr-only" aria-label="Choose watermark image" onChange={async (e) => {
+              <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" className="sr-only" tabIndex={-1} aria-label="Choose watermark image" onChange={async (e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
                 if (!file) return;

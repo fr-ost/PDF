@@ -105,7 +105,8 @@ const PageCard = memo(function PageCard({ page, selected, sortable, selectable, 
     onSelect(page.key, e.shiftKey ? 'range' : 'toggle');
   };
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' && selectable) {
+    // In a sortable grid, Space picks the page up instead.
+    if (selectable && (e.key === 'Enter' || (e.key === ' ' && !sortable))) {
       e.preventDefault();
       onSelect(page.key, e.shiftKey ? 'range' : 'toggle');
       return;

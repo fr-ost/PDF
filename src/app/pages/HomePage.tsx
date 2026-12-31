@@ -8,6 +8,7 @@ import { TextInput } from '../../components/ui/Form';
 import { Alert, Kbd } from '../../components/ui/Feedback';
 import { detectKind } from '../../services/file-service/files';
 import { handOffFiles, navigate, routeHref, type Category } from '../router';
+import { chooseWithArrowKeys } from '../../utils/arrowKeys';
 import { pluralize, quoteNames } from '../../utils/format';
 import { cn } from '../../utils/cn';
 import { ToolCard, trackSpotlight } from './ToolCard';
@@ -189,13 +190,14 @@ export function HomePage() {
           </div>
         </div>
         {!filtered ? (
-          <div className="mt-5 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter by category">
+          <div className="mt-5 flex flex-wrap gap-1.5" role="tablist" aria-label="Filter by category" onKeyDown={chooseWithArrowKeys}>
             {(['all', ...CATEGORIES] as Filter[]).map((f) => (
               <button
                 key={f}
                 type="button"
                 role="tab"
                 aria-selected={filter === f}
+                tabIndex={filter === f ? 0 : -1}
                 onClick={() => setFilter(f)}
                 style={f === 'all' ? undefined : accentStyle(f)}
                 className={cn(

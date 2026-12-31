@@ -1,5 +1,6 @@
-import { useId, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useId, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
+import { chooseWithArrowKeys } from '../../utils/arrowKeys';
 import { cn } from '../../utils/cn';
 
 const control =
@@ -145,7 +146,7 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
   const index = Math.max(0, options.findIndex((o) => o.value === value));
   const thumb: CSSProperties = { width: `calc((100% - 4px) / ${options.length})`, transform: `translateX(${index * 100}%)` };
   return (
-    <div role="radiogroup" aria-label={label} className={cn('relative flex w-full rounded-xl border border-line bg-surface-2/80 p-0.5', className)}>
+    <div role="radiogroup" aria-label={label} onKeyDown={chooseWithArrowKeys} className={cn('relative flex w-full rounded-xl border border-line bg-surface-2/80 p-0.5', className)}>
       <span aria-hidden className="absolute bottom-0.5 left-0.5 top-0.5 rounded-[10px] bg-surface shadow-[0_1px_3px_rgb(0_0_0/0.1)] ring-1 ring-line transition-transform duration-300 ease-[var(--ease-out-expo)] dark:bg-surface-3" style={thumb} />
       {options.map((opt) => (
         <button
@@ -155,15 +156,6 @@ export function Segmented<T extends string>({ value, onChange, options, label, s
           aria-checked={value === opt.value}
           title={opt.description}
           onClick={() => onChange(opt.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-              e.preventDefault();
-              onChange(options[(index + 1) % options.length]!.value);
-            } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              onChange(options[(index - 1 + options.length) % options.length]!.value);
-            }
-          }}
           tabIndex={value === opt.value ? 0 : -1}
           className={cn(
             'relative z-10 min-w-0 flex-1 truncate whitespace-nowrap rounded-[10px] px-2 font-medium transition-colors duration-200',
@@ -187,38 +179,19 @@ export interface ChoiceOption<T extends string> {
 
 /** Radio group rendered as a grid of cards (icon, label, one-line description). */
 export function ChoiceCards<T extends string>({ value, onChange, options, label, columns = 2 }: { value: T; onChange: (v: T) => void; options: ChoiceOption<T>[]; label: string; columns?: 2 | 3 }) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const index = Math.max(0, options.findIndex((o) => o.value === value));
-  const move = (to: number) => {
-    const next = (to + options.length) % options.length;
-    onChange(options[next]!.value);
-    refs.current[next]?.focus();
-  };
   return (
-    <div role="radiogroup" aria-label={label} className={cn('grid gap-2', columns === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
-      {options.map((opt, i) => {
+    <div role="radiogroup" aria-label={label} onKeyDown={chooseWithArrowKeys} className={cn('grid gap-2', columns === 3 ? 'grid-cols-3' : 'grid-cols-2')}>
+      {options.map((opt) => {
         const selected = opt.value === value;
         const Icon = opt.icon;
         return (
           <button
             key={opt.value}
-            ref={(el) => {
-              refs.current[i] = el;
-            }}
             type="button"
             role="radio"
             aria-checked={selected}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                e.preventDefault();
-                move(index + 1);
-              } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                move(index - 1);
-              }
-            }}
             className={cn(
               'btn-press group relative flex min-w-0 flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-200',
               selected ? 'border-primary/45 bg-primary-soft shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-primary)_10%,transparent)]' : 'border-line bg-surface hover:border-line-strong hover:bg-surface-2/60 dark:bg-surface-2/40',
