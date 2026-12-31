@@ -8,7 +8,7 @@
  *   no password guessing or bypassing of any kind.
  * - Converts parser failures into typed, user-friendly errors.
  */
-import { EncryptedPDFError, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from '@cantoo/pdf-lib';
+import { EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFRawStream, PDFRef, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { pruneDocument } from './prune';
 import { encryptLooseStrings } from './encryptStrings';
@@ -159,7 +159,33 @@ export async function loadPdf(source: PdfSource): Promise<LoadedPdf> {
     throw new PdfToolError('CORRUPT', `The page structure is broken (${describeParseError(err)}).`, name);
   }
   if (pageCount === 0) throw new PdfToolError('CORRUPT', 'The document contains no readable pages.', name);
+  repairParents(doc);
   return { doc, wasEncrypted };
+}
+
+/**
+ * Makes every page name the page tree node that really contains it. Viewers
+ * walk the tree downwards and do not notice a wrong link, but whatever a page
+ * inherits (size, rotation, resources) is looked up through it.
+ */
+function repairParents(doc: PDFDocument): void {
+  const { context, catalog } = doc;
+  const parentKey = PDFName.of('Parent');
+  const visited = new Set<unknown>();
+  const queue = [catalog.get(PDFName.of('Pages'))];
+  for (let ref = queue.pop(); ref; ref = queue.pop()) {
+    if (!(ref instanceof PDFRef) || visited.has(ref)) continue;
+    visited.add(ref);
+    const node = context.lookup(ref);
+    const kids = node instanceof PDFDict ? node.lookup(PDFName.of('Kids')) : undefined;
+    if (!(kids instanceof PDFArray)) continue;
+    for (const kid of kids.asArray()) {
+      const child = context.lookup(kid);
+      if (!(child instanceof PDFDict) || visited.has(kid)) continue;
+      if (child.get(parentKey) !== ref) child.set(parentKey, ref);
+      queue.push(kid);
+    }
+  }
 }
 
 async function openEncrypted(bytes: Uint8Array, name: string, password: string | undefined): Promise<PDFDocument> {

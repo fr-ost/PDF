@@ -7,6 +7,7 @@ import { createZip, uniqueNames } from '../../src/services/zip-service/zip';
 import { unzipSync } from 'fflate';
 import { makeTextPdf, source } from '../helpers/fixtures';
 import { extractText } from '../helpers/pdfjs';
+import { getPageGeometry } from '../../src/pdf/engines/geometry';
 
 describe('malformed and hostile input', () => {
   it('rejects empty files and non-PDF data', async () => {
@@ -48,6 +49,18 @@ describe('malformed and hostile input', () => {
     doc.catalog.set((await import('@cantoo/pdf-lib')).PDFName.of('OpenAction'), doc.context.register(js));
     const out = await assembleNew([source(await doc.save())], [{ source: 0, page: 0 }]);
     expect(Buffer.from(out).toString('latin1')).not.toContain('pwned');
+  });
+
+  it('repairs pages that name the wrong parent', async () => {
+    const { PDFName } = await import('@cantoo/pdf-lib');
+    const doc = await PDFDocument.create();
+    for (let i = 0; i < 2; i++) doc.addPage([200, 300]);
+    doc.getPage(0).node.set(PDFName.of('Parent'), doc.context.trailerInfo.Root!);
+    const bytes = await doc.save({ useObjectStreams: false });
+    const { doc: loaded } = await loadPdf(source(bytes));
+    expect(getPageGeometry(loaded.getPage(0))).toMatchObject({ rotation: 0, width: 200, height: 300 });
+    const out = await assembleNew([source(bytes)], [{ source: 0, page: 0, rotate: 90 }]);
+    expect((await PDFDocument.load(out)).getPage(0).getRotation().angle).toBe(90);
   });
 
   it('handles unusual page sizes', async () => {

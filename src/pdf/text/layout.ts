@@ -1,0 +1,594 @@
+/**
+ * Finds the paragraphs of a page. A PDF does not store them, only letters at
+ * positions, so a line counts as the continuation of the one above only when
+ * it had to wrap there: its first word would not have fitted any more. That
+ * keeps tables, addresses and lists apart, whose lines end on purpose.
+ */
+import type { Box } from '../engines/geometry';
+import type { PageContent, Paint, Rule, TextShow } from './content';
+import { Frame, isSpace, median, readLines, ruleSpan, type TextChar, type TextLine } from './lines';
+import type { Align, LineEnd } from './model';
+import type { PdfFont } from './pdfFont';
+
+export interface StyledChar extends TextChar {
+  /** Index into the block's styles. */
+  style: number;
+}
+
+export interface BlockLine {
+  t: number;
+  /** Extent of the visible text. */
+  s0: number;
+  s1: number;
+  chars: StyledChar[];
+  end: LineEnd;
+}
+
+export interface Decoration {
+  /** Middle of the line, measured from the baseline (up is positive), and its thickness. */
+  offset: number;
+  thickness: number;
+  css: string;
+}
+
+export interface TextStyle {
+  /** A string in this style: its state is what new letters are drawn with. */
+  show: TextShow;
+  font: PdfFont;
+  size: number;
+  fill: Paint;
+  opacity: number;
+  /** Height of the letters' baseline above that of the line. */
+  rise: number;
+  /** Extra space after every letter. */
+  spacing: number;
+  underline?: Decoration;
+  strike?: Decoration;
+}
+
+export interface TextBlock {
+  /** Stays the same as long as the page's instructions do. */
+  id: string;
+  frame: Frame;
+  vertical: boolean;
+  rtl: boolean;
+  lines: BlockLine[];
+  styles: TextStyle[];
+  align: Align;
+  /** The column the text is set in. */
+  left: number;
+  right: number;
+  /** Whether other lines show where that column ends. */
+  hasColumn: boolean;
+  /** Distance between baselines. */
+  leading: number;
+  /** Position in the drawing order. */
+  order: number;
+}
+
+/** The text blocks of a page in drawing order. */
+export function layoutText(content: PageContent, pageBox: Box, shows: readonly TextShow[] = content.shows.filter((show) => !show.hidden)): TextBlock[] {
+  const lines = joinLeadIns(readLines(content, shows));
+  const groups = new Map<string, TextLine[]>();
+  for (const line of lines) {
+    const key = `${line.frame.angle}|${line.vertical}`;
+    const group = groups.get(key);
+    if (group) group.push(line);
+    else groups.set(key, [line]);
+  }
+  const blocks = [...groups.values()].flatMap((group) => {
+    const grid = new LineGrid(group, content.rules);
+    const paragraphs = grid.chains().flatMap((chain) => splitChain(chain, grid));
+    return shareColumns(paragraphs.map((paragraph) => makeBlock(paragraph, grid, pageBox)));
+  });
+  return blocks.sort((a, b) => a.order - b.order);
+}
+
+/**
+ * A heading that starts a paragraph on the same line is often set apart by
+ * more than a space. It belongs to the line when the next line runs under both.
+ */
+function joinLeadIns(lines: TextLine[]): TextLine[] {
+  const rows = new Map<string, TextLine[]>();
+  for (const line of lines) {
+    const key = `${line.frame.angle}|${line.vertical}|${Math.round(line.t)}`;
+    const row = rows.get(key);
+    if (row) row.push(line);
+    else rows.set(key, [line]);
+  }
+  const joined = new Set<TextLine>();
+  for (const row of rows.values()) {
+    if (row.length < 2 || row.length > 6) continue;
+    row.sort((a, b) => a.s0 - b.s0);
+    for (let i = 0; i + 1 < row.length; i++) {
+      const [a, b] = [row[i]!, row[i + 1]!];
+      const gap = b.s0 - a.s1;
+      if (joined.has(a) || Math.abs(a.t - b.t) > 0.06 * a.size || !sameSize(a, b) || gap <= 0 || gap > 2 * a.size || b.s1 - b.s0 < 8 * b.size) continue;
+      const under = lines.filter((line) => line.frame === a.frame && line.t < a.t - 0.75 * a.size && line.t > a.t - 1.6 * a.size && overlap(line, { s0: a.s0, s1: b.s1 }) > 0);
+      const [below] = under;
+      if (under.length !== 1 || !below || !sameSize(below, b) || Math.abs(below.s0 - a.s0) > 0.15 * a.size || below.s1 > b.s1 + 0.15 * a.size || below.s1 < b.s0 + a.size) continue;
+      const last = a.chars.at(-1)!;
+      if (!isSpace(last)) a.chars.push({ text: ' ', glyphs: [], s: a.s1, t: a.t, width: gap, size: a.size, gap: true });
+      a.chars.push(...b.chars);
+      a.s1 = b.s1;
+      joined.add(b);
+    }
+  }
+  return lines.filter((line) => !joined.has(line));
+}
+
+// --- Neighbours -----------------------------------------------------------------------
+
+const overlap = (a: { s0: number; s1: number }, b: { s0: number; s1: number }): number => Math.min(a.s1, b.s1) - Math.max(a.s0, b.s0);
+
+/** Lines of one direction, from top to bottom. */
+class LineGrid {
+  readonly lines: TextLine[];
+  private readonly separators: { s0: number; s1: number; t: number }[];
+  private readonly index = new Map<TextLine, number>();
+
+  constructor(lines: TextLine[], rules: Rule[]) {
+    this.lines = [...lines].sort((a, b) => b.t - a.t || a.s0 - b.s0);
+    this.lines.forEach((line, i) => this.index.set(line, i));
+    const decorations = new Set(lines.flatMap((line) => line.chars.flatMap((c) => [c.underline, c.strike])));
+    this.separators = rules.flatMap((rule) => {
+      const span = decorations.has(rule) ? undefined : ruleSpan(rule, lines[0]!.frame);
+      return span && span.s1 - span.s0 > span.t1 - span.t0 ? [{ s0: span.s0, s1: span.s1, t: (span.t0 + span.t1) / 2 }] : [];
+    });
+  }
+
+  /** The nearest line above (-1) or below (1) that shares some width with this one. */
+  neighbour(line: TextLine, direction: 1 | -1, reach = 2.4): TextLine | undefined {
+    for (let i = this.index.get(line)! + direction; i >= 0 && i < this.lines.length; i += direction) {
+      const other = this.lines[i]!;
+      const distance = Math.abs(line.t - other.t);
+      if (distance > reach * Math.max(line.size, other.size)) {
+        if (distance > reach * 4 * line.size) return undefined;
+        continue;
+      }
+      if (distance > 0.3 * Math.max(line.size, other.size) && overlap(line, other) > 0) return other;
+    }
+    return undefined;
+  }
+
+  /** Whether something short stands next to this line, as in the cells of a table. */
+  isTableRow(line: TextLine): boolean {
+    const at = this.index.get(line)!;
+    for (const step of [-1, 1]) {
+      for (let i = at + step; i >= 0 && i < this.lines.length && Math.abs(this.lines[i]!.t - line.t) < 0.1 * line.size; i += step) {
+        const other = this.lines[i]!;
+        const gap = Math.max(line.s0 - other.s1, other.s0 - line.s1);
+        if (other.s1 - other.s0 < 8 * line.size && gap > 0.5 * line.size) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether a list mark stands on its own in front of this line. */
+  hasBullet(line: TextLine): boolean {
+    const at = this.index.get(line)!;
+    for (const step of [-1, 1]) {
+      for (let i = at + step; i >= 0 && i < this.lines.length && Math.abs(this.lines[i]!.t - line.t) < 0.35 * line.size; i += step) {
+        const other = this.lines[i]!;
+        const gap = line.s0 - other.s1;
+        if (gap > 0 && gap < 4 * line.size && visible(other).length <= 5 && LIST_MARK.test(`${textOf(other)} `)) return true;
+      }
+    }
+    return false;
+  }
+
+  isSeparated(above: TextLine, below: TextLine): boolean {
+    const width = Math.min(above.s1 - above.s0, below.s1 - below.s0);
+    const span = { s0: Math.max(above.s0, below.s0), s1: Math.min(above.s1, below.s1) };
+    return this.separators.some((r) => r.t < above.t + 0.1 * above.size && r.t > below.t + 0.45 * below.size && overlap(r, span) > 0.6 * Math.min(width, span.s1 - span.s0));
+  }
+
+  /** Runs of lines where each one is directly below the other. */
+  chains(): TextLine[][] {
+    const next = new Map<TextLine, TextLine>();
+    const hasPrevious = new Set<TextLine>();
+    for (const line of this.lines) {
+      const below = this.neighbour(line, 1);
+      if (!below || this.neighbour(below, -1) !== line || this.isSeparated(line, below)) continue;
+      next.set(line, below);
+      hasPrevious.add(below);
+    }
+    return this.lines.filter((line) => !hasPrevious.has(line)).map((first) => {
+      const chain = [first];
+      for (let line = next.get(first); line; line = next.get(line)) chain.push(line);
+      return chain;
+    });
+  }
+}
+
+// --- Paragraphs -----------------------------------------------------------------------
+
+interface Paragraph {
+  lines: TextLine[];
+  ends: LineEnd[];
+  align: Align;
+  left: number;
+  right: number;
+}
+
+const visible = (line: TextLine): TextChar[] => line.chars.filter((c) => !isSpace(c));
+const textOf = (line: TextLine): string => line.chars.map((c) => c.text).join('');
+const center = (line: TextLine): number => (line.s0 + line.s1) / 2;
+const sameSize = (a: TextLine, b: TextLine): boolean => Math.abs(a.size - b.size) <= 0.1 * Math.max(a.size, b.size);
+
+const LIST_MARK = /^\s*(?:[•◦▪▫■□●○‣⁃∙·\uf0b7\uf0a7]|[–—*\ufffd-]\s|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]\s)/;
+/** First parts that keep their hyphen when a line ends after it. */
+const COMPOUND = /(?:^|[\s(])(?:self|well|non|co|ex|anti|semi|multi|pre|post|cross|high|low|long|short|full|half|part|real|open|state|so|all|two|three|four|one|first|second|third|end|user|e|re)-$/i;
+
+/** Width up to the first place where a line could wrap. */
+function firstWordWidth(line: TextLine): number {
+  const chars = line.chars.slice(line.chars.findIndex((c) => !isSpace(c)));
+  const stop = chars.findIndex((c, i) => isSpace(c) || (i > 0 && /[-\u2013\u2014]$/.test(c.text)) || /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(c.text));
+  const last = stop < 0 ? chars.at(-1)! : isSpace(chars[stop]!) ? chars[stop - 1]! : chars[stop]!;
+  return last.s + last.width - chars[0]!.s;
+}
+
+function spaceIn(line: TextLine): number {
+  const widths = line.chars.filter(isSpace).map((c) => c.width);
+  return widths.length ? median(widths) : 0.27 * line.size;
+}
+
+/** Usual distance between words, with everything that widens or narrows the spaces. */
+export function wordGap(line: { chars: TextChar[] }): number {
+  const gaps: number[] = [];
+  let last: TextChar | undefined;
+  let hasSpace = false;
+  for (const char of line.chars) {
+    if (isSpace(char)) {
+      hasSpace = true;
+      continue;
+    }
+    if (last && hasSpace) gaps.push(char.s - last.s - last.width);
+    last = char;
+    hasSpace = false;
+  }
+  return median(gaps);
+}
+
+const markOf = (line: TextLine, end: 'first' | 'last'): unknown => {
+  const chars = visible(line);
+  const marked = (end === 'first' ? chars[0] : chars.at(-1))?.glyphs[0]?.show.state.marked;
+  return marked?.mcid === undefined ? undefined : `${marked.unit.id}|${marked.mcid}`;
+};
+
+const lookOf = (char: TextChar): string => {
+  const { font, fill } = char.glyphs[0]!.show.state;
+  return `${font!.font.family}|${font!.font.bold}|${font!.font.italic}|${fill.css}`;
+};
+
+/** Whether nearly all letters of a line look the same, and how. */
+function dominantLook(line: TextLine): string {
+  const counts = new Map<string, number>();
+  for (const char of visible(line)) counts.set(lookOf(char), (counts.get(lookOf(char)) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0]![0];
+}
+
+/** Cuts a run of lines into paragraphs. */
+function splitChain(chain: TextLine[], grid: LineGrid): Paragraph[] {
+  const gaps = chain.slice(1).map((line, i) => chain[i]!.t - line.t);
+  const paragraphs: Paragraph[] = [];
+  let current: TextLine[] = [chain[0]!];
+  let ends: LineEnd[] = [];
+  const close = (): void => {
+    paragraphs.push({ lines: current, ends: [...ends, 'break'], ...measure(current) });
+  };
+  for (let i = 0; i + 1 < chain.length; i++) {
+    const end = continuation(chain, i, gaps, current, grid);
+    if (end) {
+      ends.push(end);
+      current.push(chain[i + 1]!);
+    } else {
+      close();
+      current = [chain[i + 1]!];
+      ends = [];
+    }
+  }
+  close();
+  return paragraphs;
+}
+
+/** How line `i` runs on into the next one, or undefined when the paragraph ends. */
+function continuation(chain: TextLine[], i: number, gaps: number[], paragraph: TextLine[], grid: LineGrid): LineEnd | undefined {
+  const a = chain[i]!;
+  const b = chain[i + 1]!;
+  const em = Math.max(a.size, b.size);
+  if (!sameSize(a, b) || a.rtl !== b.rtl) return undefined;
+  const gap = gaps[i]!;
+  if (gap < 0.75 * em || gap > 2.1 * em) return undefined;
+  // More space than between the lines before or after: a new paragraph.
+  const before = paragraph.length > 1 ? median(paragraph.slice(1).map((line, k) => paragraph[k]!.t - line.t)) : undefined;
+  if (before !== undefined && Math.abs(gap - before) > 0.12 * before) return undefined;
+  const after = chain[i + 2] && sameSize(b, chain[i + 2]!) ? gaps[i + 1]! : undefined;
+  if (before === undefined && after !== undefined && gap > 1.15 * after) return undefined;
+
+  const text = textOf(a).trimEnd();
+  const next = textOf(b).trimStart();
+  const start = visible(b)[0]!;
+  if (start.t - b.t > 0.15 * em && start.size < 0.85 * b.size) return undefined; // the mark of a footnote
+  if (grid.hasBullet(b)) return undefined;
+  if (LIST_MARK.test(next) && !(/^[-–—*]/.test(next) && /\w$/.test(text) && Math.abs(b.s0 - a.s0) < 0.1 * em && paragraph.length > 1)) return undefined;
+
+  const edges = columnOf(chain, i);
+  const place = placement(paragraph, b, edges);
+  if (!place) return undefined;
+  const roomLeft = place === 'center' ? edges.width - (a.s1 - a.s0) : place === 'right' ? a.s0 - edges.left : edges.right - a.s1;
+  const hyphenated = hyphenation(text, next, a, b);
+  const letters = visible(a).length;
+  const fits = spaceIn(a) + firstWordWidth(b) <= roomLeft + 0.05 * em;
+  // Ragged text can end early, and centred text does not show how wide its column is, but a sentence that goes on tells.
+  const isLong = place === 'left' ? letters >= 24 && a.s1 - a.s0 > 0.55 * (edges.right - edges.left) : letters >= 20;
+  const isMono = visible(a)[0]!.glyphs[0]!.show.state.font!.font.mono;
+  const goesOn = isLong && !isMono && /[,\p{Ll}]$/u.test(text) && /^\p{Ll}/u.test(next);
+  if (fits && !hyphenated && !goesOn) return undefined;
+
+  // The next word did not fit. With few lines to compare, that alone proves little.
+  let score = 0;
+  const marks = [markOf(a, 'last'), markOf(b, 'first')];
+  if (marks[0] !== undefined && marks[0] === marks[1]) score += 3;
+  else if (marks[0] !== undefined && marks[1] !== undefined) score -= 1;
+  if (hyphenated) score += 3;
+  if (isMono) score -= 2; // program code and data
+  if (place !== 'left') score -= 1; // centred and right-aligned lines are mostly set one by one
+  if (place !== 'right') score += edges.support >= 2 ? 3 : edges.support === 1 ? 1.5 : 0;
+  if (/^\p{Ll}/u.test(next)) score += 2.5;
+  if (/[,;\p{Ll}]$/u.test(text)) score += 0.5;
+  if (/[:]$/.test(text)) score -= 2;
+  if (/[.!?]$/.test(text) && edges.support < 2) score -= 1;
+  if (/[.!?:;)]$/.test(text) && !/^\p{Ll}/u.test(next) && endsOnPurpose(chain, i) > 0.5) score -= 3;
+  score += letters >= 45 ? 1.5 : letters < 10 ? -3.5 : letters < 18 ? -1 : 0;
+  if (grid.isTableRow(a) && grid.isTableRow(b)) score -= 2;
+  const [lookA, lookB] = [dominantLook(a), dominantLook(b)];
+  if (lookA !== lookB && lookOf(visible(a).at(-1)!) !== lookOf(visible(b)[0]!)) score -= 3;
+  if (score < 1.5) return undefined;
+  return hyphenated ? 'hyphen' : 'wrap';
+}
+
+/** The share of other lines around line `i` that end although there was room for the next word. */
+function endsOnPurpose(chain: TextLine[], i: number): number {
+  const { right } = columnOf(chain, i);
+  let ends = 0;
+  let all = 0;
+  for (let k = Math.max(0, i - 14); k < Math.min(chain.length - 1, i + 14); k++) {
+    const [a, b] = [chain[k]!, chain[k + 1]!];
+    if (k === i || !sameSize(a, chain[i]!) || !sameSize(a, b)) continue;
+    all++;
+    if (spaceIn(a) + firstWordWidth(b) <= right - a.s1) ends++;
+  }
+  return all >= 3 ? ends / all : 0;
+}
+
+/** Whether a word is split at the end of a line, and the reader should see one word. */
+function hyphenation(text: string, next: string, a: TextLine, b: TextLine): boolean {
+  if (!/[-\u2010\u00ad]$/.test(text) || !/^\p{L}/u.test(next)) return false;
+  return /\p{L}{2,}[-\u2010\u00ad]$|\d-$/u.test(text) || Math.abs(a.s0 - b.s0) < 0.1 * a.size;
+}
+
+interface Column {
+  left: number;
+  right: number;
+  width: number;
+  /** How many other lines confirm the right edge. */
+  support: number;
+}
+
+/** The column around line `i`, judged by the lines of the same kind above and below it. */
+function columnOf(chain: TextLine[], i: number): Column {
+  const a = chain[i]!;
+  const near = chain.filter((line, k) => Math.abs(k - i) <= 14 && sameSize(line, a) && Math.abs(line.s0 - a.s0) < 6 * a.size);
+  const left = Math.min(...near.map((line) => line.s0));
+  const right = Math.max(...near.map((line) => line.s1));
+  const full = Math.min(4 * a.size, 0.15 * (right - left));
+  const support = near.filter((line) => line !== a && line.s1 > right - full && line.s0 < left + full).length;
+  return { left, right, width: Math.max(...near.map((line) => line.s1 - line.s0)), support };
+}
+
+/** How a line is aligned with the paragraph above it; undefined when it does not line up. */
+function placement(paragraph: TextLine[], next: TextLine, column: Column): Align | undefined {
+  const em = next.size;
+  const first = paragraph[0]!;
+  const rest = paragraph.slice(1);
+  const lefts = rest.length ? median(rest.map((line) => line.s0)) : undefined;
+  const near = (a: number, b: number, tolerance: number): boolean => Math.abs(a - b) <= tolerance * em;
+  if (lefts !== undefined) {
+    if (near(next.s0, lefts, 0.15)) return 'left';
+  } else {
+    if (near(next.s0, first.s0, 0.15)) return 'left';
+    const step = next.s0 - first.s0;
+    // An indented first line, or a mark that hangs outside.
+    if (step < 0 && step > -6 * em && !near(center(first), center(next), 0.2)) return near(next.s0, column.left, 0.3) || first.s1 > column.right - 6 * em ? 'left' : undefined;
+    if (step > 0 && step < 6 * em && hangs(first, next)) return 'left';
+  }
+  const lines = [...paragraph, next];
+  if (lines.every((line) => near(line.s1, next.s1, 0.1))) return 'right';
+  if (lines.every((line) => near(center(line), center(next), 0.3))) return 'center';
+  return undefined;
+}
+
+/** Whether a line starts with a list mark and its text lines up with the line below. */
+function hangs(first: TextLine, next: TextLine): boolean {
+  if (!LIST_MARK.test(`${textOf(first)} `)) return false;
+  const gap = first.chars.findIndex((c, i) => i > 0 && isSpace(c));
+  const text = first.chars.slice(gap).find((c) => !isSpace(c));
+  return text !== undefined && Math.abs(text.s - next.s0) < 0.35 * next.size;
+}
+
+/** How far punctuation may stand over the margin of justified text, in ems. */
+const HANG = 0.35;
+
+/** Alignment and column of a finished paragraph. */
+function measure(lines: TextLine[]): { align: Align; left: number; right: number } {
+  const left = Math.min(...lines.map((line) => line.s0));
+  const right = Math.max(...lines.map((line) => line.s1));
+  if (lines.length === 1) return { align: 'left', left, right };
+  const em = lines[0]!.size;
+  const spread = (values: number[]): number => Math.max(...values) - Math.min(...values);
+  const rest = lines.slice(1);
+  const lefts = spread((rest.length > 1 ? rest : lines).map((line) => line.s0));
+  const startsLeft = lefts < 0.2 * em;
+  if (startsLeft) {
+    // Punctuation can hang over the margin. Ragged lines that happen to end together all have the same spaces.
+    const full = lines.slice(0, -1);
+    const raggedness = spread(full.map((line) => line.s1));
+    const isJustified = full.length > 1 && lines.at(-1)!.s1 <= right + 0.01 * em && raggedness < HANG * em && (raggedness < 0.03 * em || spread(full.map(wordGap)) > 0.015 * em);
+    return { align: isJustified ? 'justify' : 'left', left, right };
+  }
+  if (spread(lines.map(center)) < 0.4 * em) return { align: 'center', left, right };
+  if (spread(lines.map((line) => line.s1)) < 0.2 * em) return { align: 'right', left, right };
+  return { align: 'left', left, right };
+}
+
+// --- Blocks -----------------------------------------------------------------------------
+
+function makeBlock(paragraph: Paragraph, grid: LineGrid, pageBox: Box): TextBlock {
+  const { lines, ends } = paragraph;
+  const first = lines[0]!;
+  const styles: TextStyle[] = [];
+  const styleIndex = new Map<string, number>();
+  const styleOf = (char: TextChar, line: TextLine): number => {
+    const { show } = char.glyphs[0]!;
+    const style = describeStyle(show, char, line);
+    const key = styleKey(style);
+    let index = styleIndex.get(key);
+    if (index === undefined) {
+      index = styles.length;
+      styles.push(style);
+      styleIndex.set(key, index);
+    }
+    return index;
+  };
+  const blockLines = lines.map((line, i): BlockLine => {
+    let style = 0;
+    const chars = line.chars.map((char): StyledChar => {
+      if (char.glyphs.length > 0) style = styleOf(char, line);
+      return { ...char, style };
+    });
+    if (ends[i] === 'hyphen') softenHyphen(chars, lines[i + 1]!);
+    return { t: line.t, s0: line.s0, s1: line.s1, chars, end: ends[i]! };
+  });
+  const gaps = lines.slice(1).map((line, i) => lines[i]!.t - line.t);
+  const start = first.chars.find((c) => c.glyphs.length > 0)!.glyphs[0]!;
+  return {
+    id: `t${start.show.order}.${start.index}`,
+    frame: first.frame,
+    vertical: first.vertical,
+    rtl: first.rtl,
+    lines: blockLines,
+    styles,
+    align: lines.length === 1 ? alignmentAmong(first, grid, pageBox) : paragraph.align,
+    left: paragraph.left,
+    right: paragraph.right,
+    hasColumn: lines.length > 1,
+    leading: gaps.length ? median(gaps) : 1.2 * first.size,
+    order: Math.min(...lines.flatMap((line) => line.chars.flatMap((c) => (c.glyphs[0] ? [c.glyphs[0].show.order] : [])))),
+  };
+}
+
+/** Short paragraphs do not show how wide their column is, but longer ones above or below do. */
+function shareColumns(blocks: TextBlock[]): TextBlock[] {
+  const isLeft = (block: TextBlock): boolean => block.align === 'left' || block.align === 'justify';
+  const models = blocks.filter((block) => block.lines.length > 1 && isLeft(block)).map((block) => ({ ...block, count: block.lines.length, top: block.lines[0]!.t, bottom: block.lines.at(-1)!.t }));
+  for (const block of blocks) {
+    if (!isLeft(block)) continue;
+    const { size, font } = block.styles[0]!;
+    const [top, bottom] = [block.lines[0]!.t, block.lines.at(-1)!.t];
+    const fits = (model: (typeof models)[number]): boolean => {
+      const indent = block.left - model.left;
+      return indent > -0.3 * size && indent < 8 * size && block.left < model.right - 4 * size && model.right > block.right - HANG * size && Math.abs(model.styles[0]!.size - size) < 0.1 * size;
+    };
+    const candidates = models.filter((model) => model.id !== block.id && Math.min(Math.abs(model.bottom - top), Math.abs(bottom - model.top)) < 40 * size && fits(model));
+    const long = candidates.filter((model) => model.count > 2);
+    const usable = long.length > 0 ? long : candidates;
+    const above = usable.filter((model) => model.bottom > top).sort((a, b) => a.bottom - b.bottom)[0];
+    const below = usable.filter((model) => model.top < bottom).sort((a, b) => b.top - a.top)[0];
+    const found = [above, below].filter((model) => model !== undefined).sort((a, b) => a.right - b.right);
+    const [narrow, wide] = [found[0], found.at(-1)];
+    if (!narrow || !wide) continue;
+    // Ragged paragraphs end a little before the edge. A much wider one is another column.
+    const { right } = wide.right - narrow.right < 3 * size ? wide : narrow;
+    const isEven = found.some((model) => model.align === 'justify' && model.styles[0]!.font === font);
+    if (isEven && (block.lines.length === 1 || (block.lines.length === 2 && block.lines[0]!.s1 > right - HANG * size))) block.align = 'justify';
+    block.right = Math.max(block.right, right);
+    block.hasColumn = true;
+  }
+  return blocks;
+}
+
+/** Marks a hyphen that is only there because the word is split. */
+function softenHyphen(chars: StyledChar[], next: TextLine): void {
+  let last = chars.length - 1;
+  while (last > 0 && isSpace(chars[last]!)) last--;
+  const text = chars.map((c) => c.text).join('').trimEnd();
+  if (text.endsWith('\u00ad') || (/\p{L}{2,}[-\u2010]$/u.test(text) && !COMPOUND.test(text) && /^\p{Ll}/u.test(textOf(next).trimStart()))) {
+    chars[last]!.text = '\u00ad';
+  }
+}
+
+/** A single line on its own: whether it lines up on the right or in the middle with lines near it. */
+function alignmentAmong(line: TextLine, grid: LineGrid, pageBox: Box): Align {
+  const near = (a: number, b: number, tolerance: number): boolean => Math.abs(a - b) <= tolerance * line.size;
+  const votes = { left: 0, right: 0, center: 0 };
+  for (const direction of [-1, 1] as const) {
+    let at = line;
+    for (let i = 0; i < 3; i++) {
+      const other = grid.neighbour(at, direction, 3.5);
+      if (!other || !sameSize(line, other)) break;
+      at = other;
+      // Long lines that end together are the lines of a column.
+      if (Math.min(line.s1 - line.s0, other.s1 - other.s0) > 12 * line.size) {
+        if (near(line.s1, other.s1, 0.1)) votes.left++;
+        continue;
+      }
+      const sides = [near(line.s0, other.s0, 0.1), near(line.s1, other.s1, 0.1), near(center(line), center(other), 0.1)];
+      if (sides[0] && !sides[1]) votes.left++;
+      else if (sides[1] && !sides[0]) votes.right++;
+      else if (sides[2] && !sides[0]) votes.center++;
+    }
+  }
+  if (votes.right > votes.left && votes.right >= votes.center) return 'right';
+  if (votes.center > votes.left) return 'center';
+  if (votes.left > 0 || line.frame.sin !== 0 || line.frame.cos !== 1) return 'left';
+  const middle = (pageBox[0] + pageBox[2]) / 2;
+  const isCentered = Math.abs(center(line) - middle) < 0.15 * line.size && line.s0 - pageBox[0] > 0.18 * (pageBox[2] - pageBox[0]);
+  return isCentered ? 'center' : 'left';
+}
+
+function describeStyle(show: TextShow, char: TextChar, line: TextLine): TextStyle {
+  const { state, tm } = show;
+  const { ctm } = state;
+  const across = Math.hypot(tm[0] * ctm[0] + tm[1] * ctm[2], tm[0] * ctm[1] + tm[1] * ctm[3]);
+  const decoration = (rule: Rule | undefined): Decoration | undefined => {
+    const span = rule && ruleSpan(rule, line.frame);
+    return span && { offset: (span.t0 + span.t1) / 2 - line.t, thickness: span.t1 - span.t0, css: rule.css };
+  };
+  const underline = decoration(char.underline);
+  const strike = decoration(char.strike);
+  const rise = char.t - line.t;
+  return {
+    show,
+    font: state.font!.font,
+    size: char.size,
+    fill: state.render % 4 === 1 ? state.stroke : state.fill,
+    opacity: state.render % 4 === 1 ? state.strokeAlpha : state.fillAlpha,
+    rise: Math.abs(rise) > 0.02 * line.size ? rise : 0,
+    spacing: state.charSpacing * state.scale * across,
+    ...(underline && { underline }),
+    ...(strike && { strike }),
+  };
+}
+
+function styleKey(style: TextStyle): string {
+  const { state, tm } = style.show;
+  const { ctm } = state;
+  const round = (v: number): number => Math.round(v * 50) / 50;
+  const matrix = [tm[0] * ctm[0] + tm[1] * ctm[2], tm[0] * ctm[1] + tm[1] * ctm[3], tm[2] * ctm[0] + tm[3] * ctm[2], tm[2] * ctm[1] + tm[3] * ctm[3]].map((v) => round(v * state.size));
+  const line = (d: Decoration | undefined): string => (d ? `${round(d.offset)},${round(d.thickness)},${d.css}` : '');
+  return [
+    style.font.key, ...matrix, round(state.scale), style.fill.ops, state.stroke.ops, state.fillAlpha, state.strokeAlpha, state.render, state.lineWidth, state.blended,
+    Math.round(style.rise * 5), round(style.spacing), line(style.underline), line(style.strike),
+  ].join('|');
+}

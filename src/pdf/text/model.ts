@@ -1,0 +1,120 @@
+/**
+ * What the editor on the page and the engine in the worker tell each other
+ * about text. Plain data without any PDF library, so both sides can use it.
+ *
+ * Positions are in points along the line (`s`) and at right angles to it (`t`),
+ * see `Frame` in lines.ts. For upright text that is x and y of the page.
+ */
+export type Align = 'left' | 'center' | 'right' | 'justify';
+/** How a line ends: it wrapped at a space, it wrapped inside a word, or it ends there on purpose. */
+export type LineEnd = 'wrap' | 'hyphen' | 'break';
+
+export interface DecorationInfo {
+  /** Middle of the line, measured from the baseline (up is positive), and its thickness. */
+  offset: number;
+  thickness: number;
+  color: string;
+}
+
+export interface StyleInfo {
+  /** Identifier of a font, see FontInfo. */
+  font: string;
+  /** Points, as they appear on the page. */
+  size: number;
+  /** #rrggbb */
+  color: string;
+  opacity: number;
+  /** Height of these letters' baseline above that of the line. */
+  rise: number;
+  /** Extra space after every letter. */
+  spacing: number;
+  /** Width of the letters relative to the font's own design. */
+  stretch: number;
+  /** Horizontal shift per unit of height, for slanted upright fonts. */
+  slant: number;
+  underline?: DecorationInfo;
+  strike?: DecorationInfo;
+}
+
+export interface CharInfo {
+  /** Usually one letter, several for a ligature, U+FFFD when the file does not say. */
+  text: string;
+  s: number;
+  width: number;
+  /** Index into the block's styles. */
+  style: number;
+  /** Spaces that no glyph draws: a gap within the line, or the end of a wrapped line. */
+  kind?: 'gap' | 'wrap';
+}
+
+export interface LineInfo {
+  t: number;
+  /** Extent of the visible text. */
+  s0: number;
+  s1: number;
+  /** The line's characters: from, up to but not including `to`. */
+  from: number;
+  to: number;
+  end: LineEnd;
+}
+
+export interface BlockInfo {
+  id: string;
+  /** Direction of the lines on the page. */
+  cos: number;
+  sin: number;
+  align: Align;
+  /** The column: new lines start at `left` and wrap at `right`. */
+  left: number;
+  right: number;
+  /** A single line without a known column: it can grow as far as the page allows. */
+  open: boolean;
+  leading: number;
+  lines: LineInfo[];
+  chars: CharInfo[];
+  styles: StyleInfo[];
+  /** Usual width of a space, in ems. */
+  space: number;
+  /** Whether the text can be typed into, or only be moved, restyled and deleted. */
+  editable: boolean;
+}
+
+export interface FontInfo {
+  id: string;
+  /** Name to show, for example "Times New Roman". */
+  family: string;
+  bold: boolean;
+  italic: boolean;
+  serif: boolean;
+  mono: boolean;
+  ascent: number;
+  descent: number;
+  /** Every character that can be written with the font, and its width in ems. */
+  widths: Map<string, number>;
+  /** The font that comes with Unique PDF and looks most like this one. */
+  substitute: string;
+  /** The substitute has the same proportions, so single letters can be mixed in. */
+  isClose: boolean;
+  /** Comes with Unique PDF instead of the document. */
+  bundled?: boolean;
+}
+
+/** A character of edited text. */
+export interface EditedChar {
+  text: string;
+  /** Index into the edited styles. */
+  style: number;
+  /** The original character that this one still is. */
+  from?: number;
+}
+
+/** The new state of a block. Undefined parts stay as they were. */
+export interface BlockEdit {
+  chars: EditedChar[];
+  /** The block's own styles, followed by new ones. */
+  styles: StyleInfo[];
+  align?: Align;
+  /** New column. */
+  left?: number;
+  right?: number;
+}

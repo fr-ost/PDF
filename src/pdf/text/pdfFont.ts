@@ -408,6 +408,12 @@ export class PdfFont {
     return codes?.find((code) => this.used.has(code)) ?? codes?.find((code) => this.canWrite(code, text));
   }
 
+  /** Width of the font's space in ems; undefined when it has none. */
+  get spaceWidth(): number | undefined {
+    const code = this.codesByText.get(' ')?.find((c) => this.used.has(c) || this.hasExplicitWidth(c));
+    return code === undefined ? undefined : this.widthOf(code);
+  }
+
   /**
    * Glyphs that write the text with this font, or undefined when any part of
    * it is missing. Uses the font's ligatures unless `ligatures` is false.
