@@ -20,14 +20,16 @@ export function anchorCenters(anchor: Anchor | 'tile', page: Size, item: Size, r
   const { ex, ey } = rotatedHalfExtents(item, rotation);
   if (anchor === 'tile') {
     const gap = Math.max(36, Math.min(item.w, item.h) * 0.8);
-    const sx = 2 * ex + gap;
-    const sy = 2 * ey + gap;
+    // Large sheets get wider gaps instead of thousands of tiles.
+    const tiles = (page.w * page.h) / ((2 * ex + gap) * (2 * ey + gap));
+    const spread = Math.max(1, Math.sqrt(tiles / 400));
+    const sx = (2 * ex + gap) * spread;
+    const sy = (2 * ey + gap) * spread;
     const centers: [number, number][] = [];
     let row = 0;
     for (let y = sy / 2; y < page.h + sy; y += sy, row++) {
       const offset = row % 2 === 0 ? 0 : sx / 2;
       for (let x = sx / 2 - offset; x < page.w + sx; x += sx) centers.push([x, y]);
-      if (centers.length > 400) break;
     }
     return centers;
   }

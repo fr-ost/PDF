@@ -115,3 +115,13 @@ describe('pages measured in larger units', () => {
     expect(text!.x + text!.width / 2).toBeCloseTo(306, 0);
   });
 });
+
+describe('large sheets', () => {
+  it('are tiled up to the top, also with small text', async () => {
+    const input = pdf(['/MediaBox [0 0 1684 2384] /Resources 6 0 R /Contents 7 0 R'], { 7: stream('') });
+    const texts = await textsOf(await addWatermark(source(input), tiles(1, 14)));
+    expect(Math.max(...texts.map(({ y }) => y))).toBeGreaterThan(2284);
+    expect(Math.max(...texts.map(({ x }) => x))).toBeGreaterThan(1584);
+    expect(texts.length).toBeLessThan(600);
+  });
+});
