@@ -17,7 +17,6 @@ import { addWatermark, type WatermarkOptions } from '../engines/watermark';
 import { browserImageCodec } from '../adapters/browserImageCodec';
 import { prepareImage, reencodeImage, type RawImageInput } from '../adapters/imagePrep';
 import { createZip, type ZipEntry } from '../../services/zip-service/zip';
-import { PdfToolError } from '../errors';
 
 async function embedImagesToPdf(images: RawImageInput[], options: ImagesToPdfOptions, report: ProgressFn): Promise<Uint8Array> {
   const prepared: EmbeddableImage[] = [];
@@ -25,19 +24,9 @@ async function embedImagesToPdf(images: RawImageInput[], options: ImagesToPdfOpt
     report((i / images.length) * 0.4, `Preparing ${images[i]!.name}`);
     prepared.push(await prepareImage(images[i]!));
   }
-  try {
-    return await imagesToPdf(prepared, options, (v, l) => report(0.4 + v * 0.6, l));
-  } catch (err) {
-    // Some unusual JPEG/PNG variants cannot be embedded directly; fall back to
-    // decoding and re-encoding them with the browser.
-    if (!(err instanceof PdfToolError) || err.code !== 'INVALID_INPUT' || !err.fileName) throw err;
-    const fixed: EmbeddableImage[] = [];
-    for (const img of prepared) {
-      if (img.name === err.fileName) fixed.push(await reencodeImage({ name: img.name, bytes: img.bytes }, img.kind === 'png' ? 'image/png' : 'image/jpeg'));
-      else fixed.push(img);
-    }
-    return imagesToPdf(fixed, options, (v, l) => report(0.4 + v * 0.6, l));
-  }
+  // Some unusual JPEG/PNG variants cannot be embedded directly; fall back to
+  // decoding and re-encoding them with the browser.
+  return imagesToPdf(prepared, options, (v, l) => report(0.4 + v * 0.6, l), (img) => reencodeImage(img, `image/${img.kind}`));
 }
 
 export const workerMethods = {

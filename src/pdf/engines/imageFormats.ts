@@ -92,14 +92,22 @@ const isExif = (bytes: Uint8Array, { marker, start }: Segment): boolean => marke
 export interface ImageHeaderInfo {
   width: number;
   height: number;
-  /** EXIF orientation 1-8 (JPEG only; 1 = normal). */
+  /** EXIF orientation 1-8 (1 = normal). */
   orientation: number;
 }
 
 export function readPngHeader(bytes: Uint8Array): ImageHeaderInfo | null {
   if (bytes.length < 24 || ascii(bytes, 12, 4) !== 'IHDR') return null;
   const view = viewOf(bytes);
-  return { width: view.getUint32(16), height: view.getUint32(20), orientation: 1 };
+  const exif = pngChunks(bytes).find(({ type }) => type === 'eXIf');
+  const orientation = exif ? readExifOrientation(view, exif.start, exif.end) : null;
+  return { width: view.getUint32(16), height: view.getUint32(20), orientation: orientation ?? 1 };
+}
+
+/** The PDF library refuses animated PNG files and mixes up the colours of interlaced ones; browsers read both. */
+export function isPlainPng(bytes: Uint8Array): boolean {
+  const interlaceMethod = bytes[28];
+  return interlaceMethod === 0 && !pngChunks(bytes).some(({ type }) => type === 'acTL');
 }
 
 export function readJpegHeader(bytes: Uint8Array): ImageHeaderInfo | null {
@@ -146,6 +154,11 @@ export function orientationSwapsAxes(orientation: number): boolean {
  */
 export function stripExifSegments(bytes: Uint8Array): Uint8Array {
   return keepSegments(bytes, (segment) => !isExif(bytes, segment));
+}
+
+/** Removes the padding that JPEG files may have between their segments. */
+export function stripJpegPadding(bytes: Uint8Array): Uint8Array {
+  return keepSegments(bytes, () => true);
 }
 
 function keepSegments(bytes: Uint8Array, keep: (segment: Segment) => boolean): Uint8Array {

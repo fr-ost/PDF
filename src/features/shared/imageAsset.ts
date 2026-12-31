@@ -1,5 +1,5 @@
 /** Loads a user-chosen image as PNG/JPEG bytes suitable for embedding. */
-import { readJpegHeader, sniffImageFormat } from '../../pdf/engines/imageFormats';
+import { isPlainPng, readJpegHeader, readPngHeader, sniffImageFormat } from '../../pdf/engines/imageFormats';
 import { PdfToolError } from '../../pdf/errors';
 
 export interface ImageAsset {
@@ -23,13 +23,13 @@ export async function loadImageAsset(file: File, maxSide = 4000): Promise<ImageA
   try {
     const { width, height } = bitmap;
     const needsResize = Math.max(width, height) > maxSide;
-    const jpegUpright = format === 'jpeg' && (readJpegHeader(bytes)?.orientation ?? 1) === 1;
-    if (!needsResize && (format === 'png' || jpegUpright)) {
+    const header = format === 'jpeg' ? readJpegHeader(bytes) : format === 'png' && isPlainPng(bytes) ? readPngHeader(bytes) : null;
+    if (!needsResize && header?.orientation === 1) {
       // Embed the original bytes untouched (no quality loss).
       const kind = format === 'png' ? 'png' : 'jpeg';
       return { kind, bytes, width, height, url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: `image/${kind}` })) };
     }
-    // Re-encode (also normalises JPEG EXIF orientation and exotic formats) as PNG.
+    // Re-encode (also normalises EXIF orientation and exotic formats) as PNG.
     const scale = needsResize ? maxSide / Math.max(width, height) : 1;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(width * scale);

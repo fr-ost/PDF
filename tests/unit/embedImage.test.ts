@@ -1,3 +1,4 @@
+/** Embedding images: colour profiles, and files that the library cannot read on its own. */
 import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { embedImage } from '../../src/pdf/engines/embedImage';
@@ -81,4 +82,12 @@ describe('colour profiles', () => {
       expect(await colorsOf(await embedAll(['jpeg', withJpegProfile(image('jpeg'), other)], ['png', withPngProfile(image('png'), other)]))).toEqual(['/DeviceRGB', '/DeviceRGB']);
     }
   });
+});
+
+it('embeds JPEG files with padding between their parts', async () => {
+  const jpeg = image('jpeg');
+  const padded = new Uint8Array([...jpeg.subarray(0, 2), 0xff, 0xff, 0xff, ...jpeg.subarray(2)]);
+  const doc = await PDFDocument.create();
+  const { width, height } = await embedImage(doc, 'jpeg', padded);
+  expect([width, height]).toEqual([80, 60]);
 });

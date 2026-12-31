@@ -14,8 +14,10 @@
  *    for all pages, and each page that something was added to got a copy of it.
  *    Some also share the list of instructions, and what was added to one page
  *    showed up in all of them.
+ * 6. JPEG files with padding between their parts were refused.
  */
-import { PDFArray, PDFCrossRefStream, PDFHexString, PDFName, PDFNull, PDFObjectParser, PDFPageLeaf, PDFRef, type PDFObject, type PDFString } from '@cantoo/pdf-lib';
+import { JpegEmbedder, PDFArray, PDFCrossRefStream, PDFHexString, PDFName, PDFNull, PDFObjectParser, PDFPageLeaf, PDFRef, type PDFObject, type PDFString } from '@cantoo/pdf-lib';
+import { stripJpegPadding } from './imageFormats';
 
 interface Bytes {
   bytes: Uint8Array;
@@ -176,3 +178,6 @@ leaf.normalize = function (this: Leaf) {
   if (own) page.set(RESOURCES, own);
   else page.delete(RESOURCES);
 };
+
+const readJpeg = JpegEmbedder.for;
+JpegEmbedder.for = (bytes) => readJpeg(stripJpegPadding(bytes));

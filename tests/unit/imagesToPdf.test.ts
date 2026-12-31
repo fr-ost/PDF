@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { computePlacement, imagesToPdf, orientationMatrix } from '../../src/pdf/engines/imagesToPdf';
-import { readJpegHeader, readPngHeader, sniffImageFormat } from '../../src/pdf/engines/imageFormats';
+import { isPlainPng, readJpegHeader, readPngHeader, sniffImageFormat } from '../../src/pdf/engines/imageFormats';
 import { makeJpeg, makePng, withExifOrientation } from '../helpers/fixtures';
 import { pageInfo, renderPage } from '../helpers/pdfjs';
+import { animatedPng, interlacedPng, withPngOrientation } from '../helpers/png';
 
 /** 200×100 JPEG whose top-left quadrant is red and the rest blue. */
 function markerJpeg(): Uint8Array {
@@ -25,6 +26,14 @@ describe('image format detection', () => {
     expect(readJpegHeader(jpg)).toEqual({ width: 200, height: 100, orientation: 1 });
     expect(readPngHeader(png)).toEqual({ width: 30, height: 20, orientation: 1 });
     expect(readJpegHeader(withExifOrientation(jpg, 6))?.orientation).toBe(6);
+    expect(readPngHeader(withPngOrientation(png, 6))).toEqual({ width: 30, height: 20, orientation: 6 });
+  });
+
+  it('tells animated and interlaced PNG files from plain ones', () => {
+    const png = makePng(30, 20, (ctx) => ctx.fillRect(0, 0, 30, 20));
+    expect(isPlainPng(png)).toBe(true);
+    expect(isPlainPng(animatedPng(png))).toBe(false);
+    expect(isPlainPng(interlacedPng(16, () => [1, 2, 3]))).toBe(false);
   });
 });
 
@@ -125,6 +134,19 @@ describe('imagesToPdf', () => {
     expect(info).toHaveLength(2);
     expect(info[0]!.width).toBe(792);
     expect(info[1]!.width).toBe(612);
+  });
+
+  it('has each image re-encoded that the library cannot read', async () => {
+    const plain = makePng(30, 20, (c) => c.fillRect(0, 0, 30, 20));
+    const png = (name: string, bytes: Uint8Array) => ({ name, kind: 'png' as const, bytes, width: 30, height: 20, orientation: 1 });
+    const images = [png('one.png', animatedPng(plain)), png('two.png', plain), png('three.png', animatedPng(plain))];
+    const reencoded: string[] = [];
+    const out = await imagesToPdf(images, options, undefined, (image) => {
+      reencoded.push(image.name);
+      return Promise.resolve({ ...image, bytes: plain });
+    });
+    expect(reencoded).toEqual(['one.png', 'three.png']);
+    expect(await pageInfo(out)).toHaveLength(3);
   });
 
   it('reports a clear error for corrupt image data', async () => {
