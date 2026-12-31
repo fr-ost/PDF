@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { addFiles, downloadResult, expect, expectNoErrors, holdReads, openTool, pdfFile, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
+import { ALL_PERMISSIONS, protectPdf } from '../../src/pdf/engines/security';
 
 const onePage = async () => [pdfFile('doc.pdf', await makeTextPdf({ pages: 1 }))];
 
@@ -143,6 +144,41 @@ test.describe('keyboard', () => {
         await enter(app.getByRole('button', { name: 'Delete page 2' }));
         await expect(app.getByTestId('page-card').nth(next)).toBeFocused();
       }
+      expectNoErrors(errors);
+    });
+  });
+
+  test.describe('the password question', () => {
+    const locked = async (name: string, password: string) =>
+      pdfFile(name, await protectPdf({ bytes: await makeTextPdf({ pages: 1 }), name }, { userPassword: password, permissions: ALL_PERMISSIONS }));
+
+    test('stays with a file until its password is right', async ({ app, errors }) => {
+      const dialog = app.getByRole('dialog');
+      const field = dialog.getByLabel('Password');
+      await openTool(app, 'merge');
+      await addFiles(app, [await locked('alpha.pdf', 'one')]);
+      await expect(dialog).toContainText('“alpha.pdf” is protected.');
+      await addFiles(app, [await locked('beta.pdf', 'two')]);
+      await expect(app.getByText('Password required')).toHaveCount(3); // both files and the question
+      const release = await holdReads(app);
+      await field.fill('wrong');
+      await field.press('Enter');
+      await expect(dialog.getByRole('button', { name: 'Open' })).toBeDisabled();
+      await expect(dialog).toContainText('“alpha.pdf” is protected.');
+      await release();
+      await expect(dialog.getByRole('alert')).toHaveText('Incorrect password. Try again.');
+      await expect(dialog).toContainText('“alpha.pdf” is protected.');
+      await expect(field).toHaveValue('');
+      await expect(field).toBeFocused();
+      await app.keyboard.type('one');
+      await app.keyboard.press('Enter');
+      await expect(dialog).toContainText('“beta.pdf” is protected.');
+      await expect(field).toBeFocused();
+      await app.keyboard.type('two');
+      await app.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(app.getByTestId('primary-action')).toHaveText('Merge 2 files');
+      expect(await app.evaluate(() => document.activeElement === document.body)).toBe(false);
       expectNoErrors(errors);
     });
   });

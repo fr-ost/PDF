@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useId, useState, type ComponentPropsWithRef, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
 import { chooseWithArrowKeys } from '../../utils/arrowKeys';
 import { cn } from '../../utils/cn';
@@ -24,7 +24,7 @@ export function Field({ label, hint, error, children, htmlFor, className, inline
   );
 }
 
-export function TextInput({ className, invalid, ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
+export function TextInput({ className, invalid, ...rest }: ComponentPropsWithRef<'input'> & { invalid?: boolean }) {
   return <input className={cn(control, 'h-10', className)} aria-invalid={invalid || undefined} {...rest} />;
 }
 
