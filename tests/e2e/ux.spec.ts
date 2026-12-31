@@ -5,14 +5,24 @@ import { protectPdf } from '../../src/pdf/engines/security';
 
 const ALL_PERMISSIONS = { printing: 'high' as const, copying: true, modifying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true };
 
-/** Jobs started from now on never finish, because reading a file takes forever. Returns a way back. */
+/** Jobs started from now on wait before they read their files. Returns the way to let them go on. */
 async function holdJobs(app: Page): Promise<() => Promise<void>> {
   await app.evaluate(() => {
-    const w = window as unknown as { readAll: typeof Blob.prototype.arrayBuffer };
-    w.readAll = Blob.prototype.arrayBuffer;
-    Blob.prototype.arrayBuffer = () => new Promise(() => undefined);
+    const read = Blob.prototype.arrayBuffer;
+    const held = new Promise<void>((resolve) => {
+      Object.assign(window, {
+        release: () => {
+          Blob.prototype.arrayBuffer = read;
+          resolve();
+        },
+      });
+    });
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      await held;
+      return read.call(this);
+    };
   });
-  return () => app.evaluate(() => void (Blob.prototype.arrayBuffer = (window as unknown as { readAll: typeof Blob.prototype.arrayBuffer }).readAll));
+  return () => app.evaluate(() => (window as unknown as { release: () => void }).release());
 }
 
 test.describe('interaction details', () => {
@@ -60,6 +70,39 @@ test.describe('interaction details', () => {
     await settled(app);
     await app.goBack();
     await expect(app.locator('h1')).toHaveText('Everything you need to work with PDFs.');
+    expectNoErrors(errors);
+  });
+
+  test('“Leave” goes to the page that was chosen last, even after a held-back Back', async ({ app, errors }) => {
+    await app.evaluate(() => (location.hash = '#/about'));
+    await settled(app);
+    await openTool(app, 'rotate');
+    await addFiles(app, [pdfFile('work.pdf', await makeTextPdf({ pages: 2 }))]);
+    await waitForPages(app, 2);
+    await app.goBack();
+    const question = app.getByRole('dialog').filter({ hasText: 'Leave this tool?' });
+    await expect(question).toBeVisible();
+    await app.keyboard.press('Control+K');
+    await app.getByTestId('command-input').fill('settings');
+    await app.keyboard.press('Enter');
+    await question.getByRole('button', { name: 'Leave' }).click();
+    await expect(app.locator('h1')).toHaveText('Settings');
+    expectNoErrors(errors);
+  });
+
+  test('the question before leaving stays true when the job behind it finishes', async ({ app, errors }) => {
+    await openTool(app, 'compress');
+    await addFiles(app, [pdfFile('work.pdf', await makeTextPdf({ pages: 2 }))]);
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    const release = await holdJobs(app);
+    await runPrimary(app);
+    await app.getByRole('link', { name: 'Settings' }).click();
+    const question = app.getByRole('dialog').filter({ hasText: 'Leave this tool?' });
+    await expect(question).toContainText('Your selected files and changes in this tool will be discarded.');
+    await release();
+    await expect(question).toContainText('“work-compressed.pdf” has not been downloaded yet and will be lost.');
+    await question.getByRole('button', { name: 'Leave' }).click();
+    await expect(app.locator('h1')).toHaveText('Settings');
     expectNoErrors(errors);
   });
 

@@ -64,6 +64,9 @@ const emit = () => listeners.forEach((fn) => fn());
 
 export function setLeaveGuard(message: string | null): void {
   guardMessage = message;
+  // A job may finish while the user is asked: name what would be lost now, or stop asking when that is nothing.
+  // Looks a moment later, because a view takes its guard off before the next one sets its own.
+  if (pendingHash !== null) queueMicrotask(() => (guardMessage === null ? cancelPendingNavigation() : emit()));
 }
 
 export function getPendingNavigation(): { hash: string; message: string } | null {
@@ -94,6 +97,7 @@ export function navigate(hash: string): void {
   if (hash === location.hash) return;
   if (guardMessage) {
     pendingHash = hash;
+    pendingDelta = 0; // a new destination replaces a held-back step through history
     emit();
     return;
   }
