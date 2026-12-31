@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Download, ExternalLink, FileArchive, FileText, Image as ImageIcon, RefreshCw, RotateCcw, ScrollText } from 'lucide-react';
 import { describeError } from '../../pdf/errors';
 import { openPdfDocument, destroyPdfDocument } from '../../pdf/renderers/pdfjs';
@@ -10,7 +10,9 @@ import { onFirstClick } from '../../utils/onFirstClick';
 import { Button } from '../ui/Button';
 import { Alert, ProgressBar, Spinner } from '../ui/Feedback';
 import { Card } from '../ui/Card';
+import { ConfirmDialog } from '../ui/Dialog';
 import { useToast } from '../ui/Toast';
+import { setLeaveGuard } from '../../app/router';
 
 export function TaskProgress({ progress, label, onCancel, title = 'Processing…' }: { progress: number | null; label?: string; onCancel: () => void; title?: string }) {
   return (
@@ -117,6 +119,24 @@ function PdfPreview({ blob }: { blob: Blob }) {
   );
 }
 
+/** Saves a file and tells the user how it went. Resolves to false if it was not saved. */
+export function useSave(): (output: Pick<OutputFile, 'name' | 'blob'>) => Promise<boolean> {
+  const toast = useToast();
+  return useCallback(
+    async (output) => {
+      try {
+        const saved = await saveOutput(output);
+        if (saved) toast.show(`Saved ${output.name}`, 'success');
+        return saved;
+      } catch {
+        toast.show(`“${output.name}” could not be saved there. Try another folder.`, 'error');
+        return false;
+      }
+    },
+    [toast],
+  );
+}
+
 export function ResultPanel({
   outputs,
   title = 'Your file is ready',
@@ -133,15 +153,23 @@ export function ResultPanel({
   children?: ReactNode;
 }) {
   const toast = useToast();
+  const save = useSave();
   const [zipping, setZipping] = useState(false);
+  const [saved, setSaved] = useState<ReadonlySet<string>>(new Set());
+  const [askStartOver, setAskStartOver] = useState(false);
   const single = outputs.length === 1 ? outputs[0] : undefined;
 
+  // The results exist only here until they are downloaded.
+  const unsaved = outputs.filter((o) => !saved.has(o.id)).length;
+  const which = single ? `“${single.name}”` : `${unsaved === outputs.length ? `The ${unsaved}` : `${unsaved} of the ${outputs.length}`} new files`;
+  const loss = unsaved ? `${which} ${unsaved === 1 ? 'has' : 'have'} not been downloaded yet and will be lost.` : null;
+  useEffect(() => {
+    setLeaveGuard(loss);
+    return () => setLeaveGuard(null);
+  }, [loss]);
+
   const download = async (output: OutputFile) => {
-    try {
-      if (await saveOutput(output)) toast.show(`Saved ${output.name}`, 'success');
-    } catch {
-      toast.show('The file could not be saved.', 'error');
-    }
+    if (await save(output)) setSaved((ids) => new Set(ids).add(output.id));
   };
 
   const downloadAll = async () => {
@@ -149,9 +177,7 @@ export function ResultPanel({
     try {
       const entries = await Promise.all(outputs.map(async (o) => ({ name: o.name, bytes: new Uint8Array(await o.blob.arrayBuffer()) })));
       const zip = await runInWorker('zip', { entries });
-      const name = zipName ?? 'unique-pdf-files.zip';
-      await saveOutput({ name, blob: new Blob([zip as BlobPart], { type: 'application/zip' }) });
-      toast.show(`Saved ${name}`, 'success');
+      if (await save({ name: zipName ?? 'unique-pdf-files.zip', blob: new Blob([zip as BlobPart], { type: 'application/zip' }) })) setSaved(new Set(outputs.map((o) => o.id)));
     } catch (err) {
       toast.show(describeError(err).message, 'error');
     } finally {
@@ -236,10 +262,11 @@ export function ResultPanel({
             Back to options
           </Button>
         ) : null}
-        <Button variant="secondary" onClick={onFirstClick(onStartOver)} data-testid="start-over">
+        <Button variant="secondary" onClick={onFirstClick(() => (loss ? setAskStartOver(true) : onStartOver()))} data-testid="start-over">
           Start over
         </Button>
       </div>
+      <ConfirmDialog open={askStartOver && !!loss} onCancel={() => setAskStartOver(false)} onConfirm={onStartOver} title="Start over?" message={loss} confirmLabel="Start over" tone="danger" />
     </Card>
   );
 }

@@ -10,6 +10,7 @@ import { ArrowDown, Download, FileUp, SquarePen } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageThumbnail } from '../../components/tool/PageThumbnail';
+import { useSave } from '../../components/tool/TaskPanels';
 import { recordHistory, useToolFiles } from '../../components/tool/helpers';
 import { IconButton } from '../../components/ui/Button';
 import { Alert, Skeleton } from '../../components/ui/Feedback';
@@ -21,7 +22,7 @@ import { CHAT_LANGUAGES, DocumentChat, checkChatStatus, citedPages, getLanguageM
 import { buildIndex, buildPassages, type Passage } from '../../ai/retrieval';
 import { suggestQuestions } from '../../ai/suggestions';
 import { blocksToPlainText, parseSummaryBlocks } from '../../ai/markdown';
-import { makeOutput, saveOutput } from '../../services/export-service/download';
+import { makeOutput } from '../../services/export-service/download';
 import { baseName } from '../../utils/filenames';
 import { cn } from '../../utils/cn';
 import { hasEnoughText, useDocumentText } from '../ai-shared/useDocumentText';
@@ -62,6 +63,7 @@ const isAiMode = (status: AiState) => status === 'available' || status === 'down
 export default function AiChatTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
   const toast = useToast();
+  const save = useSave();
   const entry = files.ready[0];
   const pageCount = entry?.pageCount ?? 0;
   const { text, progress, error: textError } = useDocumentText(entry?.id);
@@ -279,10 +281,7 @@ export default function AiChatTool({ tool, initialFiles }: ToolProps) {
       else if (m.content) lines.push(`**Unique AI:** ${m.content}`, '');
     }
     const output = makeOutput(`${baseName(entry.name)}-chat.md`, new Blob([lines.join('\n')], { type: 'text/markdown' }), 'text');
-    if (await saveOutput(output)) {
-      recordHistory(tool, [entry], [output]);
-      toast.show(`Saved ${output.name}`, 'success');
-    }
+    if (await save(output)) recordHistory(tool, [entry], [output]);
   };
 
   // Keep the newest message in view unless the reader scrolled up.

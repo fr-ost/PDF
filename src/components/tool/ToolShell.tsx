@@ -163,8 +163,10 @@ export function ToolShell({
     if (grown) footerRef.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
   }, [grown]);
 
+  // A finished result has its own guard (see ResultPanel).
   useEffect(() => {
-    setLeaveGuard(working ? 'Your selected files and changes in this tool will be discarded.' : null);
+    if (!working) return;
+    setLeaveGuard('Your selected files and changes in this tool will be discarded.');
     return () => setLeaveGuard(null);
   }, [working]);
 

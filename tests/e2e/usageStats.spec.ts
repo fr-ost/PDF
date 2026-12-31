@@ -3,7 +3,7 @@
  * sent only to the tracker after the user opts in. The tracker is mocked.
  */
 import type { Page, Route } from '@playwright/test';
-import { addFiles, expect, expectNoErrors, openTool, pdfFile, test } from './fixtures';
+import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 
 const TRACKER = 'https://unique-pdf.shahriarahmed614.workers.dev';
@@ -13,8 +13,8 @@ async function finishTask(app: Page): Promise<void> {
   await addFiles(app, [pdfFile('private-contract.pdf', await makeTextPdf({ pages: 1 }))]);
   await expect(app.getByTestId('page-card')).toHaveCount(1);
   await app.getByRole('button', { name: 'Rotate 180°' }).click();
-  await app.getByTestId('primary-action').click();
-  await expect(app.getByTestId('result-panel')).toBeVisible();
+  await runPrimary(app);
+  await downloadResult(app);
 }
 
 const usageState = (app: Page) => app.evaluate(async () => (await chrome.storage.local.get('usageStats')).usageStats as { consent: string; id: string; asked: boolean; counts: { t: Record<string, number> } } | undefined);
