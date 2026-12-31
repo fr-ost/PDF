@@ -1,14 +1,15 @@
 /** Page numbers and watermarks on pages that are put together in unusual ways. */
 import { describe, expect, it } from 'vitest';
+import { PDFDocument } from '@cantoo/pdf-lib';
 import { addPageNumbers, type PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
 import { addWatermark, type WatermarkOptions } from '../../src/pdf/engines/watermark';
-import { source } from '../helpers/fixtures';
+import { makePng, makeTextPdf, source } from '../helpers/fixtures';
 import { objectPdf, stream } from '../helpers/objectPdf';
-import { extractText } from '../helpers/pdfjs';
+import { extractText, openWithPdfjs, renderPage } from '../helpers/pdfjs';
 
 const all = (count: number): number[] => Array.from({ length: count }, (_, i) => i);
 const numbers = (count: number): PageNumberOptions => ({ position: 'bottom-center', margin: 20, startNumber: 1, format: 'page-n', prefix: '', suffix: '', font: 'Helvetica', bold: false, fontSize: 12, color: '#000000', pages: all(count) });
-const tiles = (count: number): WatermarkOptions => ({ type: 'text', text: 'DRAFT', font: 'Helvetica', bold: true, italic: false, fontSize: 48, color: '#ff0000', imageScale: 0.1, opacity: 0.2, rotation: 45, position: 'tile', layer: 'over', margin: 24, pages: all(count) });
+const tiles = (count: number, fontSize = 48): WatermarkOptions => ({ type: 'text', text: 'DRAFT', font: 'Helvetica', bold: true, italic: false, fontSize, color: '#ff0000', imageScale: 0.1, opacity: 0.2, rotation: 45, position: 'tile', layer: 'over', margin: 24, pages: all(count) });
 
 /** A PDF from the dictionaries of its pages. Object 6 has the resources, 7 and later the instructions. */
 const pdf = (pages: string[], objects: Record<number, string>, group = '') => objectPdf({
@@ -19,6 +20,20 @@ const pdf = (pages: string[], objects: Record<number, string>, group = '') => ob
   ...objects,
 });
 const TEXT = 'BT /F1 12 Tf 50 700 Td (Body) Tj ET';
+
+/** The texts of a page with their position and size in printed points from the bottom left. */
+async function textsOf(bytes: Uint8Array, pageNumber = 1) {
+  const doc = await openWithPdfjs(bytes);
+  const page = await doc.getPage(pageNumber);
+  const { items } = await page.getTextContent();
+  const unit = page.userUnit;
+  await doc.loadingTask.destroy();
+  return items.flatMap((item) => {
+    if (!('str' in item) || !item.str.trim()) return [];
+    const [a, b, , , x, y] = item.transform as number[];
+    return [{ text: item.str, size: Math.hypot(a!, b!) * unit, x: x! * unit, y: y! * unit, width: item.width * unit }];
+  });
+}
 
 describe('pages that share objects', () => {
   it.each([
@@ -46,5 +61,57 @@ describe('pages that share objects', () => {
       return (await addWatermark(source(input), tiles(100))).length - input.length;
     };
     expect(await growth(shared)).toBeLessThan((await growth({ page: '/Resources << /Font << /F1 5 0 R >> >>' })) * 1.1);
+  });
+
+  it('name each font, picture and opacity once, however often it is repeated', async () => {
+    const input = await makeTextPdf({ pages: 2 });
+    const named = async (bytes: Uint8Array) => (await PDFDocument.load(bytes)).getPages().map(({ node }) => {
+      const { Font, XObject, ExtGState } = node.normalizedEntries();
+      return [Font, XObject, ExtGState].map((names) => names.keys().length);
+    });
+    const [[fonts]] = (await named(input)) as [[number]];
+    const image = { kind: 'png', bytes: makePng(20, 10, (c) => c.fillRect(0, 0, 20, 10)) } as const;
+    expect(await named(await addWatermark(source(input), tiles(2)))).toEqual([[fonts + 1, 0, 1], [fonts + 1, 0, 1]]);
+    expect(await named(await addWatermark(source(input), { ...tiles(2), type: 'image', image }))).toEqual([[fonts, 1, 1], [fonts, 1, 1]]);
+  });
+});
+
+describe('pages that do not tidy up after themselves', () => {
+  it.each([
+    ['leave “q” open', 'q 0.1 0 0 0.1 0 0 cm q BT /F1 120 Tf 500 7000 Td (Body) Tj ET'],
+    ['close “Q” too often and turn the page upside down', `q ${TEXT} Q Q Q 0.1 0 0 -0.1 0 842 cm`],
+    ['never end their text', '2 0 0 2 0 0 cm q BT /F1 12 Tf 50 300 Td (Body) Tj'],
+  ])('get their number in the right place if they %s', async (_, content) => {
+    const input = pdf(['/Resources 6 0 R /Contents 7 0 R'], { 7: stream(content) });
+    for (const options of [numbers(1), { ...numbers(1), position: 'top-right' } as const]) {
+      const label = (await textsOf(await addPageNumbers(source(input), options))).find(({ text }) => text === 'Page 1')!;
+      const expected = (await textsOf(await addPageNumbers(source(pdf(['/Resources 6 0 R /Contents 7 0 R'], { 7: stream(TEXT) })), options))).find(({ text }) => text === 'Page 1')!;
+      for (const key of ['x', 'y', 'size', 'width'] as const) expect(label[key]).toBeCloseTo(expected[key], 1);
+    }
+  });
+
+  it('look the same as before', async () => {
+    const input = pdf(['/Resources 6 0 R /Contents 7 0 R'], { 7: stream('q 1 0 0 rg 100 100 200 200 re f Q Q 0.5 0 0 0.5 0 0 cm 0 0 1 rg 800 800 200 200 re f') });
+    const page = await renderPage(await addPageNumbers(source(input), numbers(1)));
+    expect(page.pixel(200, 600)).toEqual([255, 0, 0]);
+    expect(page.pixel(450, 350)).toEqual([0, 0, 255]);
+  });
+});
+
+describe('pages measured in larger units', () => {
+  // 8.5 × 11 inches in units of five points.
+  const letter = pdf(['/MediaBox [0 0 122.4 158.4] /UserUnit 5 /Resources 6 0 R /Contents 7 0 R'], { 7: stream('') });
+
+  it('get numbers in the printed size, as in the preview', async () => {
+    const [label] = await textsOf(await addPageNumbers(source(letter), numbers(1)));
+    expect(label!.size).toBeCloseTo(12, 1);
+    expect(label!.x + label!.width / 2).toBeCloseTo(306, 0);
+    expect(label!.y).toBeCloseTo(20 + 12 * 0.2, 0);
+  });
+
+  it('get watermarks in the printed size', async () => {
+    const [text] = await textsOf(await addWatermark(source(letter), { ...tiles(1), position: 'center', rotation: 0 }));
+    expect(text!.size).toBeCloseTo(48, 1);
+    expect(text!.x + text!.width / 2).toBeCloseTo(306, 0);
   });
 });

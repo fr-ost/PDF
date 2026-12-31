@@ -13,8 +13,10 @@ import {
   type PDFPage,
   type RGB,
 } from '@cantoo/pdf-lib';
+import { pageBytes } from '../text/content';
 import type { FontFamily } from '../winAnsi';
-import { displayToUserMatrix, getPageGeometry, type PageGeometry } from './geometry';
+import { looseEnds } from './contentScan';
+import { displayToUserMatrix, getPageGeometry, multiplyMatrix, userUnit, type PageGeometry } from './geometry';
 
 /** Runs `draw` with the page's coordinate system set to y-up display space. */
 export function withDisplaySpace(page: PDFPage, draw: (g: PageGeometry) => void): void {
@@ -22,6 +24,29 @@ export function withDisplaySpace(page: PDFPage, draw: (g: PageGeometry) => void)
   page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...displayToUserMatrix(g)));
   draw(g);
   page.pushOperators(popGraphicsState());
+}
+
+/**
+ * Runs `draw` on top of a finished page, in y-up display space and printed
+ * points, whatever the page is measured in.
+ */
+export function drawOnPage(doc: PDFDocument, index: number, draw: (page: PDFPage, size: { width: number; height: number }) => void): void {
+  const page = doc.getPage(index);
+  const g = getPageGeometry(page);
+  const unit = userUnit(page);
+  closeLooseEnds(doc, index);
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...multiplyMatrix([1 / unit, 0, 0, 1 / unit, 0, 0], displayToUserMatrix(g))));
+  draw(page, { width: g.width * unit, height: g.height * unit });
+  page.pushOperators(popGraphicsState());
+}
+
+/** Ends whatever a page leaves open, so that its coordinates do not apply to what is added. */
+function closeLooseEnds(doc: PDFDocument, index: number): void {
+  const { openScopes, strayRestores, openText } = looseEnds(pageBytes(doc, index));
+  const { Contents } = doc.getPage(index).node.normalizedEntries();
+  const instructions = (text: string): PDFRef => doc.context.register(doc.context.stream(text));
+  if (strayRestores > 0) Contents?.insert(0, instructions('q '.repeat(strayRestores)));
+  if (openScopes > 0 || openText) Contents?.push(instructions(`${openText ? 'ET ' : ''}${'Q '.repeat(openScopes)}`));
 }
 
 const FONT_VARIANTS: Record<FontFamily, [StandardFonts, StandardFonts, StandardFonts, StandardFonts]> = {

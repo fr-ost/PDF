@@ -40,6 +40,21 @@ export function* markedStrings(content: Uint8Array): Generator<[key: string, byt
   }
 }
 
+/** Counts what the instructions leave open, and the `Q` that close nothing. */
+export function looseEnds(content: Uint8Array): { openScopes: number; strayRestores: number; openText: boolean } {
+  let openScopes = 0;
+  let strayRestores = 0;
+  let openText = false;
+  const reader = new ContentReader(content);
+  for (let op = reader.next(); op; op = reader.next()) {
+    if (op.op === 'q') openScopes++;
+    else if (op.op === 'Q' && openScopes > 0) openScopes--;
+    else if (op.op === 'Q') strayRestores++;
+    else if (op.op === 'BT' || op.op === 'ET') openText = op.op === 'BT';
+  }
+  return { openScopes, strayRestores, openText };
+}
+
 /** A picture or form that is drawn, and the coordinates it is drawn in. */
 export interface DrawnObject {
   name: string;
