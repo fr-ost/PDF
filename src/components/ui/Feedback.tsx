@@ -48,11 +48,14 @@ export function Alert({ tone = 'info', title, children, action, className, icon,
   return (
     <div role={tone === 'danger' ? 'alert' : 'status'} data-testid={testId} className={cn('flex animate-fade-in gap-3 rounded-xl border px-3.5 py-3 text-sm text-fg', TONES[tone].box, className)}>
       <Icon size={17} className={cn('mt-px shrink-0', TONES[tone].icon_)} aria-hidden />
-      <div className="min-w-0 flex-1">
-        {title ? <p className="font-medium leading-5">{title}</p> : null}
-        {children ? <div className={cn('leading-5 text-fg-muted', title ? 'mt-0.5' : '')}>{children}</div> : null}
+      {/* Where the action would leave the text too little room, it goes below. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="min-w-0 flex-1 basis-48">
+          {title ? <p className="font-medium leading-5">{title}</p> : null}
+          {children ? <div className={cn('leading-5 text-fg-muted', title ? 'mt-0.5' : '')}>{children}</div> : null}
+        </div>
+        {action ? <div className="shrink-0">{action}</div> : null}
       </div>
-      {action ? <div className="shrink-0 self-center">{action}</div> : null}
     </div>
   );
 }

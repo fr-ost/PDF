@@ -215,6 +215,18 @@ test.describe('while a job runs', () => {
     await expect(app.getByRole('button', { name: 'Retry' })).toBeInViewport({ ratio: 1 });
   });
 
+  test('an error has room for its text next to or above its buttons', async ({ app }) => {
+    await openTool(app, 'compress');
+    await addFiles(app, [pdfFile('doc.pdf', await makeTextPdf({ pages: 1 }))]);
+    await expect(app.getByTestId('primary-action')).toBeEnabled();
+    await app.evaluate(() => void (Blob.prototype.arrayBuffer = () => Promise.reject(new DOMException('gone', 'NotReadableError'))));
+    await runPrimary(app);
+    for (const width of [1360, 390]) {
+      await app.setViewportSize({ width, height: 844 });
+      await expect.poll(async () => (await app.getByTestId('error-message').boundingBox())?.width ?? 0).toBeGreaterThan(190);
+    }
+  });
+
   test('no files can be added, and removing the last one ends the job', async ({ app, errors }) => {
     const files = [pdfFile('one.pdf', await makeTextPdf({ pages: 1 })), pdfFile('two.pdf', await makeTextPdf({ pages: 1 }))];
     await openTool(app, 'merge');
