@@ -152,6 +152,17 @@ test.describe('support', () => {
     expectNoErrors(errors);
   });
 
+  test('the × of the review card asks again later', async ({ app, errors }) => {
+    await actAsStoreInstall(app);
+    await setReviewState(app, { tasks: 3, nextAskAt: 3, asked: 0, done: false });
+    await app.reload();
+    const prompt = app.getByTestId('review-prompt');
+    await prompt.getByRole('button', { name: 'Close, ask me later' }).click();
+    await expect(prompt).toHaveCount(0);
+    expect(await reviewState(app)).toMatchObject({ asked: 1, done: false });
+    expectNoErrors(errors);
+  });
+
   test('unpacked copies never show the review prompt', async ({ app, errors }) => {
     await setReviewState(app, { tasks: 2, nextAskAt: 3, asked: 0, done: false });
     await finishTask(app);

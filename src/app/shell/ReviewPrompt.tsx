@@ -51,7 +51,7 @@ export function ReviewPrompt() {
     >
       <div className="relative overflow-hidden rounded-[20px] border border-line bg-surface p-5 shadow-pop">
         <div aria-hidden className="pointer-events-none absolute -right-14 -top-20 h-48 w-48 rounded-full bg-[radial-gradient(closest-side,rgb(251_191_36/0.3),transparent)]" />
-        <button type="button" onClick={() => void answerLater()} aria-label="Close, ask me later" className="absolute right-3 top-3 rounded-lg p-1.5 text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg">
+        <button type="button" onClick={() => void answerLater()} aria-label="Close, ask me later" className="absolute right-3 top-3 z-10 rounded-lg p-1.5 text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg">
           <X size={16} aria-hidden />
         </button>
         <FiveStars size={24} animated className="relative flex gap-1" />
