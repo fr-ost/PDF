@@ -41,5 +41,9 @@ const pdfjsWasm = ['LICENSE_OPENJPEG', 'LICENSE_JBIG2', 'LICENSE_QCMS', 'LICENSE
   .filter(existsSync)
   .map((f) => `${'='.repeat(78)}\npdfjs-dist/wasm/${f.split('/').pop()}\n${'-'.repeat(78)}\n${readFileSync(f, 'utf8').trim()}\n`)
   .join('\n');
-writeFileSync(join(outDir, 'THIRD_PARTY_NOTICES.txt'), `${header}\n${body}\n${pdfjsWasm}`);
-console.log(`THIRD_PARTY_NOTICES.txt written (${seen.size} packages)`);
+// Data and fonts that are part of the source tree rather than an npm package.
+const bundled = readdirSync(join(root, 'scripts', 'licenses'))
+  .sort()
+  .map((f) => `${'='.repeat(78)}\n${readFileSync(join(root, 'scripts', 'licenses', f), 'utf8').trim()}\n`);
+writeFileSync(join(outDir, 'THIRD_PARTY_NOTICES.txt'), `${header}\n${body}\n${pdfjsWasm}\n${bundled.join('\n')}`);
+console.log(`THIRD_PARTY_NOTICES.txt written (${seen.size} packages, ${bundled.length} bundled works)`);
