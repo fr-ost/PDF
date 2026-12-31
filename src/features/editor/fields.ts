@@ -1,4 +1,5 @@
 /** Form fields on the page: where they are, what stands in them, and what that is written with. */
+import { expectation, formatAnswer, storedNumber } from '../../pdf/forms/formats';
 import { isRightToLeft, type AnswerFont } from '../../pdf/forms/layout';
 import type { Answers, FieldLook, FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
 import { applyMatrix, type Matrix } from '../../pdf/matrix';
@@ -38,15 +39,21 @@ export function isInPicture({ field, isUndrawn }: FieldWidget, answer: FieldValu
 }
 
 /** What a control for writing shows. */
-export function textIn({ kind, options }: FormField, [text = '']: FieldValue): string {
+export function textIn({ kind, options, format }: FormField, [text = '']: FieldValue): string {
+  if (format?.kind === 'number' && format.point === ',') return storedNumber(text)?.replace('.', ',') ?? text;
   return (kind === 'choice' && options?.find(({ value }) => value === text)?.label) || text;
 }
 
 /** The answer that someone gives with a text. */
-export function answerOf({ kind, options }: FormField, text: string): FieldValue {
+export function answerOf({ kind, options, format }: FormField, text: string): FieldValue {
   if (!text) return [];
+  // Forms count with numbers that have no separators.
+  if (format?.kind === 'number') return [storedNumber(text, format) ?? text];
   return [(kind === 'choice' && options?.find(({ label }) => label === text)?.value) || text];
 }
+
+/** What the form expects, if the answer is something else. */
+export const unmetExpectation = ({ format }: FormField, [text]: FieldValue): string | undefined => (format && text && formatAnswer(format, text) === undefined ? expectation(format) : undefined);
 
 /** What the form says about a field. Many only have names that are not meant for people. */
 export const descriptionOf = ({ name, label }: FormField): string | undefined => (name.endsWith(label) ? undefined : label);

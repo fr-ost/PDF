@@ -90,7 +90,7 @@ describe('text fields', () => {
       const AA = { C: { S: 'JavaScript', JS: string('AFSimple_Calculate("SUM", new Array("a", "b"));') } };
       return [[widget({ T: string('total'), FT: 'Tx', Rect, Ff: FLAG.readOnly, AA }), widget({ T: string('fixed'), FT: 'Tx', Rect, Ff: FLAG.readOnly, AA: { K: AA.C } })]];
     });
-    expect((await read(doc)).map(({ field }) => [field.isReadOnly, field.isCalculated])).toEqual([[false, true], [true, undefined]]);
+    expect((await read(doc)).map(({ field }) => [field.isReadOnly, field.isScripted])).toEqual([[false, true], [true, undefined]]);
   });
 
   it('can be turned', async () => {

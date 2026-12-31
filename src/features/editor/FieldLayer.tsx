@@ -3,12 +3,13 @@
  * shows the answers just as they will be saved, so a control shows its own text
  * only while someone writes in it, and until the picture has caught up.
  */
-import { memo, useEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { LINE_HEIGHT, answerSize, insetOf, shownText } from '../../pdf/forms/layout';
+import { LINE_HEIGHT, answerSize, insetOf, isWrittenInRed, shownText } from '../../pdf/forms/layout';
 import type { FieldValue, FieldWidget } from '../../pdf/forms/model';
 import type { FontBook } from '../../pdf/text/metrics';
 import { cn } from '../../utils/cn';
+import { isEqual } from '../../utils/isEqual';
 import type { PageEdits } from './edits';
 import type { Editor, FieldSpot } from './editor';
 import { answerFont, answerOf, descriptionOf, isInPicture, missingLetters, placeOf, radioGroups, textIn, type FieldPlace, type ShownAnswers } from './fields';
@@ -17,6 +18,8 @@ import type { Session } from './session';
 
 /** Fields with cells use this font for letters, which all have the same width in it: this many ems. */
 const MONO = { font: 'cousine-regular', width: 0.6 };
+
+const WORKED_OUT = 'Worked out from other answers';
 
 /** Whether the keyboard is in a toolbar or in another part of the window that should keep it. */
 function isKeyboardElsewhere(): boolean {
@@ -117,10 +120,10 @@ const Field = memo(function Field({ editor, book, page, index, widget, place, gr
 
   const said = isBox ? '' : shownText(field, answer);
   const isOwn = !isBox && (!isDrawn || (!isFixed && (active !== undefined || !!field.isList || missingLetters(book, look, said).length > 0)));
-  const description = field.isPassword ? 'Passwords are never saved in a PDF.' : descriptionOf(field);
+  const description = field.isPassword ? 'Passwords are never saved in a PDF.' : field.isCalculated ? WORKED_OUT : descriptionOf(field);
   const isEmpty = answer.length === 0;
   const shared = {
-    disabled: isFixed,
+    disabled: isFixed && !field.isCalculated,
     'aria-label': field.kind === 'radio' ? `${field.label}: ${state}` : field.label,
     'aria-required': field.isRequired || undefined,
     onFocus: () => editor.enterField({ page, index }),
@@ -129,7 +132,7 @@ const Field = memo(function Field({ editor, book, page, index, widget, place, gr
   return (
     <div
       title={description}
-      className={cn('page-field', active && 'is-active', isOwn && 'is-own', isBare && 'is-bare', field.isReadOnly && 'is-fixed', field.isRequired && isEmpty && 'is-needed')}
+      className={cn('page-field', active && 'is-active', isOwn && 'is-own', isBare && 'is-bare', field.isCalculated ? 'is-calculated' : field.isReadOnly && 'is-fixed', field.isRequired && isEmpty && 'is-needed')}
       style={{
         left: (place.x - place.width / 2) * zoom, top: (place.y - place.height / 2) * zoom, width: place.width * zoom, height: place.height * zoom,
         transform: place.angle ? `rotate(${place.angle}deg)` : undefined, '--field-paper': look.background ?? '#fff',
@@ -151,7 +154,7 @@ const Field = memo(function Field({ editor, book, page, index, widget, place, gr
           {isDrawn ? null : <Mark isOn={answer[0] === state} isRound={field.kind === 'radio'} color={look.color} isBare={isBare} />}
         </>
       ) : (
-        <Writing ref={control} field={field} look={look} answer={answer} said={said} width={place.width} height={place.height} zoom={zoom} book={book} onAnswer={(value) => editor.fill(field, value)} shared={shared} />
+        <Writing ref={control} field={field} look={look} answer={answer} said={said} width={place.width} height={place.height} zoom={zoom} book={book} isActive={active !== undefined} onAnswer={(value) => editor.fill(field, value)} shared={shared} />
       )}
       {field.kind === 'choice' && !field.isList && !isFixed ? <ChevronDown className="page-field-arrow" size={Math.min(13, 0.8 * place.height * zoom)} strokeWidth={2.5} aria-hidden /> : null}
     </div>
@@ -169,7 +172,7 @@ function Mark({ isOn, isRound, color, isBare }: { isOn: boolean; isRound: boolea
 }
 
 /** Everything that text stands in: lines, paragraphs, cells, menus and lists. */
-function Writing({ ref, field, look, answer, said, width, height, zoom, book, onAnswer, shared }: {
+function Writing({ ref, field, look, answer, said, width, height, zoom, book, isActive, onAnswer, shared }: {
   ref: RefObject<HTMLElement | null>;
   field: FieldWidget['field'];
   look: FieldWidget['look'];
@@ -179,20 +182,30 @@ function Writing({ ref, field, look, answer, said, width, height, zoom, book, on
   height: number;
   zoom: number;
   book: FontBook;
+  isActive: boolean;
   onAnswer: (value: FieldValue) => void;
   shared: object;
 }) {
+  /** What someone is typing. Numbers are stored without their separators. */
+  const [typed, setTyped] = useState<{ text: string; answer: FieldValue }>();
+  const isRaw = !field.format || (isActive && !field.isCalculated);
+  const text = !isRaw ? said : typed && isEqual(typed.answer, answer) ? typed.text : textIn(field, answer);
+  const type = (next: string): void => {
+    const value = answerOf(field, next);
+    setTyped({ text: next, answer: value });
+    onAnswer(value);
+  };
   const font = answerFont(book, look);
-  const size = answerSize(field, look, width, height, said, font);
+  const shown = field.format ? text : said;
+  const size = answerSize(field, look, width, height, shown, font);
   // The frame of the field stays visible around the control.
   const edge = look.border * zoom;
   const inside = (insetOf(look) - look.border) * zoom;
   const style: CSSProperties = {
-    font: `${size * zoom}px/${LINE_HEIGHT} "${bundledFamily(look.font)}", sans-serif`, color: look.color, textAlign: look.align, textAlignLast: field.kind === 'choice' ? look.align : undefined,
+    font: `${size * zoom}px/${LINE_HEIGHT} "${bundledFamily(look.font)}", sans-serif`, color: !isRaw && isWrittenInRed(field, answer) ? '#f00' : look.color, textAlign: look.align, textAlignLast: field.kind === 'choice' ? look.align : undefined,
     inset: edge, width: width * zoom - 2 * edge, height: height * zoom - 2 * edge, padding: `0 ${inside}px`,
   };
-  const text = textIn(field, answer);
-  const typed = { ...shared, value: text, maxLength: field.maxLength, autoComplete: 'off', spellCheck: false };
+  const typing = { ...shared, value: text, readOnly: field.isCalculated, maxLength: field.maxLength, autoComplete: 'off', spellCheck: false };
 
   if (field.kind === 'choice' && (field.isList || !field.isEditable)) {
     const options = field.options ?? [];
@@ -216,12 +229,12 @@ function Writing({ ref, field, look, answer, said, width, height, zoom, book, on
     );
   }
   if (field.isMultiline) {
-    return <textarea ref={ref as RefObject<HTMLTextAreaElement | null>} className="page-field-text" style={{ ...style, padding: `${inside}px` }} {...typed} onChange={(event) => onAnswer(answerOf(field, event.currentTarget.value))} />;
+    return <textarea ref={ref as RefObject<HTMLTextAreaElement | null>} className="page-field-text" style={{ ...style, padding: `${inside}px` }} {...typing} onChange={(event) => type(event.currentTarget.value)} />;
   }
   const list = field.options?.length ? `options of ${field.name}` : undefined;
   return (
     <>
-      <input ref={ref as RefObject<HTMLInputElement | null>} type={field.isPassword ? 'password' : 'text'} list={list} className="page-field-text" style={field.isComb ? { ...style, ...inCells(field.maxLength!, [...said], look, size, width, zoom, font.width) } : style} {...typed} onChange={(event) => onAnswer(answerOf(field, event.currentTarget.value))} />
+      <input ref={ref as RefObject<HTMLInputElement | null>} type={field.isPassword ? 'password' : 'text'} list={list} className="page-field-text" style={field.isComb ? { ...style, ...inCells(field.maxLength!, [...shown], look, size, width, zoom, font.width) } : style} {...typing} onChange={(event) => type(event.currentTarget.value)} />
       {list ? <datalist id={list}>{field.options!.map(({ label }, i) => <option key={i} value={label} />)}</datalist> : null}
     </>
   );

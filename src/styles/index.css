@@ -668,6 +668,13 @@ html.theme-reveal::view-transition-group(*) {
   .page-field.is-fixed {
     pointer-events: none;
   }
+  .page-field.is-calculated {
+    background: none;
+  }
+  .page-field.is-calculated .page-field-text {
+    background-color: var(--field-paper);
+    cursor: default;
+  }
   .page-field-text,
   .page-field-box {
     position: absolute;

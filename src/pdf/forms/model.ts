@@ -17,6 +17,30 @@ export interface FieldOption {
   label: string;
 }
 
+/** How a form writes an answer. What it stores is what someone has typed. */
+export type AnswerFormat = NumberFormat | { kind: 'date'; pattern: string } | { kind: 'digits'; /** 9 stands for a digit. */ masks: string[] };
+
+export interface NumberFormat {
+  kind: 'number';
+  decimals: number;
+  /** Between groups of three digits. */
+  group: string;
+  /** Before the decimals. */
+  point: '.' | ',';
+  currency: string;
+  isCurrencyFirst: boolean;
+  /** 0.25 is written as 25%. */
+  isPercent?: boolean;
+  /** Below zero. */
+  isRed?: boolean;
+  hasParentheses?: boolean;
+  hidesMinus?: boolean;
+}
+
+/** How an answer is worked out from others: a number, a text, the answer to a field, or what comes of several of these. */
+export type Formula = number | string | { field: string } | { call: FormulaCall; of: Formula[] };
+export type FormulaCall = '+' | '-' | '*' | '/' | '%' | 'number' | 'abs' | 'round' | 'floor' | 'ceil' | 'fixed' | 'min' | 'max' | 'sum' | 'product' | 'average';
+
 export interface FormField {
   /** The full name. Fields with the same name share their answer. */
   name: string;
@@ -28,8 +52,12 @@ export interface FormField {
   pages: number[];
   isReadOnly: boolean;
   isRequired: boolean;
-  /** Other apps work out the answer with a script of the form. */
+  /** The answer is worked out from others, so nobody has to give it. */
   isCalculated?: boolean;
+  /** Other apps work out the answer with a script that is not understood here. */
+  isScripted?: boolean;
+  /** Text: how the answer is shown, which is not how it is stored. */
+  format?: AnswerFormat;
   /** Text: it can have several lines. */
   isMultiline?: boolean;
   isPassword?: boolean;
@@ -46,6 +74,14 @@ export interface FormField {
   isEditable?: boolean;
   /** Boxes to tick: one of them stays chosen. */
   isSticky?: boolean;
+}
+
+/** A field whose answer is worked out from others. */
+export interface Calculation {
+  field: FormField;
+  formula: Formula;
+  /** The fields that the formula is about. */
+  inputs: FormField[];
 }
 
 /** How answers look. */

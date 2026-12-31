@@ -4,7 +4,8 @@
  * components show its state and pass on what someone does.
  */
 import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
-import type { FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
+import { consequences } from '../../pdf/forms/formula';
+import type { Calculation, FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
 import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
@@ -76,6 +77,8 @@ export interface EditorDocument {
   /** What is known about a page. Undefined while it is still being read. */
   page(index: number): PageModel | undefined;
   readonly book: FontBook;
+  /** What its form works out from other answers. */
+  readonly calculations: readonly Calculation[];
 }
 
 export interface Match {
@@ -631,16 +634,21 @@ export class Editor {
     const fieldsOf = (page: number): readonly FieldWidget[] => this.document.page(page)?.text.fields ?? [];
     const { field: current } = this.state;
     if (current && changes.some(({ name }) => fieldsOf(current.page)[current.index]?.field.name === name)) return { ...current, isRevealed: true };
+    // Totals only follow what someone has done.
     for (const { page, name } of changes) {
-      const index = fieldsOf(page).findIndex(({ field }) => field.name === name);
+      const index = fieldsOf(page).findIndex(({ field }) => field.name === name && !field.isCalculated);
       if (index >= 0) return { page, index, isRevealed: true };
     }
     return undefined;
   }
 
+  /** Answers a field. Totals that depend on it follow in the same step. */
   fill(field: FormField, value: FieldValue): void {
     const isTyped = field.kind === 'text' || !!field.isEditable;
-    this.commit(withField(this.state.edits, field, value), isTyped ? `field-${field.name}-${this.step}` : undefined, { selected: undefined, typing: undefined, draft: undefined });
+    let edits = withField(this.state.edits, field, value);
+    const answerTo = (input: FormField): FieldValue => (input.name === field.name ? value : this.answer(input));
+    for (const next of consequences(this.document.calculations, field.name, answerTo)) edits = withField(edits, next.field, next.value);
+    this.commit(edits, isTyped ? `field-${field.name}-${this.step}` : undefined, { selected: undefined, typing: undefined, draft: undefined });
   }
 
   // --- Undo -------------------------------------------------------------------------

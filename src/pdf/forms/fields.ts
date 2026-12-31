@@ -6,7 +6,8 @@ import type { FontStore } from '../text/content';
 import { ContentReader, NameToken } from '../text/lexer';
 import type { PdfFont } from '../text/pdfFont';
 import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, name, streamBytes } from '../text/pdfObjects';
-import type { FieldKind, FieldLook, FieldOption, FieldValue, FieldWidget, FormField } from './model';
+import type { Calculation, FieldKind, FieldLook, FieldOption, FieldValue, FieldWidget, FormField, Formula } from './model';
+import { readFormat, readFormula } from './scripts';
 
 /** /Ff: what kind of field it is and how it behaves. */
 const FLAG = { readOnly: 1, required: 1 << 1, multiline: 1 << 12, password: 1 << 13, sticky: 1 << 14, radio: 1 << 15, push: 1 << 16, combo: 1 << 17, editable: 1 << 18, file: 1 << 20, multiple: 1 << 21, comb: 1 << 24 };
@@ -48,6 +49,9 @@ export function lineOf(dict: PDFDict): PDFDict[] {
 /** What a field does not say itself comes from the fields it belongs to. */
 export const inherited = (line: readonly PDFDict[], key: string): PDFObject | undefined => line.map((at) => lookup(at, key)).find((value) => value !== undefined);
 
+/** The full name of a field. */
+const nameOf = (line: readonly PDFDict[]): string => line.flatMap((at) => textOf(lookup(at, 'T')) || []).reverse().join('.');
+
 /** A place on a page where the answer to a field is shown, as it is in the document. */
 export class PageWidget {
   /** What holds the answer: the widget itself, unless several of them show the same field. */
@@ -58,6 +62,8 @@ export class PageWidget {
   readonly kind: FieldKind;
   readonly flags: number;
   readonly box: FieldWidget['box'];
+  /** Nobody sees it. Forms have such fields for steps of a calculation. */
+  readonly isHidden: boolean;
 
   private constructor(
     readonly dict: PDFDict,
@@ -67,23 +73,22 @@ export class PageWidget {
     box: FieldWidget['box'],
     nameless: string,
   ) {
-    const names = line.map((at) => textOf(lookup(at, 'T')));
-    this.owner = line[names.findIndex(Boolean)] ?? dict;
+    this.owner = line.find((at) => textOf(lookup(at, 'T'))) ?? dict;
     this.below = line.slice(0, line.indexOf(this.owner));
-    this.name = names.filter(Boolean).reverse().join('.') || nameless;
+    this.name = nameOf(line) || nameless;
     this.kind = kind;
     this.flags = asNumber(this.get('Ff')) ?? 0;
     this.box = box;
+    this.isHidden = ((getNumber(dict, 'F') ?? 0) & UNSEEN) !== 0 || !this.hasRoom;
   }
 
   /** Reads an annotation, if it is something that can be filled in. `nameless` tells it apart from others without a name. */
   static read(annotation: PDFObject | undefined, nameless: string): PageWidget | undefined {
-    if (!(annotation instanceof PDFDict) || getName(annotation, 'Subtype') !== 'Widget' || (getNumber(annotation, 'F') ?? 0) & UNSEEN) return undefined;
+    if (!(annotation instanceof PDFDict) || getName(annotation, 'Subtype') !== 'Widget') return undefined;
     const rect = getNumbers(annotation, 'Rect', 4);
     if (!rect) return undefined;
     const [x0, y0, x1, y1] = rect as [number, number, number, number];
     const box: FieldWidget['box'] = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
-    if (box[2] - box[0] < SMALLEST || box[3] - box[1] < SMALLEST) return undefined;
     const line = lineOf(annotation);
     const flags = asNumber(inherited(line, 'Ff')) ?? 0;
     const type = asName(inherited(line, 'FT'));
@@ -93,6 +98,17 @@ export class PageWidget {
 
   get(key: string): PDFObject | undefined {
     return inherited(this.line, key);
+  }
+
+  /** What the form does for the field (C: work out its answer, F: format it). Undefined if it does nothing, empty if that is no script. */
+  script(key: 'C' | 'F'): string | undefined {
+    const action = this.line.map((at) => getDict(getDict(at, 'AA'), key)).find((found) => found !== undefined);
+    return action && (textOf(lookup(action, 'JS')) ?? '');
+  }
+
+  /** Whether anything can be drawn in it. */
+  get hasRoom(): boolean {
+    return this.box[2] - this.box[0] >= SMALLEST && this.box[3] - this.box[1] >= SMALLEST;
   }
 
   has(flag: keyof typeof FLAG): boolean {
@@ -179,10 +195,37 @@ function spaceOf(components: readonly number[]): ColorSpace | undefined {
   return components.length === 1 ? DEVICE_SPACES.gray : components.length === 3 ? DEVICE_SPACES.rgb : components.length === 4 ? DEVICE_SPACES.cmyk : undefined;
 }
 
-/** All fields on a page that can be filled in. */
-export function pageWidgets(doc: PDFDocument, page: number): PageWidget[] {
+/** All fields on a page, also those that nobody sees. */
+export function allWidgets(doc: PDFDocument, page: number): PageWidget[] {
   const annotations = getArray(doc.getPage(page).node, 'Annots');
   return listOf(annotations).flatMap((annotation, i) => PageWidget.read(annotation, `#${page}/${i}`) ?? []);
+}
+
+/** All fields on a page that can be filled in. */
+export const pageWidgets = (doc: PDFDocument, page: number): PageWidget[] => allWidgets(doc, page).filter((widget) => !widget.isHidden);
+
+const fieldsIn = (formula: Formula): string[] => (typeof formula !== 'object' ? [] : 'field' in formula ? [formula.field] : formula.of.flatMap(fieldsIn));
+
+/** Sorts formulas so that each comes after those it needs. The ones that need each other are left out, together with what is worked out from them. */
+function inOrder<T extends { inputs: string[] }>(formulas: ReadonlyMap<string, T>): Map<string, T> {
+  const waiting = new Map<string, number>();
+  const needing = new Map<string, string[]>();
+  for (const [name, { inputs }] of formulas) {
+    const own = inputs.filter((input) => formulas.has(input));
+    waiting.set(name, own.length);
+    for (const input of own) needing.set(input, [...(needing.get(input) ?? []), name]);
+  }
+  const sorted = new Map<string, T>();
+  const ready = [...formulas.keys()].filter((name) => waiting.get(name) === 0);
+  for (const name of ready) {
+    sorted.set(name, formulas.get(name)!);
+    for (const next of needing.get(name) ?? []) {
+      const rest = waiting.get(next)! - 1;
+      waiting.set(next, rest);
+      if (rest === 0) ready.push(next);
+    }
+  }
+  return sorted;
 }
 
 /** How the answer to a field is written. */
@@ -198,10 +241,21 @@ export interface AnswerStyle {
   color: string;
 }
 
+/** Where a field is. */
+interface Place {
+  widget: PageWidget;
+  shown: number[];
+  hidden: number[];
+}
+
+/** Functions of forms that can be about whole groups of fields, and that do not mind if one of them is gone. */
+const FOR_GROUPS: ReadonlySet<string> = new Set(['sum', 'product', 'average', 'min', 'max']);
+
 export class FormReader {
   private readonly acroForm: PDFDict | undefined;
   readonly isRedrawn: boolean;
-  private pagesByName: Map<string, number[]> | undefined;
+  private placesByName: Map<string, Place> | undefined;
+  private formulasByName: Map<string, { formula: Formula; inputs: string[] }> | undefined;
 
   constructor(
     private readonly doc: PDFDocument,
@@ -233,33 +287,75 @@ export class FormReader {
 
   private field(widget: PageWidget): FormField {
     const { kind, value, maxLength, isComb } = widget;
-    const actions = widget.get('AA');
-    const isCalculated = actions instanceof PDFDict && lookup(actions, 'C') !== undefined;
+    const isCalculated = this.formulas.has(widget.name);
+    const isScripted = !isCalculated && widget.script('C') !== undefined;
     const field: FormField = {
       name: widget.name,
       label: textOf(widget.get('TU'))?.trim() || widget.name.slice(widget.name.lastIndexOf('.') + 1),
-      // Nothing is calculated here, so someone has to be able to do it.
-      kind, value, pages: this.pagesOf(widget.name), isReadOnly: widget.has('readOnly') && !isCalculated, isRequired: widget.has('required'), ...(isCalculated && { isCalculated }),
+      // Scripts are not run here, so someone has to be able to do what they would do.
+      kind, value, pages: this.pagesOf(widget.name), isReadOnly: isCalculated || (widget.has('readOnly') && !isScripted), isRequired: widget.has('required'), ...(isCalculated && { isCalculated }), ...(isScripted && { isScripted }),
     };
-    if (kind === 'text') Object.assign(field, { ...(widget.has('multiline') && { isMultiline: true }), ...(widget.has('password') && { isPassword: true }), ...(maxLength && { maxLength }), ...(isComb && { isComb }) });
-    else if (kind === 'choice') {
+    if (kind === 'text') {
+      const format = readFormat(widget.script('F') ?? '');
+      Object.assign(field, { ...(widget.has('multiline') && { isMultiline: true }), ...(widget.has('password') && { isPassword: true }), ...(maxLength && { maxLength }), ...(isComb && { isComb }), ...(format && { format }) });
+    } else if (kind === 'choice') {
       const isList = !widget.has('combo');
       Object.assign(field, { options: widget.options, ...(isList && { isList }), ...(isList && widget.has('multiple') && { isMultiple: true }), ...(!isList && widget.has('editable') && { isEditable: true }) });
     } else if (widget.has('sticky')) field.isSticky = true;
     return field;
   }
 
-  private pagesOf(field: string): number[] {
-    if (!this.pagesByName) {
-      this.pagesByName = new Map();
-      for (let page = 0; page < this.doc.getPageCount(); page++) {
-        for (const widget of pageWidgets(this.doc, page)) {
-          const pages = this.pagesByName.get(widget.name) ?? [];
-          if (pages.at(-1) !== page) this.pagesByName.set(widget.name, [...pages, page]);
-        }
+  private get places(): ReadonlyMap<string, Place> {
+    if (this.placesByName) return this.placesByName;
+    const places = (this.placesByName = new Map<string, Place>());
+    for (let page = 0; page < this.doc.getPageCount(); page++) {
+      for (const widget of allWidgets(this.doc, page)) {
+        const place = places.get(widget.name) ?? { widget, shown: [], hidden: [] };
+        places.set(widget.name, place);
+        const pages = widget.isHidden ? place.hidden : place.shown;
+        if (pages.at(-1) !== page) pages.push(page);
       }
     }
-    return this.pagesByName.get(field) ?? [];
+    return places;
+  }
+
+  private pagesOf(field: string): number[] {
+    const { shown = [], hidden = [] } = this.places.get(field) ?? {};
+    return shown.length ? shown : hidden;
+  }
+
+  /** What is worked out from other answers, in an order in which everything is known when it is needed. */
+  calculations(): Calculation[] {
+    const fieldOf = (name: string): FormField => this.field(this.places.get(name)!.widget);
+    return [...this.formulas].map(([name, { formula, inputs }]) => ({ field: fieldOf(name), formula, inputs: inputs.map(fieldOf) }));
+  }
+
+  private get formulas(): ReadonlyMap<string, { formula: Formula; inputs: string[] }> {
+    if (this.formulasByName) return this.formulasByName;
+    const found = new Map<string, { formula: Formula; inputs: string[] }>();
+    for (const field of dictsOf(getArray(this.acroForm, 'CO'))) {
+      const name = nameOf(lineOf(field));
+      const widget = this.places.get(name)?.widget;
+      const script = widget?.kind === 'text' ? widget.script('C') : undefined;
+      const formula = script === undefined ? undefined : this.resolve(readFormula(script));
+      if (formula !== undefined) found.set(name, { formula, inputs: [...new Set(fieldsIn(formula))] });
+    }
+    return (this.formulasByName = inOrder(found));
+  }
+
+  /** A formula with fields that exist. Undefined if it needs one that does not. */
+  private resolve(formula: Formula | undefined): Formula | undefined {
+    if (typeof formula !== 'object') return formula;
+    if ('field' in formula) return this.places.has(formula.field) ? formula : undefined;
+    const isForGroups = FOR_GROUPS.has(formula.call);
+    const of = formula.of.flatMap((part): (Formula | undefined)[] => (isForGroups && typeof part === 'object' && 'field' in part ? this.named(part.field) : [this.resolve(part)]));
+    return of.every((part) => part !== undefined) ? { ...formula, of } : undefined;
+  }
+
+  /** The field with a name, or all fields of the group with that name. */
+  private named(name: string): Formula[] {
+    if (this.places.has(name)) return [{ field: name }];
+    return [...this.places.keys()].filter((other) => other.startsWith(`${name}.`)).map((field) => ({ field }));
   }
 
   private async look(widget: PageWidget): Promise<FieldLook> {

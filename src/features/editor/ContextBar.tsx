@@ -5,6 +5,7 @@ import {
   Minus, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
 } from 'lucide-react';
 import { linkTarget, type EditorObject } from '../../pdf/engines/annotations';
+import { printDate } from '../../pdf/forms/formats';
 import { shownText } from '../../pdf/forms/layout';
 import { BUNDLED_FACES, bundledFace } from '../../pdf/text/bundled';
 import type { Align } from '../../pdf/text/model';
@@ -12,7 +13,7 @@ import { isMac } from '../../app/shell/CommandPalette';
 import { cn } from '../../utils/cn';
 import { BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, OpacityButton, Separator, SizeField, WidthButton } from './controls';
 import type { FieldSpot, Item, ToolId } from './editor';
-import { descriptionOf, missingLetters } from './fields';
+import { descriptionOf, missingLetters, unmetExpectation } from './fields';
 import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
 import { useDocument, useEditorState } from './hooks';
 import { withColor, withSize } from './looks';
@@ -172,6 +173,8 @@ function FieldNotes({ session: { document, editor }, spot }: { session: Session;
   const isText = field.kind === 'text' || field.kind === 'choice';
   const answer = editor.answer(field);
   const missing = isText ? missingLetters(document.book, look, shownText(field, answer)) : [];
+  const expected = unmetExpectation(field, answer);
+  const { format } = field;
   return (
     <>
       <p className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[13px] font-medium">
@@ -180,7 +183,14 @@ function FieldNotes({ session: { document, editor }, spot }: { session: Session;
       </p>
       {field.isRequired ? <Note>Required</Note> : null}
       {field.maxLength ? <Note>{[...(answer[0] ?? '')].length} of {field.maxLength} characters</Note> : null}
-      {field.isCalculated ? (
+      {format?.kind === 'date' && !field.isReadOnly ? (
+        <BarButton icon={CalendarDays} label="Fill in today’s date" onClick={() => editor.fill(field, [printDate(format.pattern, new Date())])}>
+          Today
+        </BarButton>
+      ) : null}
+      {expected ? <Note tone="warning">The form expects {expected}</Note> : null}
+      {field.isCalculated ? <Note>Worked out from other answers</Note> : null}
+      {field.isScripted ? (
         <Hint icon={Info} label="Calculated in other apps">
           The form has a script that works out this answer. Unique PDF does not run scripts, so you can fill it in yourself. An app that does run them may replace your answer.
         </Hint>

@@ -4,7 +4,7 @@ import type { BundledFonts } from '../text/bundledFonts';
 import type { FontStore } from '../text/content';
 import { getArray, getDict, name } from '../text/pdfObjects';
 import { AnswerPainter, stateName } from './appearance';
-import { FormReader, PageWidget, pageWidgets } from './fields';
+import { FormReader, PageWidget, allWidgets, pageWidgets } from './fields';
 import type { Answers, FieldValue } from './model';
 
 const written = (text: string): PDFObject => PDFHexString.fromText(text.replaceAll('\n', '\r'));
@@ -15,10 +15,10 @@ export async function fillForm(doc: PDFDocument, answers: Answers, fonts: FontSt
   if (Object.keys(answers).length === 0) return [];
   const painter = new AnswerPainter(doc, new FormReader(doc, fonts), bundled);
   for (let page = 0; page < doc.getPageCount(); page++) {
-    for (const widget of pageWidgets(doc, page)) {
+    for (const widget of allWidgets(doc, page)) {
       const value = answerTo(answers, widget.name);
       if (!value) continue;
-      for (const [key, object] of Object.entries(await painter.draw(widget, value))) widget.dict.set(name(key), object);
+      if (widget.hasRoom) for (const [key, object] of Object.entries(await painter.draw(widget, value))) widget.dict.set(name(key), object);
       store(widget, value);
     }
   }
@@ -54,7 +54,7 @@ export async function showAnswers(doc: PDFDocument, page: number, answers: Answe
   const shown: PDFObject[] = [];
   for (const [i, entry] of list.entries()) {
     const widget = PageWidget.read(doc.context.lookup(entry), `#${page}/${i}`);
-    const value = widget && (answerTo(answers, widget.name) ?? (reader.isLeftToViewers(widget) ? widget.value : undefined));
+    const value = widget && !widget.isHidden && (answerTo(answers, widget.name) ?? (reader.isLeftToViewers(widget) ? widget.value : undefined));
     if (!value) {
       shown.push(entry);
       continue;

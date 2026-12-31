@@ -6,7 +6,7 @@ import { getArray, getDict, getName, getNumbers, getStream, name, rawText, strea
 import { Typesetter } from '../text/typesetting';
 import { num, stringOperand } from '../text/units';
 import type { FormReader, PageWidget } from './fields';
-import { isRightToLeft, layoutAnswer, shownText, type AnswerFont } from './layout';
+import { isRightToLeft, isWrittenInRed, layoutAnswer, shownText, type AnswerFont } from './layout';
 import type { FieldValue } from './model';
 
 /** Operators that leave something on the page, other than text. */
@@ -15,6 +15,7 @@ const PAINTS = new Set(['f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'S', 's', 'sh', 'D
 const SAME_SIZE = 0.6;
 /** Behind the chosen lines of a list, as in Acrobat. */
 const MARKED = '0.6 0.75686 0.8549 rg';
+const RED = '1 0 0 rg';
 
 /** A name as it is stored in the document, where # has a meaning. */
 export const stateName = (state: string): PDFName => PDFName.of(state.replaceAll('#', '#23'));
@@ -77,7 +78,8 @@ export class AnswerPainter {
   private async answer(widget: PageWidget, value: FieldValue, isNew: boolean): Promise<PDFRef> {
     const [width, height] = sizeOf(widget);
     const { field, look } = await this.reader.describe(widget);
-    const { font: own, key, object, colorOps } = await this.reader.style(widget);
+    const { font: own, key, object, colorOps: usual } = await this.reader.style(widget);
+    const colorOps = isWrittenInRed(field, value) ? RED : usual;
     const face = (await this.bundled.get(look.font))!;
     const isUsable = object !== undefined;
     const base: WritableFont = isUsable ? own : face;

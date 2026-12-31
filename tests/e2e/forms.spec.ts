@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import { FormReader } from '@/pdf/forms/fields';
 import { FontStore } from '@/pdf/text/content';
+import { FLAG, makeForm, ordered, script, string } from '../helpers/forms';
 import { renderPage } from '../helpers/pdfjs';
 import { loadCMap } from '../helpers/textEngine';
 import { click, drag, onPage, overlayOf, registration } from './editorHelpers';
@@ -174,6 +175,61 @@ test('fields are not in the way of other tools or of what lies on them', async (
   await app.mouse.click(box.x + point.x, box.y + point.y);
   await expect(named(app, 'Full name')).toBeFocused();
   await expect(app.getByTestId('context-bar')).toContainText('Full name');
+});
+
+/** An order with a total on its second page, and a day. */
+async function order(): Promise<Uint8Array> {
+  const money = script('AFNumber_Format(2, 0, 0, 0, "$", true);');
+  const doc = await makeForm(({ widget }) => {
+    const text = (T: string, TU: string, y: number, more: object = {}): object => ({ T: string(T), TU: string(TU), FT: 'Tx', Rect: [72, y, 232, y + 20], MK: { BC: [0.5] }, ...more });
+    return [
+      [widget({ ...text('count', 'Quantity', 700) }), widget({ ...text('price', 'Unit price', 660, { AA: { F: money } }) }), widget({ ...text('day', 'Order date', 620, { AA: { F: script('AFDate_FormatEx("mm/dd/yyyy");') } }) })],
+      [widget({ ...text('total', 'Total', 700, { Ff: FLAG.readOnly, AA: { F: money, C: script('AFSimple_Calculate("PRD", new Array ("count", "price"));') } }) })],
+    ];
+  });
+  return ordered(doc, 'total').save();
+}
+
+test('totals follow the answers and are shown the way the form wants', async ({ app, errors }) => {
+  await openTool(app, 'edit');
+  await addFiles(app, [pdfFile('order.pdf', await order())]);
+  await named(app, 'Quantity').click();
+  await app.keyboard.type('2');
+  await app.keyboard.press('Tab');
+  await app.keyboard.type('1,234.5');
+  // Nothing changes under the hands of someone who is typing.
+  await expect(named(app, 'Unit price')).toHaveValue('1,234.5');
+  const total = named(app, 'Total');
+  await expect(total).toHaveValue('$2,469.00');
+  await app.keyboard.press('Tab');
+  await expect(named(app, 'Unit price')).toHaveValue('$1,234.50');
+
+  await app.keyboard.type('someday');
+  await expect(app.getByText(/^The form expects a date like \d\d\/\d\d\/\d{4}$/)).toBeVisible();
+  await app.getByRole('button', { name: 'Today' }).click();
+  const today = new Date();
+  const day = [today.getMonth() + 1, today.getDate(), today.getFullYear()].map((part) => String(part).padStart(2, '0')).join('/');
+  await expect(named(app, 'Order date')).toHaveValue(day);
+  await expect(app.getByText(/^The form expects/)).toBeHidden();
+
+  // A total can be read and copied, but not changed.
+  await total.click();
+  await expect(app.getByText('Worked out from other answers')).toBeVisible();
+  await app.keyboard.type('1');
+  await expect(total).toHaveValue('$2,469.00');
+
+  // The total goes back together with the amount.
+  await named(app, 'Unit price').click();
+  await app.keyboard.press('ControlOrMeta+a');
+  await app.keyboard.type('10');
+  await expect(total).toHaveValue('$20.00');
+  await app.keyboard.press('ControlOrMeta+z');
+  await expect(total).toHaveValue('$2,469.00');
+
+  const bytes = await save(app);
+  expect(await answersOf(bytes)).toEqual({ count: ['2'], price: ['1234.5'], day: [day], total: ['2469'] });
+  expect(await inkIn(bytes, 2, [74, 74, 200, 90])).toBeGreaterThan(150);
+  expectNoErrors(errors);
 });
 
 test('letters that cannot be drawn are kept and explained', async ({ app }) => {

@@ -33,7 +33,7 @@ let editor: Editor;
 let clock = 0;
 beforeEach(() => {
   clock = 0;
-  editor = new Editor({ pageCount: 2, page: (index) => pages[index], book }, () => clock);
+  editor = new Editor({ pageCount: 2, page: (index) => pages[index], book, calculations: [] }, () => clock);
 });
 
 const textOf = (item: Item): string => plainText(editor.shown(item)!.text.chars);

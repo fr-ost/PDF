@@ -2,9 +2,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { changesOf, hasChanges } from '@/features/editor/edits';
 import { Editor } from '@/features/editor/editor';
-import { answerFont, answerOf, descriptionOf, isInPicture, missingLetters, placeOf, radioGroups, textIn } from '@/features/editor/fields';
+import { answerFont, answerOf, descriptionOf, isInPicture, missingLetters, placeOf, radioGroups, textIn, unmetExpectation } from '@/features/editor/fields';
 import type { PageModel } from '@/features/editor/shownText';
-import type { FieldLook, FieldWidget, FormField } from '@/pdf/forms/model';
+import type { Calculation, FieldLook, FieldWidget, FormField, NumberFormat } from '@/pdf/forms/model';
 import type { Matrix } from '@/pdf/matrix';
 import { FontBook } from '@/pdf/text/metrics';
 import type { FontInfo } from '@/pdf/text/model';
@@ -28,7 +28,7 @@ let clock = 0;
 beforeEach(() => {
   clock = 0;
   widgets = [];
-  editor = new Editor({ pageCount: 3, page, book }, () => clock);
+  editor = new Editor({ pageCount: 3, page, book, calculations: [] }, () => clock);
 });
 const fields = (index: number): unknown => changesOf(editor.state.edits.pages[index]).fields;
 
@@ -77,6 +77,44 @@ describe('an answer', () => {
     editor.add({ id: 'x', page: 0, type: 'whiteout', x: 0, y: 0, w: 10, h: 10, color: '#ffffff', opacity: 1 });
     editor.undo();
     expect(fields(0)).toEqual({ name: ['Ann'] });
+  });
+});
+
+describe('totals', () => {
+  const [count, price, note] = [field('count'), field('price', { pages: [2] }), field('note')];
+  const total = field('total', { pages: [1], isCalculated: true, isReadOnly: true });
+  const double = field('double', { pages: [0], isCalculated: true, isReadOnly: true });
+  const calculations: Calculation[] = [
+    { field: total, formula: { call: 'product', of: [{ field: 'count' }, { field: 'price' }] }, inputs: [count, price] },
+    { field: double, formula: { call: '*', of: [2, { field: 'total' }] }, inputs: [total] },
+  ];
+  beforeEach(() => {
+    widgets = [[widget(double), widget(count), widget(note)], [widget(total)], [widget(price)]];
+    editor = new Editor({ pageCount: 3, page, book, calculations }, () => clock);
+  });
+
+  it('follow the answers on all pages', () => {
+    editor.fill(count, ['2']);
+    editor.fill(price, ['3.5']);
+    expect([total, double].map((one) => editor.answer(one))).toEqual([['7'], ['14']]);
+    expect([0, 1, 2].map(fields)).toEqual([{ count: ['2'], double: ['14'] }, { total: ['7'] }, { price: ['3.5'] }]);
+    editor.fill(note, ['2']);
+    expect(editor.answer(total)).toEqual(['7']);
+  });
+
+  it('go back together with the answer', () => {
+    editor.enterField({ page: 0, index: 1 });
+    for (const text of ['1', '12']) editor.fill(count, [text]);
+    editor.enterField({ page: 2, index: 0 });
+    editor.fill(price, ['2']);
+    expect(editor.answer(double)).toEqual(['48']);
+    editor.undo();
+    expect(editor.answer(total)).toEqual(['0']);
+    editor.leaveField({ page: 2, index: 0 });
+    editor.undo();
+    expect(hasChanges(editor.state.edits)).toBe(false);
+    // What someone has typed comes into sight, not what follows from it.
+    expect(editor.state.field).toEqual({ page: 0, index: 1, isRevealed: true });
   });
 });
 
@@ -169,6 +207,20 @@ describe('a control for a field', () => {
     expect(answerOf(country, 'Finland')).toEqual(['FI']);
     expect(answerOf(country, 'Bangladesh')).toEqual(['Bangladesh']);
     expect(textIn(country, ['Bangladesh'])).toBe('Bangladesh');
+  });
+
+  it('takes numbers the way the form writes them', () => {
+    const format: NumberFormat = { kind: 'number', decimals: 2, group: '.', point: ',', currency: ' €', isCurrencyFirst: false };
+    const [euros, dollars] = [field('euros', { format }), field('dollars', { format: { ...format, group: ',', point: '.', currency: '$' } })];
+    expect(['1.234,5', '1234,5 €', '12,', '-', 'soon'].map((text) => answerOf(euros, text)[0])).toEqual(['1234.5', '1234.5', '12', '-', 'soon']);
+    expect(['1,234.5', '$5', '3,14'].map((text) => answerOf(dollars, text)[0])).toEqual(['1234.5', '5', '3.14']);
+    expect([textIn(euros, ['1234.5']), textIn(euros, ['soon']), textIn(dollars, ['1234.5']), textIn(euros, [])]).toEqual(['1234,5', 'soon', '1234.5', '']);
+    // Dates stay as they were typed.
+    const day = field('day', { format: { kind: 'date', pattern: 'mm/dd/yyyy' } });
+    expect([answerOf(day, '1/5/24'), textIn(day, ['1/5/24'])]).toEqual([['1/5/24'], '1/5/24']);
+    expect([unmetExpectation(euros, ['5']), unmetExpectation(euros, []), unmetExpectation(field('a'), ['x'])]).toEqual([undefined, undefined, undefined]);
+    expect(unmetExpectation(euros, ['soon'])).toBe('a number');
+    expect(unmetExpectation(day, ['soon'])).toMatch(/^a date like \d\d\/\d\d\/\d{4}$/);
   });
 
   it('is described only by words that are meant for people', () => {

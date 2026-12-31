@@ -45,6 +45,26 @@ export async function makeForm(pages: (tools: FormTools) => PDFRef[][], acroForm
   return doc;
 }
 
+/** Something that a form does by itself. */
+export const script = (code: string): Entries => ({ S: 'JavaScript', JS: string(code.replace(/[\\()]/g, '\\$&')) });
+
+/** Says which fields a form works out, and in which order. */
+export function ordered(doc: PDFDocument, ...names: string[]): PDFDocument {
+  const form = doc.catalog.lookup(PDFName.of('AcroForm'), PDFDict);
+  const find = (list: PDFArray, name: string): PDFRef | undefined => {
+    for (const ref of list.asArray() as PDFRef[]) {
+      const dict = doc.context.lookup(ref, PDFDict);
+      if (dict.lookupMaybe(PDFName.of('T'), PDFString)?.asString() === name) return ref;
+      const kids = dict.lookupMaybe(PDFName.of('Kids'), PDFArray);
+      const below = kids && find(kids, name);
+      if (below) return below;
+    }
+    return undefined;
+  };
+  form.set(PDFName.of('CO'), doc.context.obj(names.map((name) => find(form.lookup(PDFName.of('Fields'), PDFArray), name)!)));
+  return doc;
+}
+
 /** The widgets of a page as they are in the file. */
 export const widgetsOf = (doc: PDFDocument, page = 0): PDFDict[] => {
   const annots = doc.getPage(page).node.Annots()!;

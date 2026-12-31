@@ -19,6 +19,7 @@ export function inProcess(fail?: (call: Call) => boolean): Engines & { calls: Ca
   const methods = {
     editOpen: async ({ source }: WorkerArgs<'editOpen'>) => (session = await EditSession.open(source, { loadCMap, loadFontFile })).pages,
     editFaces: () => session!.faces(),
+    editCalculations: () => session!.calculations(),
     editPage: ({ page }: WorkerArgs<'editPage'>) => session!.page(page),
     editPreview: ({ page, changes, pictures }: WorkerArgs<'editPreview'>) => session!.preview(page, changes, pictures),
     editFontSheet: ({ fonts }: WorkerArgs<'editFontSheet'>) => session!.fontSheet(fonts),

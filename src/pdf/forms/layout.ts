@@ -2,6 +2,7 @@
  * Where the letters of an answer go inside its field. The engine draws answers
  * with it, and the page shows what is being typed in the same size.
  */
+import { formatAnswer, isBelowZero } from './formats';
 import type { FieldLook, FieldValue, FormField } from './model';
 
 /** Sizes in ems, `descent` is below zero. */
@@ -44,8 +45,12 @@ export function shownText(field: FormField, value: FieldValue): string {
   const [text = ''] = value;
   if (field.kind === 'choice') return printed(field.options?.find((option) => option.value === text)?.label ?? text).replaceAll('\n', ' ');
   if (field.isPassword) return '*'.repeat([...text].length);
-  return field.isMultiline ? printed(text) : printed(text).replaceAll('\n', ' ');
+  const written = printed((field.format && formatAnswer(field.format, text)) ?? text);
+  return field.isMultiline ? written : written.replaceAll('\n', ' ');
 }
+
+/** Forms can ask for red numbers below zero. */
+export const isWrittenInRed = ({ format }: FormField, [text = '']: FieldValue): boolean => format?.kind === 'number' && !!format.isRed && isBelowZero(format, text);
 
 /** Control characters have no letters. */
 const printed = (text: string): string => text.replaceAll('\t', '    ').replace(/[^\P{Cc}\n]/gu, '');

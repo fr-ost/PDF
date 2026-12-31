@@ -9,6 +9,7 @@ import { getPageGeometry } from '../engines/geometry';
 import { loadPdf, type PdfSource } from '../engines/load';
 import { FormReader } from '../forms/fields';
 import { showAnswers } from '../forms/fill';
+import type { Calculation } from '../forms/model';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
 import { BundledFonts } from './bundledFonts';
 import type { CMapLoader } from './cmap';
@@ -108,6 +109,11 @@ export class EditSession {
         isScan: isScan(content, box),
       };
     });
+  }
+
+  /** What the form works out from other answers. */
+  calculations(): Promise<Calculation[]> {
+    return this.queue(() => Promise.resolve(this.form.calculations()));
   }
 
   /** The bundled fonts that were not described yet. */
