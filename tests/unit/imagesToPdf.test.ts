@@ -59,6 +59,10 @@ describe('computePlacement', () => {
     expect(p.pageWidth).toBeCloseTo(150, 5);
     expect(p.pageHeight).toBeCloseTo(300, 5);
   });
+  it('gives very thin images a page of the smallest possible size', () => {
+    const p = computePlacement({ width: 300, height: 2, orientation: 1 }, { ...base, pageSize: 'fit' });
+    expect(p).toEqual({ pageWidth: 225, pageHeight: 3, x: 0, y: 0.75, width: 225, height: 1.5 });
+  });
   it('rejects margins that leave no room', () => {
     expect(() => computePlacement({ width: 10, height: 10, orientation: 1 }, { ...base, pageSize: 'a5', margin: 400 })).toThrow();
   });
