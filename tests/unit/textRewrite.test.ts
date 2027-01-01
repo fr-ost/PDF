@@ -120,6 +120,41 @@ describe('replacing text', () => {
   });
 });
 
+/** Scripts like Bengali and Thai consist of them as well. Whoever copies or searches the text gets the letters in the order they are drawn. */
+describe('letters with accents that are drawn on their own', () => {
+  const drawn = (page: OpenPage): string => glyphs(page).map((g) => g.text).join('');
+  const [e, all] = [textWidth('e', 12), textWidth('Un cafe', 12)];
+  const shift = (e - 0.333 * 12) / 2;
+  const FILES = [
+    ['in front of the letter, as TeX does it', '[(Un caf) -111.5 (\\264) 444.5 (e noir)] TJ', 'Un caf´e noir'],
+    ['behind the letter', '[(Un cafe) 444.5 (\\264) -111.5 ( noir)] TJ', 'Un cafe´ noir'],
+    ['at another height', `(Un cafe) Tj ${all - e + shift} 3 Td (\\264) Tj ${e - shift} -3 Td ( noir) Tj`, 'Un cafe´ noir'],
+  ] as const;
+
+  it.each(FILES)('stay with them, %s', async (_, content, order) => {
+    const doc = await pageWith(`BT /F1 12 Tf 50 700 Td ${content} ET`);
+    const before = await openPage(doc);
+    expect([texts(before), drawn(before)]).toEqual([['Un café noir'], order]);
+    const offset = (page: OpenPage): number[] => {
+      const [letter, accent] = ['e', '´'].map((text) => glyphs(page)[drawn(page).lastIndexOf(text)]!);
+      return [accent!.x - letter!.x, accent!.y - letter!.y];
+    };
+    const moved = await change(doc, ({ infos }) => [{ id: infos[0]!.id, dx: 20, dy: -30 }]);
+    expect([texts(moved), drawn(moved)]).toEqual([['Un café noir'], order]);
+    const longer = await retype(doc, 'Un', 'Encore un');
+    expect([texts(longer), drawn(longer).replace(/ +/g, ' ')]).toEqual([['Encore un café noir'], order.replace('Un', 'Encore un')]);
+    for (const page of [moved, longer]) offset(page).forEach((v, i) => expect(v).toBeCloseTo(offset(before)[i]!, 1));
+    const larger = await change(doc, ({ infos }) => [{ id: infos[0]!.id, edit: restyle(original(infos[0]!), 'Un café noir', { size: 24 }) }]);
+    expect([texts(larger), drawn(larger)]).toEqual([['Un café noir'], order]);
+    offset(larger).forEach((v, i) => expect(v).toBeCloseTo(2 * offset(before)[i]!, 1));
+  });
+
+  it.each(FILES)('have new text behind them, %s', async (_, content, order) => {
+    const after = await retype(await pageWith(`BT /F1 12 Tf 50 700 Td ${content} ET`), ' noir', ' au lait');
+    expect([texts(after), drawn(after).replace(/ +/g, ' ')]).toEqual([['Un café au lait'], order.replace('noir', 'au lait')]);
+  });
+});
+
 describe('the instructions', () => {
   it('are as short as if the text had been like this from the start', async () => {
     const doc = await pageWith('BT /F1 12 Tf 50 700 Td (Hello) Tj ET');

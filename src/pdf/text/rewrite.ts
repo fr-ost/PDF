@@ -242,9 +242,10 @@ class Track {
     private cursor: Slot | undefined,
   ) {}
 
-  add(item: Item, first: Slot): void {
+  /** `isSameChar`: together with the glyph before, this one is a letter and its accent. They can begin at any distance. */
+  add(item: Item, first: Slot, isSameChar = false): void {
     const last = this.open?.items.at(-1);
-    if (last && this.open!.look.key === item.look.key && last.line === item.line && Math.abs(last.t - item.t) < 0.005 && item.s > last.s - 0.01) {
+    if (last && this.open!.look.key === item.look.key && last.line === item.line && Math.abs(last.t - item.t) < 0.005 && (isSameChar || item.s > last.s - 0.01)) {
       this.open!.items.push(item);
       return;
     }
@@ -567,9 +568,9 @@ export class SheetRewriter {
     const { show, index } = run.slot;
     const visible = run.items.filter((item) => !isSpace(item.glyph));
     const size = Math.hypot(run.look.em[2], run.look.em[3]);
-    const [first, last] = [visible[0], visible.at(-1)];
-    if (first && last) {
-      const box = moveBox(stretchBox(run.frame, first.s, last.end, first.t - 0.1 * size, first.t + 0.6 * size), run.dx, run.dy);
+    if (visible[0]) {
+      const { t } = visible[0];
+      const box = moveBox(stretchBox(run.frame, Math.min(...visible.map(({ s }) => s)), Math.max(...visible.map(({ end }) => end)), t - 0.1 * size, t + 0.6 * size), run.dx, run.dy);
       if (!fits(this.visible(show.state.clip), box, 0.05 * size)) {
         const spot = this.spotOutside(show.state.scope, box, 0.05 * size);
         const pen = new Pen(this, spot.writer, isolated(spot.state));
@@ -943,12 +944,9 @@ class BlockWriter {
     const start = this.sources.find((char) => char?.glyphs.length)!.glyphs[0]!;
     const first: Slot = { show: start.show, index: start.index };
     const main = new Track(frame, dx, dy, undefined);
-    const extras = new Map<string, Track>();
-    const extra = (key: string): Track => {
-      let track = extras.get(key);
-      if (!track) extras.set(key, (track = new Track(frame, dx, dy, undefined)));
-      return track;
-    };
+    /** Letters that are printed twice. */
+    const copiesOf: Track[] = [];
+    const copyTrack = (k: number): Track => (copiesOf[k] ??= new Track(frame, dx, dy, undefined));
     const present = new Set(chars.flatMap(({ from }) => from ?? []));
     const heirs = this.heirs(present);
 
@@ -972,8 +970,8 @@ class BlockWriter {
       if (isOriginal && !dx && !dy && Math.abs(s - source.s) < STILL && Math.abs(t - source.t) < STILL) {
         this.kept.add(i);
         this.showOf[i] = source.glyphs[0]!.show;
-        main.keep(source.glyphs[0]!);
-        for (const track of extras.values()) track.close();
+        for (const glyph of source.glyphs) if (!source.copies?.includes(glyph)) main.keep(glyph);
+        for (const track of copiesOf) track?.close();
         continue;
       }
       if (source) target.drop(source);
@@ -981,24 +979,29 @@ class BlockWriter {
 
       if (source && (isOriginal || style.info.font === this.info.styles[source.style]!.font)) {
         // The same glyphs, somewhere else or in another look.
-        const [head, ...others] = source.glyphs;
+        const head = source.glyphs[0]!;
         const copies = new Set(source.copies);
-        const [s0, t0] = frame.toLine(head!.x, head!.y);
+        const [s0, t0] = frame.toLine(head.x, head.y);
         const grow = isOriginal ? 1 : style.info.size / this.info.styles[source.style]!.size;
-        const look = isOriginal ? target.look(head!.show) : style.look;
-        main.add({ look, glyph: this.glyphOf(head!), s, t, end: s + head!.width * grow, line: lineIndex, slot: { show: head!.show, index: head!.index } }, first);
-        others.forEach((glyph, k) => {
+        const lookOfGlyph = (glyph: ShownGlyph): Look | undefined => {
+          if (isOriginal) return target.look(glyph.show);
+          if (glyph === head) return style.look;
+          if (copies.has(glyph)) return (style.copies.find((copy) => copy.show === glyph.show) ?? style.copies[0])?.look;
+          return restyled(target.look(glyph.show), this.info.styles[source.style]!, style.info, style.font);
+        };
+        const itemOf = (glyph: ShownGlyph): Item | undefined => {
           const [gs, gt] = frame.toLine(glyph.x, glyph.y);
-          let own = target.look(glyph.show);
-          if (!isOriginal) {
-            const copy = copies.has(glyph) ? style.copies.find((c) => c.show === glyph.show) ?? style.copies[0] : undefined;
-            if (copies.has(glyph) && !copy) return;
-            own = copy?.look ?? restyled(own, this.info.styles[source.style]!, style.info, style.font);
-          }
-          const at = s + (gs - s0) * grow;
-          extra(`${copies.has(glyph) ? 'copy' : 'accent'}${k}`).add({ look: own, glyph: this.glyphOf(glyph), s: at, t: t + (gt - t0) * grow, end: at + glyph.width * grow, line: lineIndex, slot: { show: glyph.show, index: glyph.index } }, first);
+          const [at, look] = [s + (gs - s0) * grow, lookOfGlyph(glyph)];
+          return look && { look, glyph: this.glyphOf(glyph), s: at, t: t + (gt - t0) * grow, end: at + glyph.width * grow, line: lineIndex, slot: { show: glyph.show, index: glyph.index } };
+        };
+        // A letter and its accents are read in the order they are drawn.
+        const parts = source.glyphs.filter((glyph) => !copies.has(glyph)).sort((a, b) => (isBefore(a, b) ? -1 : 1));
+        parts.forEach((glyph, k) => main.add(itemOf(glyph)!, first, k > 0));
+        source.glyphs.filter((glyph) => copies.has(glyph)).forEach((glyph, k) => {
+          const item = itemOf(glyph);
+          if (item) copyTrack(k).add(item, first);
         });
-        this.showOf[i] = head!.show;
+        this.showOf[i] = head.show;
         continue;
       }
 
@@ -1020,7 +1023,7 @@ class BlockWriter {
         const width = glyph.width * style.info.size * style.info.stretch;
         main.add({ look, glyph, s: at, t, end: at + width, line: lineIndex, slot }, first);
         style.copies.forEach((copy, k) =>
-          extra(`copy${k}`).add({ look: makeLook({ ...copy.look, font: look.font }), glyph, s: at + copy.ds, t: t + copy.dt, end: at + copy.ds + width, line: lineIndex, slot: undefined }, { show: copy.show, index: 0 }));
+          copyTrack(k).add({ look: makeLook({ ...copy.look, font: look.font }), glyph, s: at + copy.ds, t: t + copy.dt, end: at + copy.ds + width, line: lineIndex, slot: undefined }, { show: copy.show, index: 0 }));
         at += width + style.info.spacing;
       }
       this.showOf[i] = main.runs.at(-1)!.slot.show;
@@ -1032,7 +1035,7 @@ class BlockWriter {
       target.drop(source);
       if (!inherited.has(source)) target.note(source);
     });
-    for (const track of [main, ...extras.values()]) for (const run of track.runs) target.place(run);
+    for (const track of [main, ...copiesOf]) for (const run of track?.runs ?? []) target.place(run);
     this.decorate(target, 'underline', first.show);
     this.decorate(target, 'strike', first.show);
   }
