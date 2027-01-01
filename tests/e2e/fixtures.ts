@@ -7,6 +7,7 @@ import { test as base, chromium, expect, type BrowserContext, type Page } from '
 import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { extensionArgs } from '../helpers/browser';
 
 const DIST = resolve(import.meta.dirname, '../../dist');
 
@@ -29,7 +30,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         headless: true,
         acceptDownloads: true,
         viewport: { width: 1360, height: 900 },
-        args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+        args: extensionArgs(DIST),
       });
       await use(context);
       await context.close();

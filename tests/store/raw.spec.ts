@@ -13,6 +13,7 @@ import { join, resolve } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { addFiles, openTool, pdfFile, settled } from '../e2e/fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from '../e2e/fakeAi';
+import { extensionArgs } from '../helpers/browser';
 import { makeImagePdf, makeProsePdf } from '../helpers/fixtures';
 import { proposal, workInEditor } from './samples';
 
@@ -27,7 +28,7 @@ async function launch(): Promise<{ context: BrowserContext; id: string; dir: str
     headless: true,
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
-    args: [`--disable-extensions-except=${DIST}`, `--load-extension=${DIST}`],
+    args: extensionArgs(DIST),
   });
   let [sw] = context.serviceWorkers();
   if (!sw) sw = await context.waitForEvent('serviceworker');

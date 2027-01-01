@@ -47,8 +47,8 @@ npm run typecheck
 | --- | --- |
 | ESLint | 0 errors, 0 warnings |
 | TypeScript (strict) | 0 errors |
-| Unit + component (Vitest) | **1,501 passed** in 97 files (includes the tracker Worker against SQLite) |
-| End-to-end (Playwright, Chromium with extension) | **233 passed** in 26 files |
+| Unit + component (Vitest) | **1,503 passed** in 98 files (includes the tracker Worker against SQLite) |
+| End-to-end (Playwright, Chromium with extension) | **234 passed** in 27 files (the browser has no network) |
 | Accessibility (axe-core, WCAG 2.2 AA + best practices) | 0 violations on every audited page and state, light and dark |
 | Build validation | Passed (permissions `["storage"]`, no host permissions, strict CSP with the opt-in tracker as the only remote host, no eval/remote code/source maps/fixtures) |
 | `npm audit` (all dependencies) | 0 vulnerabilities |
@@ -79,7 +79,7 @@ npm run typecheck
 | `redactLeftovers`, `hiddenInformation`, `fileSearch`, `pageSearch`, `textSearch`, `redactionReport` | Nothing of a redacted page stays behind through shared lists; every place for hidden information; finding a word in all its spellings on a page and in everything a file stores; what the report says. |
 | `compressPictures`, `embedImage`, `renderPage` | Resolution of pictures as pages draw them, gray scans, colour profiles, very large pages. |
 | `damagedInputs`, `encryptedInputs`, `unicodePassword`, `unreadableObjects`, `savingTime` | Files cut off at the end, without a version or with small syntax errors; files that other apps encrypted; passwords in older character sets; saving time grows with the size of a file, not with its square. |
-| `aiAnswers`, `usageSender`, `tracker`, `trackerNumbers`, `usageStats`, `workerConnection` | Questions about the whole document, citations, summarizer errors; reports that are lost or late; the tracker Worker against SQLite; workers that stay open. |
+| `aiAnswers`, `usageSender`, `tracker`, `trackerDashboard`, `trackerNumbers`, `usageStats`, `workerConnection` | Questions about the whole document, citations, summarizer errors; reports that are lost or late; the tracker Worker against SQLite; workers that stay open. |
 | `fileList`, `fileNames`, `extractStaleSelection`, `metadataFields` | Adding files in batches, names of saved files, ranges and selection in sync, editing only the chosen metadata fields. |
 | `components.test.tsx` | Page range field validation, keyboard-operable radio group, switch semantics, hostile file names rendered as text, alert roles; page grid cards update when their badge changes and keep their buttons outside the selectable card surface. |
 | `ai.test.ts` | Summarizer wrapper against a fake API: single pass with streaming (delta and cumulative chunks, and no streaming), map-reduce for long documents within the input quota (with per-part context), every instance destroyed, cancellation, error mapping, availability states; text clean-up (Chinese/Japanese lines joined without spaces, Korean with), chunking, extractive summary and the safe Markdown parser (bold next to CJK text). |
@@ -118,9 +118,13 @@ a request leaves the extension** (anything other than `chrome-extension:`, `blob
 | `large.spec.ts` | 300-page document (lazy thumbnails, responsive frames, full processing) and a ~30 MB image-heavy PDF split. |
 | `support.spec.ts` | Developer credit: “About the developer” card with photo, name and website links (About page, footer, Settings, Donate signature) opening www.shahriarahmed.net in a new tab; Donate page from the sidebar: three wallets with exact addresses, QR images loaded, Copy puts the address on the clipboard, outside links open in a new tab without referrer; Donate from the command palette, footer and popup; as a store install: rating link in the sidebar, review prompt after the third finished task with the right Chrome Web Store link, “Maybe later” (stored, not shown again on reload), “Don’t ask again”; unpacked copies never show it. |
 | `a11y.spec.ts` | axe-core (WCAG 2.0/2.1/2.2 A and AA plus best practices) in light and dark themes: every page (Donate included) and the command palette; the review prompt; tool workspaces with a selection, the leave dialog, a validation message, an error panel, the password dialog with an error and a compress result; Unique AI chat (welcome, answer with citations) and summary; the phone layout with the navigation drawer and floating action bar; the toolbar popup. axe is injected with `page.evaluate`, so nothing is loaded from the network. |
+| `network.spec.ts` | Nothing that a test does can reach the live tracker. |
 
 ### Notes for the E2E suite
 
+- **No network:** the browser of these tests can't reach any address (`tests/helpers/browser.ts`). The
+  usage tracker is live, and a report that a test leaves unanswered would be counted there as a real
+  user. Answers from the tracker are always mocked with `route`.
 - **Unique AI:** headless Chromium has no AI model, so `tests/e2e/fakeAi.ts` installs stand-ins for
   `window.Summarizer` and `window.LanguageModel` with the same API shapes (availability, `create()`
   with download progress, streaming, token measuring, `clone()`, context window) and records calls so

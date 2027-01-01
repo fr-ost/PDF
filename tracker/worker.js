@@ -424,6 +424,7 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
   var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }, del: function (k) { try { localStorage.removeItem(k); } catch (e) {} } };
   var t = store.get(THEME); if (t) document.documentElement.setAttribute("data-theme", t);
   var fmt = function (n) { n = Number(n) || 0; return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : n.toLocaleString(); };
+  var many = function (n, word) { return fmt(n) + " " + word + (Number(n) === 1 ? "" : "s"); };
   var pct = function (a, b) { return b ? Math.round(a / b * 100) + "%" : "-"; };
   var mins = function (m) { m = Number(m) || 0; return m >= 60 ? (m / 60).toFixed(1) + " h" : (Math.round(m * 10) / 10) + " min"; };
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
@@ -444,7 +445,7 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
       .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j }; }); })
       .then(function (res) {
         if (turn !== asked) return;
-        if (res.s === 401) return login(key ? "That key didn't work." : "");
+        if (res.s === 401) return login(key ? "That password didn't work." : "");
         if (!res.j.ok) { $("#body").innerHTML = '<div class="login"><h2>Not ready yet</h2><p class="err">' + esc(res.j.error) + '</p></div>'; return; }
         last = res.j; render(res.j);
       })
@@ -452,8 +453,8 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
   }
 
   function login(msg) {
-    $("#body").innerHTML = '<form class="login" id="lf"><h2 style="margin:0">Enter your stats key</h2><p style="color:var(--muted);margin:6px 0 0">The STATS_KEY secret you set on this Worker.</p>' +
-      '<label for="k">Stats key</label><input type="password" id="k" autocomplete="current-password" required>' + (msg ? '<p class="err" role="alert">' + esc(msg) + '</p>' : "") + '<button>Open dashboard</button></form>';
+    $("#body").innerHTML = '<form class="login" id="lf"><h2 style="margin:0">Enter your password</h2><p style="color:var(--muted);margin:6px 0 0">It is the secret STATS_KEY of this Worker. You set it in Cloudflare: unique-pdf, Settings, Variables and Secrets.</p>' +
+      '<label for="k">Password</label><input type="password" id="k" autocomplete="current-password" required>' + (msg ? '<p class="err" role="alert">' + esc(msg) + '</p>' : "") + '<button>Open dashboard</button></form>';
     $("#lf").addEventListener("submit", function (e) { e.preventDefault(); store.set(KEY, $("#k").value); load(); });
     $("#k").focus();
   }
@@ -476,11 +477,11 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
       kpi("AI questions today", fmt(T.questions), fmt(R.questions) + " in " + d.days + " days") +
       kpi("Avg time open", mins(T.uiAvg), "per user today · " + mins(R.uiAvg) + " avg (" + d.days + " d)") +
       kpi("Weekly users", fmt(A.wau), fmt(A.mau) + " monthly") +
-      kpi("Top tool", top ? esc(TOOL[top.k] || top.k) : "-", top ? fmt(top.n) + " uses by " + fmt(top.users) + " users" : "no tasks yet") +
+      kpi("Top tool", top ? esc(TOOL[top.k] || top.k) : "-", top ? many(top.n, "use") + " by " + many(top.users, "user") : "no tasks yet") +
       kpi("Opted-in installs", fmt(A.installs), fmt(A.active) + " still installed · +" + T.installs + " today") +
-      kpi("Uninstalls", fmt(A.uninstalled), (T.uninstalls ? T.uninstalls + " today · " : "") + "avg kept " + (A.avgLifeDays ? A.avgLifeDays + " days" : "-")) +
-      kpi("All-time tasks", fmt(A.tasks), fmt(A.questions) + " AI questions") +
-      kpi("Chrome AI ready", pct(aiReady, aiAll), fmt(aiReady) + " of " + fmt(aiAll) + " active installs") +
+      kpi("Uninstalls", fmt(A.uninstalled), (T.uninstalls ? T.uninstalls + " today · " : "") + "avg kept " + (A.avgLifeDays ? many(A.avgLifeDays, "day") : "-")) +
+      kpi("All-time tasks", fmt(A.tasks), many(A.questions, "AI question")) +
+      kpi("Chrome AI ready", pct(aiReady, aiAll), fmt(aiReady) + " of " + many(aiAll, "active install")) +
       "</div><div class='grid'>" +
       card("cUsers", "Daily users", "Opted-in installs that used Unique PDF each day (UTC).", "w8") +
       card("cUsage", "Time open per user", "Average minutes the Unique PDF tab was open and visible, per user and day.", "w4") +
@@ -495,7 +496,7 @@ details.tbl { margin-top: 10px; } details.tbl summary { cursor: pointer; color: 
       card("cBucket", "Daily usage time", "How long the tab is open on a day it is used.", "w4") +
       card("cLang", "Languages", "Browser language of installs active in the period.", "w4") +
       "</div><p class='note'>No documents, file names, AI questions, emails or IP addresses are ever sent. Each install is a random id, and stats are off until the user turns them on. " +
-      (store.get(KEY) ? '<a href="#" id="logout">Forget key</a>' : "") + "</p>";
+      (store.get(KEY) ? '<a href="#" id="logout">Log out</a>' : "") + "</p>";
     $("#body").innerHTML = html;
     if ($("#logout")) $("#logout").addEventListener("click", function (e) { e.preventDefault(); store.del(KEY); load(); });
     draw(d);

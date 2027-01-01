@@ -67,7 +67,9 @@ test.describe('usage stats', () => {
     await expect.poll(async () => app.evaluate(async () => ((await chrome.storage.local.get('usageStats')).usageStats as { registered: boolean }).registered)).toBe(true);
     await finishTask(app);
     await expect.poll(async () => (await usageState(app))?.counts.t.rotate).toBe(1);
-    // The next day: a report is due as soon as Unique PDF is opened.
+    // The next day: a report is due as soon as Unique PDF is opened. The app's tab is
+    // left first, or what it is still writing would replace the day set here.
+    await app.goto(`chrome-extension://${extensionId}/THIRD_PARTY_NOTICES.txt`);
     await app.evaluate(async () => {
       const { usageStats } = await chrome.storage.local.get('usageStats');
       await chrome.storage.local.set({ usageStats: { ...(usageStats as object), lastActiveDay: '2020-01-01' } });
@@ -81,7 +83,7 @@ test.describe('usage stats', () => {
     await popup.close();
     hold = false;
     // The app tab opens and sends what is due.
-    await app.reload();
+    await app.goto(`chrome-extension://${extensionId}/app.html#/`);
     await app.waitForTimeout(3000);
     const unique = [...new Map(delivered.map((r, i) => [(r as { r?: string }).r ?? i, r])).values()]; // a report id, if there is one, makes a repeat harmless
     const total = unique.reduce((n, r) => n + (r.t?.rotate ?? 0), 0);

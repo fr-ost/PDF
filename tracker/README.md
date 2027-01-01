@@ -56,11 +56,30 @@ Per-day rows are deleted after 400 days.
 
 ---
 
-## Set it up in the Cloudflare dashboard (no terminal, about 5 minutes)
+## It is running
 
-The extension (1.3.0) sends to **`https://unique-pdf.shahriarahmed614.workers.dev`**. That is a
-Worker named **`unique-pdf`** on the same Cloudflare account as the GrowX tracker. Create it with
-exactly that name and nothing in the extension has to change.
+Since 1 January 2027 the tracker runs as the Worker **`unique-pdf`** with the database
+**`unique-pdf-tracker`**. The dashboard is at **https://unique-pdf.shahriarahmed614.workers.dev**.
+The extension (1.3.0 and later) sends to that address.
+
+**Set or change the dashboard password:**
+
+1. Open [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages** → **unique-pdf** → **Settings**.
+2. Under **Variables and Secrets**, click **Edit**.
+3. Type a long password as the new value of `STATS_KEY` and click **Deploy**.
+
+The value set at the start was random and was not kept anywhere, so nobody can open the dashboard
+until you set your own. Cloudflare never shows a saved password again. If you forget it, set a new one.
+
+**Put changed code online:** open the Worker, click **Edit code**, replace everything with the whole
+[`worker.js`](worker.js) and click **Deploy**. The database and the password stay.
+
+---
+
+## Set it up from the start (no terminal, about 5 minutes)
+
+Only needed on another Cloudflare account, or if the Worker was deleted. Use exactly the name
+**`unique-pdf`** and nothing in the extension has to change.
 
 ### 1. Create the Worker
 
@@ -93,8 +112,8 @@ You don't need to run any SQL. The Worker creates its tables itself on the first
 1. In the Worker's **Settings → Variables and Secrets**, click **Add**.
 2. Type **Secret**, name `STATS_KEY`, value: a long password you choose. Click **Deploy**.
 
-The dashboard asks for this key once and remembers it in that browser. Events from the extension
-don't need it.
+The dashboard asks for this password once and remembers it in that browser until you click
+**Log out** at the bottom. Events from the extension don't need it.
 
 ### 6. Open the dashboard
 
@@ -168,9 +187,9 @@ Example: `curl -H "x-stats-key: YOUR_KEY" "https://unique-pdf.shahriarahmed614.w
 | You see | Fix |
 |---|---|
 | `No D1 database is attached` | Step 4: the binding must be a **D1 database** named exactly `DB`. |
-| The dashboard asks for a key you don't know | Set a new `STATS_KEY` (step 5), then click **Forget key** at the bottom of the dashboard, or clear the site data. |
+| The dashboard asks for a password you don't know | Set a new one, as described under [It is running](#it-is-running). |
 | Tiles show numbers but there are no charts | The charts load Chart.js from `cdnjs.cloudflare.com`; a blocker can stop that. **Show as table** still works. |
 | Everything is 0 | Nobody has turned on usage stats in version 1.3.0+ yet, or the Worker's URL is not `https://unique-pdf.shahriarahmed614.workers.dev`. |
 | `Error 1101` | The code wasn't pasted completely. Paste the whole `worker.js` again and deploy. |
 
-Tests: `npx vitest run tests/unit/tracker.test.ts` runs this Worker against a real SQLite database.
+Tests: `npx vitest run tests/unit/tracker` runs this Worker and its dashboard against a real SQLite database.
