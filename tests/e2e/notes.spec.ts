@@ -2,8 +2,8 @@
 import { PDFDocument } from '@cantoo/pdf-lib';
 import type { Page } from '@playwright/test';
 import { annotationsOf, entryOf, kindsOf } from '../helpers/notes';
-import { renderPage } from '../helpers/pdfjs';
-import { PAYMENT, click, drag, locate, openInEditor, overlayOf, readPages, reviewed, wordsIn } from './editorHelpers';
+import { renderPage, textBoxesIn } from '../helpers/pdfjs';
+import { PAYMENT, click, differences, drag, locate, openInEditor, overlayOf, readPages, remember, reviewed, withTextBox, wordsIn } from './editorHelpers';
 import { downloadResult, expect, expectNoErrors, runPrimary, test } from './fixtures';
 
 const bar = (app: Page) => app.getByTestId('context-bar');
@@ -128,5 +128,69 @@ test('the keyboard reaches notes and changes them', async ({ app, errors }) => {
   const [link, , , , , frame] = annotationsOf(doc);
   expect(entryOf(link!, 'A')).toContain('mailto:help@example.org');
   expect(entryOf(frame!, 'Rect')!.match(/[\d.]+/g)!.map(Number)).toEqual([60, 678, 400, 712]);
+  expectNoErrors(errors);
+});
+
+test('a text box of another app is typed into like any other text', async ({ app, errors }) => {
+  await openInEditor(app, await withTextBox());
+  // Beside the letters, but in the box.
+  await click(app, { x: 460, y: 190 });
+  await expect(app.getByTestId('text-editor')).toHaveValue('Please check\nthe amounts.');
+  await expect(bar(app).getByRole('button', { name: /They are right/ })).toContainText('Ben');
+  await app.keyboard.press('Control+End');
+  await app.keyboard.type('\nThank you,');
+  // The frame grows while someone goes on typing.
+  await app.waitForTimeout(600);
+  await app.keyboard.type('\nAnna');
+  const { bytes, doc } = await save(app);
+  const [box] = await textBoxesIn(bytes);
+  expect(box!.lines).toEqual(['Please check', 'the amounts.', 'Thank you,', 'Anna']);
+  expect(box!.text.replace(/\r/g, '\n')).toBe('Please check\nthe amounts.\nThank you,\nAnna');
+  // Only the lower edge has moved.
+  const [left, bottom, right, top] = box!.rect as [number, number, number, number];
+  expect([left, right, top]).toEqual([300, 480, 612]);
+  expect(bottom).toBeLessThan(540);
+  const picture = await renderPage(bytes, 1, 1);
+  expect([...picture.pixel(470, 792 - bottom - 8)].slice(0, 3)).toEqual([255, 255, 204]);
+  expect(kindsOf(doc)).toEqual(['FreeText', 'Text']);
+  expectNoErrors(errors);
+});
+
+test('a text box is moved with its frame, made narrower, and deleted', async ({ app, errors }) => {
+  await openInEditor(app, await withTextBox());
+  await click(app, { x: 460, y: 190 });
+  await app.keyboard.press('Escape');
+  await expect(app.locator('[role=status]').filter({ hasText: 'selected' })).toContainText('Text box selected: Please check');
+  const grip = (await app.getByTestId('move-grip').boundingBox())!;
+  const scale = (await overlayOf(app).boundingBox())!.width / 612;
+  await app.mouse.move(grip.x + 8, grip.y + 8);
+  await app.mouse.down();
+  await app.mouse.move(grip.x + 8 - 150 * scale, grip.y + 8 + 50 * scale, { steps: 6 });
+  // The page shows the frame at its new place while the pointer is still down.
+  const paper = () => app.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=editor-page] canvas')!;
+    const at = (x: number, y: number): number => canvas.getContext('2d')!.getImageData((x / 612) * canvas.width, (y / 792) * canvas.height, 1, 1).data[2]!;
+    return [at(470, 190), at(160, 280)];
+  });
+  await expect.poll(paper).toEqual([255, 204]);
+  await app.mouse.up();
+  const handle = (await app.locator('[data-grip=right]').first().boundingBox())!;
+  await app.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await app.mouse.down();
+  await app.mouse.move(handle.x + handle.width / 2 - 100 * scale, handle.y + handle.height / 2, { steps: 5 });
+  await app.mouse.up();
+  await app.waitForTimeout(500);
+  await remember(app, 'narrow');
+  await app.keyboard.press('Delete');
+  await expect(app.getByTestId('page-text')).toHaveCount(1);
+  await app.keyboard.press('Control+z');
+  await app.waitForTimeout(500);
+  await remember(app, 'back');
+  expect(await differences(app, 'narrow', 'back')).toBe(0);
+  const { bytes } = await save(app);
+  const [box] = await textBoxesIn(bytes);
+  expect(box!.lines.join(' ').replace(/\s+/g, ' ')).toBe('Please check the amounts.');
+  expect(box!.lines.length).toBeGreaterThan(2);
+  expect(box!.rect.map((edge) => Math.round(edge))).toMatchObject([150, expect.any(Number), 230, 562]);
   expectNoErrors(errors);
 });

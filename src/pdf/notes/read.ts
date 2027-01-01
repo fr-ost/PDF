@@ -7,7 +7,7 @@ import { UPRIGHT, rectOf, uprightTurn } from '../engines/overlays';
 import { destinationResolver, type DestinationResolver } from '../engines/prune';
 import { UNSEEN, textOf } from '../forms/fields';
 import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../matrix';
-import { asNumber, getArray, getDict, getName, getNumber, lookup } from '../text/pdfObjects';
+import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup } from '../text/pdfObjects';
 import type { NoteInfo, NoteKind, NoteReply } from './model';
 
 const KINDS: Readonly<Record<string, NoteKind>> = {
@@ -74,6 +74,7 @@ const written = (dict: PDFDict, key: string): string | undefined => textOf(looku
 export class NoteReader {
   private readonly resolve: DestinationResolver;
   private pages: Map<PDFObject, number> | undefined;
+  private readonly names = new WeakMap<PDFDict, string>();
 
   constructor(private readonly doc: PDFDocument) {
     this.resolve = destinationResolver(doc);
@@ -95,7 +96,7 @@ export class NoteReader {
       const replies = others.flatMap((entry) => replyOf(entry.dict) ?? []);
       const [author, text, file] = [written(dict, 'T'), kind === 'link' ? undefined : written(dict, 'Contents'), kind === 'file' ? fileName(dict) : undefined];
       const info: NoteInfo = {
-        id: root.ref ? `${root.ref.objectNumber} ${root.ref.generationNumber}` : `#${root.index}`,
+        id: root.ref ? `${root.ref.objectNumber} ${root.ref.generationNumber}` : this.nameOf(root),
         kind,
         box: around(seen.map(({ area }) => area)),
         shape: joined(seen.map(({ shape }) => shape)),
@@ -109,6 +110,13 @@ export class NoteReader {
       };
       return [{ info, parts, others }];
     });
+  }
+
+  /** What stands directly in the list is known by its first place there, also when others are gone. */
+  private nameOf({ dict, index }: Entry): string {
+    const known = this.names.get(dict);
+    if (known === undefined) this.names.set(dict, `#${index}`);
+    return known ?? `#${index}`;
   }
 
   /** What a link opens. Undefined for programs, other files and the like. */
@@ -262,6 +270,13 @@ class Places {
         return along([show(lookup(dict, 'L') ?? lookup(dict, 'Vertices'))]);
       case 'polygon':
         return filled ? { areas: [area] } : along([show(lookup(dict, 'Vertices'), true)]);
+      case 'textBox': {
+        // What is between the box of a callout and its line belongs to the page.
+        const line = show(lookup(dict, 'CL'));
+        const [[x0, y0, x1, y1], [left = 0, top = 0, right = 0, bottom = 0]] = [rectOf(dict)!, getNumbers(dict, 'RD', 4) ?? []];
+        const isInside = x1 - right > x0 + left && y1 - top > y0 + bottom;
+        return line && isInside ? { areas: [this.areaOf([x0 + left, y0 + bottom, x1 - right, y1 - top], toDisplay)], lines: [line] } : { areas: [area] };
+      }
       case 'rectangle':
         return filled ? { areas: [area] } : { lines: [[x, y, x + w, y, x + w, y + h, x, y + h, x, y]] };
       case 'ellipse':

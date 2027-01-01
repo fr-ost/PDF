@@ -84,13 +84,20 @@ export function withObject(edits: Edits, object: EditorObject): Edits {
 
 export const withoutObject = (edits: Edits, id: string): Edits => ({ ...edits, objects: edits.objects.filter((object) => object.id !== id) });
 
+/** Whether all letters of a text were removed. */
+export const isBlank = (change: BlockChange | undefined): boolean => !!change?.edit?.chars.every((char) => !char.text.trim());
+
 /** The changes of a page for the engine. A part that is drawn separately can be left out of the page. */
 export function changesOf(page: PageEdits = EMPTY_PAGE, lifted: Part = {}): Required<PageChanges> {
   const parted = <T extends { id: string }>(changes: Readonly<Record<string, T>>, id: string | undefined): (T | { id: string; isLifted: true })[] => [
     ...Object.values(changes).filter((change) => change.id !== id),
     ...(id === undefined ? [] : [{ ...changes[id], id, isLifted: true as const }]),
   ];
-  const blocks = parted(page.blocks, lifted.block).map((change: BlockChange) => (change.edit?.chars.every((char) => !char.text.trim()) ? { id: change.id, deleted: true, ...(change.isLifted && { isLifted: true }) } : change));
+  const blocks = parted(page.blocks, lifted.block).map((change: BlockChange): BlockChange => {
+    if (!isBlank(change)) return change;
+    const { id, dx, dy, isLifted } = change;
+    return isLifted ? clean({ id, dx, dy, deleted: true, isLifted }) : { id, deleted: true };
+  });
   const images = parted(page.images, lifted.image);
   return { blocks, images, notes: Object.values(page.notes), fields: page.fields };
 }

@@ -1,8 +1,9 @@
 /** Documents for the editor and ways to point at what is on their pages. */
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { FLAG, makeForm, string } from '../helpers/forms';
-import { pagesWithNotes, quadsOf } from '../helpers/notes';
+import { pageWithNotes, pagesWithNotes, quadsOf } from '../helpers/notes';
 import { openWithPdfjs } from '../helpers/pdfjs';
+import { acrobatBox } from '../helpers/textBoxes';
 import { textWidth } from '../helpers/typeset';
 import { addFiles, openTool, pdfFile } from './fixtures';
 
@@ -212,5 +213,14 @@ export async function reviewed(): Promise<Uint8Array> {
       note('Stamp', [380, 400, 480, 450], { AP: { N: drawing('0.8 0.1 0.2 rg 0 0 100 50 re f', 100, 50) } }),
     ], []];
   }, { content: `BT /F1 ${REVIEWED_SIZE} Tf 72 700 Td (${MANUAL}) Tj 0 -60 Td (${PAYMENT}) Tj ET` });
+  return doc.save({ useObjectStreams: false });
+}
+
+/** A page with a text box in a red frame on yellow paper, from 300 to 480 points and 180 to 240 points from the top left, and an answer to it. */
+export async function withTextBox(): Promise<Uint8Array> {
+  const doc = await pageWithNotes((tools) => {
+    const box = acrobatBox(tools, [300, 552, 480, 612], { lines: ['Please check', 'the amounts.'], size: 14, border: 2, more: { T: string('Anna') } });
+    return [box, tools.note('Text', [300, 552, 320, 572], { T: string('Ben'), IRT: box, Contents: string('They are right.') })];
+  });
   return doc.save({ useObjectStreams: false });
 }

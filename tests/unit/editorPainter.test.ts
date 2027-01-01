@@ -1,6 +1,6 @@
 /** The picture of a page while it is edited: at once what is typed or moved, a moment later the exact page. */
 import { GlobalFonts, createCanvas, type Canvas } from '@napi-rs/canvas';
-import type { PDFContext } from '@cantoo/pdf-lib';
+import type { PDFContext, PDFDocument } from '@cantoo/pdf-lib';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { EMPTY_EDITS, withBlock, withImage, type Edits, type PageEdits } from '@/features/editor/edits';
 import { LiveFonts } from '@/features/editor/liveFonts';
@@ -11,8 +11,10 @@ import { originalText, showBlock, type PageModel } from '@/features/editor/shown
 import { restyle, typeInto } from '@/features/editor/typing';
 import type { NoteInfo } from '@/pdf/notes/model';
 import { BUNDLED_FACES } from '@/pdf/text/bundled';
+import { pageWithNotes } from '../helpers/notes';
 import { inProcess, openForEditing, type Call } from '../helpers/openDocument';
 import { drawnFont, helvetica, rawPdf, type RawPage } from '../helpers/rawPdf';
+import { acrobatBox } from '../helpers/textBoxes';
 
 beforeAll(() => {
   for (const { id, file } of BUNDLED_FACES) GlobalFonts.registerFromPath(`public/fonts/${file}`, `Test ${id}`);
@@ -38,9 +40,10 @@ interface Setup {
   canvas: Canvas;
 }
 
-async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: { pause?: number; fail?: (call: Call) => boolean } = {}): Promise<Setup> {
+async function setUp(pages: ((c: PDFContext) => RawPage[]) | PDFDocument, { pause = 30, fail }: { pause?: number; fail?: (call: Call) => boolean } = {}): Promise<Setup> {
   const engines = inProcess(fail);
-  const document = await openForEditing(await (await rawPdf(pages)).save({ useObjectStreams: false }), engines);
+  const doc = typeof pages === 'function' ? await rawPdf(pages) : pages;
+  const document = await openForEditing(await doc.save({ useObjectStreams: false }), engines);
   const model = await document.read(0);
   const canvas = createCanvas(1, 1);
   const states: Painted[] = [];
@@ -153,6 +156,46 @@ describe('the picture of a page', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(calls.filter(({ method }) => method === 'editPreview')).toHaveLength(count);
     painter.close();
+  });
+
+  describe('of a text box', () => {
+    /** With a red frame around yellow paper, from 162 to 192 points below the top. */
+    const framed = (): Promise<PDFDocument> => pageWithNotes((tools) => [acrobatBox(tools, [50, 600, 200, 630], { lines: ['Hello'], border: 2 })]);
+    const PAPER = [255, 255, 204];
+    const WHITE = [255, 255, 255];
+    const show = (model: PageModel, text: string): View => {
+      const block = model.text.blocks[1]!;
+      const edits = withBlock(EMPTY_EDITS, 0, block, { edit: typeInto(restyle(originalText(block), 0, 100, () => ({ font: 'arimo-regular' })), text, text.length).text }).pages[0]!;
+      return { edits, scale: SCALE, live: { part: { block: block.id }, shown: showBlock(model, block, edits.blocks[block.id]) } };
+    };
+
+    it('has the frame around all lines when the typing goes on', async () => {
+      const { painter, states, model, at } = await setUp(await framed());
+      await goLive(painter, states, show(model, 'Hello,'));
+      painter.update(show(model, 'Hello,\nAnna\nand Ben'));
+      expect([states.at(-1), at(180, 185), at(180, 200)]).toEqual(['live', PAPER, WHITE]);
+      await until(() => states.at(-1) === 'exact');
+      expect(at(180, 200)).toEqual(PAPER);
+      await until(() => {
+        painter.update(show(model, 'Hello,\nAnna\nand Ben.'));
+        return states.at(-1) === 'live' && at(180, 200)[2] === PAPER[2];
+      });
+      painter.close();
+    });
+
+    it('has the frame without any letters until someone leaves it', async () => {
+      const { painter, states, shown, notes, model, at, ink } = await setUp(await framed());
+      const view = show(model, '');
+      await goLive(painter, states, view);
+      painter.update(view);
+      await until(() => states.at(-1) === 'exact' && shown() === view.edits);
+      expect([at(180, 185), ink(54, 166, 180, 188), notes().length]).toEqual([PAPER, 0, 1]);
+      // Nothing else has changed when the caret is gone.
+      painter.update({ edits: view.edits, scale: SCALE });
+      await until(() => at(180, 185)[2] === 255);
+      expect(notes()).toEqual([]);
+      painter.close();
+    });
   });
 
   it('tells where the notes are now', async () => {

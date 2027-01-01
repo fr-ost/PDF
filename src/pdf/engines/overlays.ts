@@ -31,6 +31,19 @@ export function rectOf(annotation: PDFDict): [number, number, number, number] | 
   return rect && [Math.min(rect[0]!, rect[2]!), Math.min(rect[1]!, rect[3]!), Math.max(rect[0]!, rect[2]!), Math.max(rect[1]!, rect[3]!)];
 }
 
+/** What puts a drawing into the rectangle of its annotation, after its own matrix. Undefined if it cannot be seen. */
+export function fitDrawing(drawing: PDFDict, rect: readonly number[]): Matrix | undefined {
+  const box = getNumbers(drawing, 'BBox', 4);
+  if (!box) return undefined;
+  const matrix = (getNumbers(drawing, 'Matrix', 6) ?? IDENTITY) as Matrix;
+  const corners = [[box[0]!, box[1]!], [box[2]!, box[1]!], [box[0]!, box[3]!], [box[2]!, box[3]!]].map(([x, y]) => applyMatrix(matrix, x!, y!));
+  const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+  const [left, bottom, width, height] = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  if (!width || !height) return undefined;
+  const [sx, sy] = [(rect[2]! - rect[0]!) / width, (rect[3]! - rect[1]!) / height];
+  return [sx, 0, 0, sy, rect[0]! - left * sx, rect[1]! - bottom * sy];
+}
+
 /** Turns things around a point, against the turn of their page. */
 function turnAround(x: number, y: number, degrees: number): Matrix {
   const [cos, sin] = ({ 90: [0, 1], 180: [-1, 0], 270: [0, -1] } as Record<number, [number, number]>)[degrees] ?? [1, 0];

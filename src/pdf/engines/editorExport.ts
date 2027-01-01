@@ -6,6 +6,7 @@ import type { Answers } from '../forms/model';
 import { changeNotes, opening } from '../notes/change';
 import { followContents } from '../notes/follow';
 import { NoteReader } from '../notes/read';
+import { changeTextBoxes, readTexts } from '../notes/textBoxes';
 import { BundledFonts } from '../text/bundledFonts';
 import { FontStore } from '../text/content';
 import { TextPainter } from '../text/drawAdded';
@@ -48,9 +49,11 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
   const passages: MarkedPassage[] = [];
   for (const [page, change] of changed) {
     for (const { replacement } of change.images ?? []) if (replacement) await embed(replacement.picture);
-    const result = await changePage(doc, Number(page), change, fonts, bundled, pictures);
-    passages.push(...result.passages);
-    deleted.push(...followContents(doc, Number(page), notes, result.moves, change.notes).gone);
+    const texts = await readTexts(doc, Number(page), notes, fonts);
+    const above = await changeTextBoxes(doc, Number(page), texts, change.blocks ?? [], fonts, bundled);
+    const own = await changePage(doc, Number(page), change, fonts, bundled, pictures, texts);
+    passages.push(...above.passages, ...own.passages);
+    deleted.push(...above.gone, ...followContents(doc, Number(page), notes, own.moves, change.notes).gone);
     progress(++done / steps);
   }
   forgetText(doc, passages);

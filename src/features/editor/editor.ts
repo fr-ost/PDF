@@ -20,7 +20,7 @@ import { emptyHistory, record, redo, undo, type History } from './history';
 import type { Look } from './looks';
 import { DEFAULTS, areaAround, backInReach, kindOf, moveObject, newId, objectBounds, resizeArea, resizeObject, type Defaults, type Handle } from './objects';
 import { cornersOf, fitPicture, moveMatrix, scaleMatrix } from './pictures';
-import { originalText, showAdded, showBlock, type PageModel, type ShownText } from './shownText';
+import { originalText, showAdded, showBlock, showBox, type PageModel, type ShownText } from './shownText';
 import type { Position } from './textLayout';
 import { lengthOf, plainText, replaceText, restyle, sizeOf, styleForTyping, styleWith, stylesIn, typeInto, type StyledText } from './typing';
 
@@ -203,10 +203,27 @@ export class Editor {
     return { ...now, ...(area && { box: area, shape: fitShape(now.shape, now.box, area) }), ...(original.grip === 'none' && { grip: 'none' }), ...(url !== undefined && { url }) };
   }
 
+  /** The text box of another app that a text stands in, and where its edges are now. Undefined if it is gone. */
+  boxOf(item: Item): { note: NoteInfo; area: Area } | undefined {
+    const page = this.document.page(item.page);
+    const block = this.blockOf(item);
+    const original = block?.box && page?.text.notes.find((other) => other.block === item.id);
+    const shown = original && this.shown(item);
+    if (!page || !shown) return undefined;
+    const last = this.state.notes[item.page];
+    const isExact = last && last.after === this.state.edits.pages[item.page];
+    const note = isExact ? byId(last.notes, original.id) : original;
+    const area = note && (note.shape.areas?.[0] ?? note.box);
+    const change = this.changeOf(item);
+    return area && { note, area: isExact || !change ? area : showBox(page, area, block, shown, change) };
+  }
+
   /** Links and markings around the caret, or on the selected text or picture. */
   notesHere(): Item[] {
     const { selected, typing } = this.state;
-    const area = selected && (selected.kind === 'block' || selected.kind === 'image') ? (typing ? this.caretArea(selected, typing) : this.bounds(selected)) : undefined;
+    // A text box lies above all of them.
+    const isOnPage = selected && (selected.kind === 'image' || (selected.kind === 'block' && !this.boxOf(selected)));
+    const area = isOnPage ? (typing ? this.caretArea(selected, typing) : this.bounds(selected)) : undefined;
     if (!selected || !area) return [];
     const isHere = ({ shape: { areas = [] } }: NoteInfo): boolean => areas.some(({ x, y, w, h }) => area.x <= x + w && area.x + area.w >= x && area.y < y + h && area.y + area.h > y);
     return this.items(selected.page).filter((item) => {
@@ -259,11 +276,11 @@ export class Editor {
     return { width: column.s1 - column.s0, height: layout.frame.top - layout.frame.bottom };
   };
 
-  /** Everything on a page that can be selected: what the document has, then what was added. */
+  /** Everything on a page that can be selected: what the document has, then what was added. Text boxes are texts. */
   items(page: number): Item[] {
     const model = this.document.page(page);
     const all = (kind: Item['kind'], list: readonly { id: string }[] = []): Item[] => list.map(({ id }) => ({ page, kind, id }));
-    const own = [...all('image', model?.text.images), ...all('block', model?.text.blocks), ...all('note', model?.text.notes)];
+    const own = [...all('image', model?.text.images), ...all('block', model?.text.blocks), ...all('note', model?.text.notes.filter(({ block }) => block === undefined))];
     return [...own.filter((item) => this.exists(item)), ...this.state.edits.objects.filter((object) => object.page === page).map(itemOf)];
   }
 
@@ -280,8 +297,8 @@ export class Editor {
   bounds(item: Item): Area | undefined {
     const object = this.object(item);
     if (object) return objectBounds(object, this.sizeOfText);
-    const note = this.note(item);
-    if (note) return note.box;
+    const above = this.note(item)?.box ?? this.boxOf(item)?.area;
+    if (above) return above;
     const shown = this.shown(item);
     const picture = this.picture(item);
     const toView = this.document.page(item.page)?.toView;

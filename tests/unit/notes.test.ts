@@ -106,6 +106,14 @@ describe('where a note lies', () => {
     expect((await only(({ note }) => [note('Square', RECT, { IC: [] })])).shape.lines).toHaveLength(1);
   });
 
+  it('is the box of a callout and the line that leads to it', async () => {
+    const callout = { CL: [110, 610, 150, 630, 180, 630], RD: [80, 0, 0, 10] };
+    expect((await only(({ note }) => [note('FreeText', RECT, callout)])).shape).toEqual({ areas: [{ x: 180, y: 152, w: 120, h: 30 }], lines: [[110, 182, 150, 162, 180, 162]] });
+    // Without a line, all of its area is the box.
+    expect((await only(({ note }) => [note('FreeText', RECT, { RD: [80, 0, 0, 10] })])).shape).toEqual({ areas: [BOX] });
+    expect((await only(({ note }) => [note('FreeText', RECT, { ...callout, RD: [150, 0, 80, 0] })])).shape).toEqual({ areas: [BOX] });
+  });
+
   it('is its area if it was moved by an app that forgot about its lines', async () => {
     expect((await only(({ note }) => [note('Ink', RECT, { InkList: [[400, 100, 500, 140]] })])).shape).toEqual({ areas: [BOX] });
     expect((await only(({ note }) => [note('Link', RECT, { QuadPoints: quads([400, 100, 500, 140]) })])).shape).toEqual({ areas: [BOX] });

@@ -5,6 +5,7 @@
  * Positions are in points along the line (`s`) and at right angles to it (`t`),
  * see `Frame` in lines.ts. For upright text that is x and y of the page.
  */
+import type { Box } from '../engines/geometry';
 import type { Answers, FieldWidget } from '../forms/model';
 import type { Matrix } from '../matrix';
 import type { NoteChange, NoteInfo } from '../notes/model';
@@ -54,8 +55,8 @@ export interface CharInfo {
   width: number;
   /** Index into the block's styles. */
   style: number;
-  /** Spaces that no glyph draws: a gap within the line, or the end of a wrapped line. */
-  kind?: 'gap' | 'wrap';
+  /** What no glyph draws: a gap within the line, and the end of a line that wrapped or that someone ended. */
+  kind?: 'gap' | 'wrap' | 'break';
 }
 
 export interface LineInfo {
@@ -78,8 +79,10 @@ export interface BlockInfo {
   /** The column: new lines start at `left` and wrap at `right`. */
   left: number;
   right: number;
-  /** A single line without a known column: it can grow as far as the page allows. */
+  /** Lines without a known column: they can grow as far as the page allows. */
   open: boolean;
+  /** The part of its text box that is there for text, on the page. The box grows with the text, and all lines begin at its edge. */
+  box?: Box;
   leading: number;
   lines: LineInfo[];
   chars: CharInfo[];

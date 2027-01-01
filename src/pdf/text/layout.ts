@@ -62,8 +62,10 @@ export interface TextBlock {
   /** The column the text is set in. */
   left: number;
   right: number;
-  /** Whether other lines show where that column ends. */
+  /** Whether other lines, or a box around it, show where that column ends. */
   hasColumn: boolean;
+  /** See `BlockInfo`. */
+  box?: Box;
   /** Distance between baselines. */
   leading: number;
   /** Position in the drawing order. */
@@ -120,6 +122,137 @@ function joinLeadIns(lines: TextLine[]): TextLine[] {
     }
   }
   return lines.filter((line) => !joined.has(line));
+}
+
+// --- Text boxes -----------------------------------------------------------------------
+
+/** What the file says about a text box. */
+export interface BoxFacts {
+  /** Where its text can be, on the page. */
+  inside: Box;
+  /** What someone typed. */
+  text: string | undefined;
+  align: Align;
+}
+
+/** All text of a text box as one block. Undefined if its lines are not simply below each other. */
+export function layoutTextBox(content: PageContent, { inside, text, align: wanted }: BoxFacts, pageBox: Box): TextBlock | undefined {
+  // What does not fit into the box comes to light as soon as the box grows.
+  const rows = rowsOf(readLines(content, content.shows.filter(({ hidden }) => !hidden || hidden === 'clipped')));
+  if (!rows?.length) return undefined;
+  const { frame } = rows[0]!;
+  const grid = new LineGrid(rows, content.rules);
+  const ends = (text === undefined ? undefined : typedEnds(rows, text)) ?? seenEnds(rows, grid);
+  const corners = [[inside[0], inside[1]], [inside[2], inside[1]], [inside[0], inside[3]], [inside[2], inside[3]]].map(([x, y]) => frame.toLine(x!, y!)[0]);
+  const isUpright = Math.abs(frame.cos * frame.sin) < 1e-6;
+  const edge = isUpright ? { s0: Math.min(...corners), s1: Math.max(...corners) } : { s0: Math.min(...rows.map((row) => row.s0)), s1: Math.max(...rows.map((row) => row.s1)) };
+  const align = alignIn(edge, rows, wanted);
+  const column = columnIn(edge, rows, ends, align);
+  const block = makeBlock({ lines: rows, ends: rows.map(() => 'break'), align, ...column }, grid, pageBox);
+  const lines = block.lines.flatMap((line, i): BlockLine[] => {
+    const { end, blanks } = ends[i]!;
+    const next = block.lines[i + 1];
+    const s = align === 'center' ? (column.left + column.right) / 2 : align === 'right' ? column.right : column.left;
+    return [{ ...line, end }, ...Array.from({ length: next ? blanks : 0 }, (_, k): BlockLine => ({ t: line.t + ((next!.t - line.t) * (k + 1)) / (blanks + 1), s0: s, s1: s, chars: [], end: 'break' }))];
+  });
+  const [width, height] = [inside[2] - inside[0], inside[3] - inside[1]];
+  const isFramed = content.paths.some(({ isPainted, box }) => isPainted && box[2] - box[0] > 0.6 * width && box[3] - box[1] > 0.6 * height);
+  const size = Math.max(...rows.map((row) => row.size));
+  const isSnug = edge.s1 - edge.s0 < Math.max(...rows.map((row) => row.s1)) - Math.min(...rows.map((row) => row.s0)) + 1.5 * size;
+  const isOpen = ends.every(({ end }) => end === 'break') && !isFramed && isSnug;
+  const gaps = lines.slice(1).map((line, i) => lines[i]!.t - line.t);
+  return { ...block, lines, align, ...(isOpen ? { hasColumn: false } : { ...column, hasColumn: true }), leading: gaps.length ? median(gaps) : block.leading, box: inside };
+}
+
+/** The lines from top to bottom, each with all that stands on it. */
+function rowsOf(lines: TextLine[]): TextLine[] | undefined {
+  const sorted = [...lines].sort((a, b) => b.t - a.t || a.s0 - b.s0);
+  const rows: TextLine[] = [];
+  for (const line of sorted) {
+    const row = rows.at(-1);
+    if (row && (row.frame.angle !== line.frame.angle || row.vertical !== line.vertical || row.rtl !== line.rtl)) return undefined;
+    // Spaces at the beginning of a line were typed there.
+    const start = line.chars[0]!.s;
+    const em = Math.min(row?.size ?? 0, line.size);
+    if (!row || row.t - line.t > 0.5 * em) rows.push({ ...line, chars: [...line.chars], s0: start });
+    else if (row.t - line.t < 0.06 * em && start >= row.s1 - 0.1 * em) {
+      const last = row.chars.at(-1)!;
+      if (!isSpace(last) && !isSpace(line.chars[0]!)) row.chars.push({ text: ' ', glyphs: [], s: row.s1, t: row.t, width: start - row.s1, size: last.size, gap: true });
+      row.chars.push(...line.chars);
+      row.s1 = line.s1;
+    } else return undefined;
+  }
+  return rows;
+}
+
+/** How a line of a text box ends, and how many empty ones come after it. */
+interface TypedEnd {
+  end: LineEnd;
+  blanks: number;
+}
+
+/** Finds the end of each line in what someone typed. Undefined if the lines say something else. */
+function typedEnds(rows: readonly TextLine[], text: string): TypedEnd[] | undefined {
+  const typed = text.replace(/\r\n?/g, '\n').trimEnd();
+  let at = /^\s*/.exec(typed)![0].length;
+  const ends: TypedEnd[] = [];
+  for (const row of rows) {
+    for (const { text: letters } of row.chars) {
+      for (const letter of letters) {
+        if (/\s/.test(letter)) continue;
+        at += /^[^\S\n]*/.exec(typed.slice(at, at + 200))![0].length;
+        const own = String.fromCodePoint(typed.codePointAt(at) ?? 0);
+        if (letter !== '\ufffd' && letter !== own) return undefined;
+        at += own.length;
+      }
+    }
+    const between = /^\s*/.exec(typed.slice(at))![0];
+    at += between.length;
+    const count = between.split('\n').length - 1;
+    ends.push({ end: count || at >= typed.length ? 'break' : between ? 'wrap' : 'hyphen', blanks: Math.max(0, count - 1) });
+  }
+  return at >= typed.length ? ends : undefined;
+}
+
+/** The same, judged by what can be seen. */
+function seenEnds(rows: TextLine[], grid: LineGrid): TypedEnd[] {
+  const gaps = rows.slice(1).map((row, i) => rows[i]!.t - row.t);
+  const usual = Math.min(...gaps, 1.5 * rows[0]!.size);
+  let start = 0;
+  return rows.map((_, i) => {
+    const end = i < gaps.length ? continuation(rows, i, gaps, rows.slice(start, i + 1), grid) : undefined;
+    if (!end) start = i + 1;
+    return { end: end === 'wrap' ? end : 'break', blanks: end || i >= gaps.length ? 0 : Math.max(0, Math.round(gaps[i]! / usual) - 1) };
+  });
+}
+
+/** How lines are aligned in a box. What the file says counts if it can be true. */
+function alignIn(edge: { s0: number; s1: number }, rows: TextLine[], wanted: Align): Align {
+  const em = rows[0]!.size;
+  const widths = rows.map((row) => row.s1 - row.s0);
+  if (Math.max(...widths) - Math.min(...widths) > 0.5 * em) return measure(rows).align;
+  const [before, after] = [Math.min(...rows.map((row) => row.s0)) - edge.s0, edge.s1 - Math.max(...rows.map((row) => row.s1))];
+  const isPossible = wanted === 'center' ? Math.abs(before - after) < em : wanted === 'right' ? after < before + 0.5 * em : true;
+  return isPossible ? wanted : 'left';
+}
+
+/** Where the lines of a box wrap. The distance to both edges is the same, and a word that had to go to the next line did not fit. */
+function columnIn(edge: { s0: number; s1: number }, rows: readonly TextLine[], ends: readonly TypedEnd[], align: Align): { left: number; right: number } {
+  const [s0, s1] = [Math.min(...rows.map((row) => row.s0)), Math.max(...rows.map((row) => row.s1))];
+  let width: number;
+  if (align === 'center') width = 2 * Math.min((s0 + s1) / 2 - edge.s0, edge.s1 - (s0 + s1) / 2);
+  else if (align === 'right') width = s1 - edge.s0 - Math.max(0, edge.s1 - s1);
+  else width = edge.s1 - s0 - Math.max(0, s0 - edge.s0);
+  rows.forEach((row, i) => {
+    const next = rows[i + 1];
+    const { end } = ends[i]!;
+    if (!next || end === 'break') return;
+    const more = end === 'wrap' ? spaceIn(row) + firstWordWidth(next) : next.chars[0]!.width;
+    width = Math.min(width, row.s1 - row.s0 + more - 0.05 * row.size);
+  });
+  width = Math.max(width, ...rows.map((row) => row.s1 - row.s0));
+  if (align === 'center') return { left: (s0 + s1 - width) / 2, right: (s0 + s1 + width) / 2 };
+  return align === 'right' ? { left: s1 - width, right: s1 } : { left: s0, right: s0 + width };
 }
 
 // --- Neighbours -----------------------------------------------------------------------

@@ -13,13 +13,13 @@ export function describeBlock(block: TextBlock): BlockInfo {
     for (const char of sources[i]!) {
       if (char) chars.push({ text: char.text, s: char.s, width: char.width, style: char.style, ...(char.gap && { kind: 'gap' as const }) });
       else {
-        const last = line.chars.at(-1)!;
-        chars.push({ text: ' ', s: last.s + last.width, width: 0, style: last.style, kind: 'wrap' });
+        const last = line.chars.at(-1);
+        const s = last ? last.s + last.width : line.s1;
+        chars.push({ text: line.end === 'break' ? '\n' : ' ', s, width: 0, style: last?.style ?? chars.at(-1)?.style ?? 0, kind: line.end === 'break' ? 'break' : 'wrap' });
       }
     }
     return { t: line.t, s0: line.s0, s1: line.s1, from, to: chars.length, end: line.end };
   });
-  const isSingle = lines.length === 1;
   return {
     id: block.id,
     cos: block.frame.cos,
@@ -27,7 +27,8 @@ export function describeBlock(block: TextBlock): BlockInfo {
     align: block.align,
     left: block.left,
     right: block.right,
-    open: isSingle && !block.hasColumn,
+    open: !block.hasColumn,
+    ...(block.box && { box: block.box }),
     leading: block.leading,
     lines,
     chars,
@@ -37,9 +38,9 @@ export function describeBlock(block: TextBlock): BlockInfo {
   };
 }
 
-/** What each character of a described block is on the page, line by line; undefined for the space that a wrapped line stands for. */
+/** What each character of a described block is on the page, line by line; undefined for the space or line end that the end of a line stands for. */
 export const sourcesOf = (block: TextBlock): (StyledChar | undefined)[][] =>
-  block.lines.map((line) => (line.end === 'wrap' && !isSpace(line.chars.at(-1)!) ? [...line.chars, undefined] : line.chars));
+  block.lines.map(({ chars, end }, i) => ((end === 'wrap' ? !isSpace(chars.at(-1)!) : end === 'break' && i < block.lines.length - 1) ? [...chars, undefined] : chars));
 
 function describeStyle(style: TextBlock['styles'][number]): StyleInfo {
   const { state, tm } = style.show;
@@ -67,7 +68,7 @@ function describeStyle(style: TextBlock['styles'][number]): StyleInfo {
 function usualSpace(block: TextBlock): number {
   const isStretched = block.align === 'justify' || block.lines.length === 2;
   const lines = isStretched ? block.lines.slice(-1) : block.lines;
-  const gaps = lines.map((line) => wordGap(line) / line.chars[0]!.size).filter((gap) => gap > 0);
+  const gaps = lines.filter(({ chars }) => chars.length).map((line) => wordGap(line) / line.chars[0]!.size).filter((gap) => gap > 0);
   const own = block.styles[0]!.font.spaceWidth;
   if (isStretched && own !== undefined && own > 0.1) return own;
   return gaps.length ? median(gaps) : (own ?? 0.27);

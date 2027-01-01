@@ -33,6 +33,8 @@ export interface NoteInfo {
   isIcon?: true;
   author?: string;
   text?: string;
+  /** The text of a text box can be changed like that of the page: this is the block that has it, see `PageText`. */
+  block?: string;
   replies?: NoteReply[];
   /** What a link opens: an address, or a page of the document. */
   url?: string;

@@ -5,7 +5,8 @@
  */
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { pointsToSvgPath, type Area, type EditorObject } from '../../pdf/engines/annotations';
-import { applyMatrix, invertMatrix } from '../../pdf/matrix';
+import type { Box } from '../../pdf/engines/geometry';
+import { applyMatrix, invertMatrix, transformBox } from '../../pdf/matrix';
 import { BOUND, type NoteInfo } from '../../pdf/notes/model';
 import { cn } from '../../utils/cn';
 import { isEqual } from '../../utils/isEqual';
@@ -70,11 +71,29 @@ const PageItems = memo(function PageItems({ editor, index, pad, reach, selected 
   };
   const pictures = items.filter((item) => item.kind === 'image' && size(item) < BACKDROP * page.width * page.height);
   // Small texts can stand in front of large ones.
-  const texts = items.filter(({ kind }) => kind === 'block').map((item) => ({ item, size: size(item) })).sort((a, b) => b.size - a.size);
+  const texts = items.filter(({ kind }) => kind === 'block').map((item) => ({ item, box: editor.boxOf(item), size: size(item) })).sort((a, b) => b.size - a.size);
   const notes = items.flatMap((item) => (item.kind === 'note' ? { key: itemKey(item), note: editor.note(item)! } : []));
-  const isBelow = ({ note: { kind, box } }: { note: NoteInfo }): boolean => kind === 'link' || box.w * box.h > WIDE * page.width * page.height;
+  const isWide = ({ w, h }: Area): boolean => w * h > WIDE * page.width * page.height;
+  const isBelow = ({ note }: { note: NoteInfo }): boolean => note.kind === 'link' || isWide(note.box);
   const isMarking = (entry: { note: NoteInfo }): boolean => !isBelow(entry) && BOUND.has(entry.note.kind);
   const show = (entries: typeof notes): ReactNode => entries.map(({ key, note }) => <NoteView key={key} itemKey={key} note={note} reach={reach} isSelected={key === selected} />);
+  const write = ({ item, box }: (typeof texts)[number]): ReactNode => {
+    const shown = editor.shown(item);
+    const key = itemKey(item);
+    const look = { className: 'page-text', ...(!editor.isTypable(item) && { style: { cursor: 'move' } }) };
+    return shown ? (
+      <g key={key} data-item={key} data-testid="page-text" className={key === selected ? 'is-selected' : undefined}>
+        {/* All of a text box is there to click, also beside its letters. */}
+        {box && !isWide(box.area) ? <rect x={box.area.x} y={box.area.y} width={box.area.w} height={box.area.h} {...look} /> : <TextArea shown={shown} pad={pad} {...look} />}
+      </g>
+    ) : null;
+  };
+  /** What has a place of its own above the page, from bottom to top. */
+  const order = new Map(page.text.notes.map(({ id }, i) => [id, i]));
+  const placed = [
+    ...notes.filter((entry) => !isBelow(entry) && !isMarking(entry)).map((entry) => ({ id: entry.note.id, view: show([entry]) })),
+    ...texts.flatMap((entry) => (entry.box ? { id: entry.box.note.id, view: write(entry) } : [])),
+  ].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   // A click on words that are marked or linked is for the words.
   return (
     <>
@@ -89,16 +108,8 @@ const PageItems = memo(function PageItems({ editor, index, pad, reach, selected 
         );
       })}
       {show(notes.filter(isMarking))}
-      {texts.map(({ item }) => {
-        const shown = editor.shown(item);
-        const key = itemKey(item);
-        return shown ? (
-          <g key={key} data-item={key} data-testid="page-text" className={key === selected ? 'is-selected' : undefined}>
-            <TextArea shown={shown} pad={pad} className="page-text" style={editor.isTypable(item) ? undefined : { cursor: 'move' }} />
-          </g>
-        ) : null;
-      })}
-      {show(notes.filter((entry) => !isBelow(entry) && !isMarking(entry)))}
+      {texts.filter(({ box }) => !box).map(write)}
+      {placed.map(({ id, view }) => <g key={id}>{view}</g>)}
     </>
   );
 });
@@ -125,25 +136,35 @@ function ObjectArea({ object, shown, pad, reach, isSelected }: { object: EditorO
   }
 }
 
+/** The frame of a selected text in its own coordinates: around its column, or around the text box that it stands in. */
+function frameOf({ layout: { frame: { top, bottom } }, column: { s0, s1 }, matrix }: ShownText, box: Area | undefined, px: number): Box {
+  const back = invertMatrix(matrix);
+  // The edges of a box are crooked for a text that runs slanted through it.
+  const isInBox = box && back && Math.abs(matrix[0] * matrix[1]) < 1e-6;
+  const [x0, y0, x1, y1] = isInBox ? transformBox([box.x, box.y, box.x + box.w, box.y + box.h], back) : [s0, bottom, s1, top];
+  const pad = (isInBox ? 1 : PADDING) * px;
+  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+
 /** Frame and handles of what is selected, all of it a constant size on the screen. */
 function Selection({ editor, item, px }: { editor: Editor; item: Item; px: number }) {
   const shown = editor.shown(item);
   if (shown) {
-    const { layout: { frame: { top, bottom } }, column: { s0, s1 }, matrix } = shown;
-    const pad = PADDING * px;
-    const [left, low, width, height] = [s0 - pad, bottom - pad, s1 - s0 + 2 * pad, top - bottom + 2 * pad];
+    const { matrix } = shown;
+    const [left, low, right, high] = frameOf(shown, editor.boxOf(item)?.area, px);
+    const [width, height] = [right - left, high - low];
     const isSteep = Math.abs(matrix[1]) > Math.abs(matrix[0]);
-    const middle = (top + bottom) / 2;
+    const middle = (low + high) / 2;
     const size = 20 * px;
     return (
       <g transform={svgMatrix(matrix)}>
         <rect x={left} y={low} width={width} height={height} className="page-frame" />
         <rect x={left} y={low} width={width} height={height} fill="none" stroke="transparent" strokeWidth={9 * px} pointerEvents="stroke" data-grip="move" style={{ cursor: 'move', touchAction: 'none' }} />
-        <g data-grip="move" data-testid="move-grip" transform={`translate(${left} ${low + height + 4 * px}) scale(${px})`} style={{ cursor: 'move', touchAction: 'none' }}>
+        <g data-grip="move" data-testid="move-grip" transform={`translate(${left} ${high + 4 * px}) scale(${px})`} style={{ cursor: 'move', touchAction: 'none' }}>
           <rect width={size / px} height={size / px} rx={5} fill="var(--page-accent)" />
           <path d="M10 4.5v11M4.5 10h11M8.2 6.2 10 4.4l1.8 1.8M8.2 13.8l1.8 1.8 1.8-1.8M6.2 8.2 4.4 10l1.8 1.8M13.8 8.2l1.8 1.8-1.8 1.8" fill="none" stroke="#fff" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" />
         </g>
-        {editor.isTypable(item) ? (['left', 'right'] as const).map((side) => <Handle key={side} at={[side === 'left' ? left : left + width, middle]} px={px} grip={side} cursor={isSteep ? 'ns-resize' : 'ew-resize'} />) : null}
+        {editor.isTypable(item) ? (['left', 'right'] as const).map((side) => <Handle key={side} at={[side === 'left' ? left : right, middle]} px={px} grip={side} cursor={isSteep ? 'ns-resize' : 'ew-resize'} />) : null}
       </g>
     );
   }
@@ -315,7 +336,8 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
     const handle = (note ? cornersOfArea(note.box) : object ? handlesOf(object) : []).find(({ id }) => id === grip);
     const picture = typeof grip === 'number' && editor.picture(item);
     const corner = picture && cornersOf(picture, document.page(index)!.toView, picture.change?.matrix)[grip as 0];
-    const from: Point = handle ? [handle.x, handle.y] : corner || at;
+    const text = grip === 'left' || grip === 'right' ? editor.shown(item) : undefined;
+    const from: Point = handle ? [handle.x, handle.y] : corner || (text ? edgeAt(text, grip as 'left', at) : at);
     let resize: ((x: number, y: number) => void) | undefined;
     return {
       move: ([x, y], { shiftKey }) => {
@@ -539,6 +561,12 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
       {shown && typing ? <TextField ref={field} editor={editor} item={own} shown={shown} typing={typing} zoom={zoom} isPointing={() => gesture.current !== null} onLeave={leave} /> : null}
     </>
   );
+}
+
+/** The point on the edge of a text's column that is next to another one. */
+function edgeAt({ matrix, column: { s0, s1 } }: ShownText, side: 'left' | 'right', [x, y]: Point): Point {
+  const [, t] = applyMatrix(invertMatrix(matrix) ?? [1, 0, 0, 1, 0, 0], x, y);
+  return applyMatrix(matrix, side === 'left' ? s0 : s1, t);
 }
 
 /** The point at the same distance whose direction is a multiple of 45°. */

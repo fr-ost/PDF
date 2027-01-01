@@ -179,3 +179,65 @@ describe('notes, markings and links of a document', () => {
     expect(performance.now() - start).toBeLessThan(600);
   });
 });
+
+describe('text boxes of other apps', () => {
+  const box = areaNote('7 0', 'textBox', [95, 180, 120, 40], { block: '7 0/t0.0', author: 'Anna', text: 'reply soon', replies: [{ author: 'Ben', text: 'Done.' }] });
+  const words: BlockInfo = { ...line('7 0/t0.0', 'reply soon', 600), box: [95, 580, 215, 620] };
+  const boxed: PageModel = { ...page, text: { ...page.text, blocks: [...page.text.blocks, words], notes: [...notes, box] } };
+  const item: Item = { kind: 'block', page: 0, id: '7 0/t0.0' };
+  beforeEach(() => {
+    editor = new Editor({ pageCount: 1, page: () => boxed, book, form: { calculations: [], signatures: [] } }, () => clock);
+  });
+  const isThere = (): boolean => editor.items(0).some(({ id }) => id === item.id);
+  const unchanged = { note: box, area: box.box };
+
+  it('are one thing with their text, which can be typed into, found and replaced', () => {
+    expect(editor.items(0).filter(({ id }) => id.startsWith('7 0'))).toEqual([item]);
+    editor.startTyping(item, { offset: 6 });
+    editor.type('reply very soon', 11);
+    expect(changesOf(editor.state.edits.pages[0])).toMatchObject({ blocks: [{ id: item.id }], notes: [] });
+    const found = editor.find('soon', { matchCase: false, wholeWords: false });
+    expect(found.map((match) => match.item)).toEqual([item]);
+    expect(editor.replaceMatches(found, 'today')).toBe(1);
+    expect(editor.shown(item)!.text.chars.map(({ text }) => text).join('')).toBe('reply very today');
+  });
+
+  it('say who wrote them, what was answered, and where they are now', () => {
+    expect(editor.boxOf(item)).toEqual(unchanged);
+    for (const other of [block, note('stamp'), { ...item, kind: 'note' as const }]) expect(editor.boxOf(other)).toBeUndefined();
+    editor.drag(item)(0, 50);
+    editor.drop();
+    expect(editor.boxOf(item)).toMatchObject({ note: { author: 'Anna' }, area: { x: 95, y: 230 } });
+  });
+
+  it('have nothing to do with what is marked below them', () => {
+    const marked = { ...boxed, text: { ...boxed.text, notes: [...boxed.text.notes, areaNote('below', 'highlight', [90, 190, 200, 12], { grip: 'none' })] } };
+    editor = new Editor({ pageCount: 1, page: () => marked, book, form: { calculations: [], signatures: [] } }, () => clock);
+    editor.select(item);
+    expect(editor.notesHere()).toEqual([]);
+    editor.startTyping(item, { offset: 3 });
+    expect(editor.notesHere()).toEqual([]);
+  });
+
+  it('can be deleted, and come back', () => {
+    editor.select(item);
+    editor.remove();
+    expect([isThere(), editor.boxOf(item)]).toEqual([false, undefined]);
+    settle(notes);
+    editor.undo();
+    expect([isThere(), editor.boxOf(item), editor.state.selected]).toEqual([true, unchanged, item]);
+  });
+
+  it('are gone without their letters', () => {
+    editor.startTyping(item, { offset: 0 });
+    editor.type('', 0);
+    // Someone may go on typing in it.
+    settle([...notes, box]);
+    expect(editor.boxOf(item)).toEqual(unchanged);
+    editor.escape();
+    settle(notes);
+    expect(editor.boxOf(item)).toBeUndefined();
+    editor.undo();
+    expect(editor.boxOf(item)).toEqual(unchanged);
+  });
+});

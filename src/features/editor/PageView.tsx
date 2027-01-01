@@ -2,6 +2,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../../components/ui/Toast';
 import type { Answers, SignaturePlace } from '../../pdf/forms/model';
+import { byId } from '../../utils/byId';
 import type { Match } from './editor';
 import type { ShownAnswers } from './fields';
 import { useDocument, useEditorState, useLatest } from './hooks';
@@ -37,6 +38,7 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
   const page = document.page(index);
   const edits = state.edits.pages[index];
   const { selected } = state;
+  const isTyping = state.typing !== undefined && !state.isDragging;
   const [picture, setPicture] = useState<ShownAnswers>();
 
   useEffect(() => {
@@ -67,14 +69,15 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
   const live = useMemo((): Live | undefined => {
     if (selected?.page !== index) return undefined;
     if (selected.kind === 'block') {
-      const shown = editor.shown(selected);
+      // Only the exact picture can move a text box with its frame.
+      const shown = isTyping || !byId(page?.text.blocks, selected.id)?.box ? editor.shown(selected) : undefined;
       return shown && { part: { block: selected.id }, shown };
     }
     const picture = editor.picture(selected);
     return picture && page && { part: { image: selected.id }, corners: cornersOf(picture, page.toView, picture.change?.matrix) };
     // The editor is asked for what these say has changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editor, selected, edits, page, index]);
+  }, [editor, selected, edits, page, index, isTyping]);
 
   useLayoutEffect(() => {
     painter.current?.update({ edits, scale: Math.min(scale, Math.sqrt(MAX_PIXELS / (width * height))), live });

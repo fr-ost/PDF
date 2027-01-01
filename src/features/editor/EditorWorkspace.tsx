@@ -448,7 +448,7 @@ const NAMES: Partial<Record<EditorObject['type'], string>> = { draw: 'Drawing', 
 function describe(item: Item | undefined, { editor }: Session): string {
   if (!item) return '';
   const text = editor.shown(item)?.text.chars.map((char) => char.text).join('');
-  if (text !== undefined) return `Text selected: ${text.slice(0, 120)}. Press Enter to edit it.`;
+  if (text !== undefined) return `${editor.boxOf(item) ? 'Text box' : 'Text'} selected: ${text.slice(0, 120)}. Press Enter to edit it.`;
   const object = editor.object(item);
   const note = editor.note(item);
   const gist = note && gistOf(note)?.slice(0, 200);

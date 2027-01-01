@@ -3,8 +3,10 @@
  * alike: which letters stand where on the displayed page and which font draws
  * them. The text field, the caret and the picture of the page all use this.
  */
-import type { TextObject } from '../../pdf/engines/annotations';
-import { multiplyMatrix, type Matrix } from '../../pdf/matrix';
+import type { Area, TextObject } from '../../pdf/engines/annotations';
+import type { Box } from '../../pdf/engines/geometry';
+import { invertMatrix, multiplyMatrix, transformBox, type Matrix } from '../../pdf/matrix';
+import { roomFor } from '../../pdf/notes/room';
 import { layoutAdded } from '../../pdf/text/addedText';
 import { decorationsOf as decorate, type DecorationSpan } from '../../pdf/text/decorations';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
@@ -66,6 +68,15 @@ export function showBlock(page: PageModel, block: BlockInfo, change?: BlockChang
     matrix: multiplyMatrix([block.cos, block.sin, -block.sin, block.cos, dx, dy], toView),
     fonts,
   };
+}
+
+/** Where a text box is after its text has changed. `area` is where it was. */
+export function showBox({ toView }: PageModel, { x, y, w, h }: Area, block: BlockInfo, { placement }: ShownText, { edit, dx = 0, dy = 0 }: BlockChange): Area {
+  const before = block.box!;
+  const after = edit ? roomFor(block, before, edit, placement) : before;
+  const edges = transformBox([x, y, x + w, y + h], invertMatrix(toView)!).map((edge, i) => edge + after[i]! - before[i]! + (i % 2 ? dy : dx)) as Box;
+  const [x0, y0, x1, y1] = transformBox(edges, toView);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
 export function showAdded(object: TextObject, fonts: PageFonts): ShownText {

@@ -16,7 +16,7 @@ import { descriptionOf, missingLetters, unmetExpectation } from './fields';
 import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
 import { useDocument, useEditorState } from './hooks';
 import { withColor, withSize } from './looks';
-import { NoteChips, NoteControls } from './NoteControls';
+import { NoteChips, NoteControls, Words } from './NoteControls';
 import type { Session } from './session';
 import { runsOf } from './shownText';
 import { toggleFace, toggleLine } from './textCommands';
@@ -37,6 +37,7 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
   const fonts = editor.fonts();
   const isTypable = editor.isTypable(item);
   const shown = editor.shown(item)!;
+  const box = editor.boxOf(item);
   const page = document.page(item.page);
 
   const families = useMemo(() => {
@@ -86,6 +87,7 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
           This PDF contains only the letters of {familyOf(standIn.style.font)} that it needed so far. The missing ones are written in {familyOf(standIn.font)}, the closest font that comes with Unique PDF.
         </Hint>
       ) : null}
+      {box ? <Words note={{ author: box.note.author, replies: box.note.replies }} /> : null}
     </>
   );
 }

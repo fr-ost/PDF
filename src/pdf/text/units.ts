@@ -3,7 +3,8 @@
  * did not change is copied byte for byte, and whatever pages share (forms,
  * resources) is copied before it is changed, so that no other page is affected.
  */
-import { PDFDict, PDFName, PDFRawStream, type PDFContext, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFDict, PDFName, type PDFContext, type PDFObject, type PDFRawStream, type PDFRef, type PDFStream } from '@cantoo/pdf-lib';
+import type { Box } from '../engines/geometry';
 import type { ContentUnit, Paint } from './content';
 import { ContentReader, DictToken, NameToken, StringToken, type Operand } from './lexer';
 import { getDict, name } from './pdfObjects';
@@ -150,11 +151,19 @@ export class UnitWriter {
 /** Entries that describe how the old data was stored, or keep a private copy of it. */
 const STREAM_ENTRIES = new Set(['Length', 'Filter', 'DecodeParms', 'DL', 'F', 'FFilter', 'FDecodeParms', 'PieceInfo', 'LastModified'].map((key) => PDFName.of(key)));
 
-/** A changed copy of a form. */
-export function rewriteForm(writer: UnitWriter, context: PDFContext): PDFObject {
-  const { stream } = writer.unit;
-  const copy: PDFRawStream = context.flateStream(writer.bytes());
-  for (const [key, value] of stream!.dict.entries()) if (!STREAM_ENTRIES.has(key)) copy.dict.set(key, value);
-  if (writer.changedResources) copy.dict.set(name('Resources'), writer.changedResources);
+/** What a drawing consists of from now on, as far as it changed. */
+export interface FormChange {
+  bytes: Uint8Array;
+  resources?: PDFDict | undefined;
+  /** Nothing can be seen outside of this. */
+  box?: Box | undefined;
+}
+
+/** A changed copy of a drawing. */
+export function copyForm(stream: PDFStream, { bytes, resources, box }: FormChange, context: PDFContext): PDFRef {
+  const copy: PDFRawStream = context.flateStream(bytes);
+  for (const [key, value] of stream.dict.entries()) if (!STREAM_ENTRIES.has(key)) copy.dict.set(key, value);
+  if (resources) copy.dict.set(name('Resources'), resources);
+  if (box) copy.dict.set(name('BBox'), context.obj(box.map((v) => Number(v.toFixed(5)))));
   return context.register(copy);
 }

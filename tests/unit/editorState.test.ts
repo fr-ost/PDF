@@ -52,6 +52,12 @@ describe('the changes of a document', () => {
     expect(changesOf(blank.pages[0]).blocks).toEqual([{ id: 'b1', deleted: true }]);
   });
 
+  it('keep the place of a text without letters as long as someone may go on typing there', () => {
+    const blank = withBlock(withBlock(EMPTY_EDITS, 0, hello, { dx: 5, dy: 2 }), 0, hello, { edit: { ...original(hello), chars: [] } });
+    expect(changesOf(blank.pages[0], { block: 'b1' }).blocks).toEqual([{ id: 'b1', dx: 5, dy: 2, deleted: true, isLifted: true }]);
+    expect(changesOf(blank.pages[0]).blocks).toEqual([{ id: 'b1', deleted: true }]);
+  });
+
   it('can leave out something that is shown separately', () => {
     const both = withImage(withBlock(EMPTY_EDITS, 0, hello, { dx: 5, dy: 0 }), 0, 'i1', { opacity: 0.5 });
     const lifted = changesOf(both.pages[0], { block: 'b1' });

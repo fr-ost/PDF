@@ -35,7 +35,8 @@ function LinkTarget({ editor, item, note: { url = '', page } }: { editor: Editor
   );
 }
 
-function Words({ note: { author, text, file, replies = [] } }: { note: NoteInfo }) {
+/** Who wrote something, what it says, and the answers to it. */
+export function Words({ note: { author, text, file, replies = [] } }: { note: Pick<NoteInfo, 'author' | 'text' | 'file' | 'replies'> }) {
   const first = text ?? replies[0]?.text;
   if (first === undefined) return file || author ? <span className="truncate px-1.5 text-[13px] text-fg-muted">{file ?? `By ${author}`}</span> : null;
   const thread = [...(text === undefined ? [] : [{ author, text }]), ...replies];

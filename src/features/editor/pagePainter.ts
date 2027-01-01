@@ -13,7 +13,7 @@ import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../../pd
 import { NUDGE, releaseCanvas, renderPageToCanvas } from '../../pdf/renderers/render';
 import { isEqual } from '../../utils/isEqual';
 import { drawText, isDrawable } from './drawText';
-import { changesOf, isSameBelow, type PageEdits, type Part } from './edits';
+import { changesOf, isBlank, isSameBelow, type PageEdits, type Part } from './edits';
 import type { LiveFonts } from './liveFonts';
 import type { ExactPage, OpenDocument } from './openDocument';
 import { runsOf, type ShownText } from './shownText';
@@ -96,18 +96,30 @@ interface Snapshot {
   corners: Point[];
 }
 
+/** What an exact picture shows. */
+interface Target extends Pick<View, 'edits' | 'scale'> {
+  /** A text without letters that someone may go on typing in. A text box is still there as long as they do. */
+  blank: Part | undefined;
+}
+
+const targetOf = ({ edits, scale, live }: View): Target => {
+  const block = live?.part.block;
+  return { edits, scale, blank: block !== undefined && isBlank(edits?.blocks[block]) ? { block } : undefined };
+};
+const isSameTarget = (a: Target | undefined, b: Target): boolean => !!a && a.edits === b.edits && a.scale === b.scale && a.blank?.block === b.blank?.block;
+
 const isCancelled = (error: unknown): boolean => error instanceof PdfToolError && error.code === 'CANCELLED';
 const context2d = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => canvas.getContext('2d', { alpha: false })!;
 
 export class PagePainter {
   private view: View | undefined;
   /** The exact picture on the canvas. Undefined while something was drawn over it. */
-  private exact: Pick<View, 'edits' | 'scale'> | undefined;
+  private exact: Target | undefined;
   /** What could not be shown is not tried again. */
-  private failed: Pick<View, 'edits' | 'scale'> | undefined;
+  private failed: Target | undefined;
   private base: Base | undefined;
   private snapshot: Snapshot | undefined;
-  /** Where something was drawn over the page. */
+  /** Where something was drawn over the page. Undefined if all of the canvas has to be painted again. */
   private liveArea: Rect | undefined;
   private isPainting = false;
   private isClosed = false;
@@ -155,16 +167,16 @@ export class PagePainter {
     const { view } = this;
     if (!view || this.isClosed) return;
     clearTimeout(this.timer);
-    const { edits, scale, live } = view;
-    const isSame = (other: Pick<View, 'edits' | 'scale'> | undefined): boolean => !!other && other.edits === edits && other.scale === scale;
+    const { scale, live } = view;
+    const target = targetOf(view);
     const base = live && this.canDraw(live) ? this.baseFor(view, live.part) : undefined;
     if (!base) this.dropBase();
-    if (isSame(this.exact)) {
+    if (isSameTarget(this.exact, target)) {
       if (live?.corners) this.takeSnapshot(live, scale);
       return;
     }
     if (base?.canvas) this.paintLive(base.canvas, live!, scale);
-    if (isSame(this.failed)) return;
+    if (isSameTarget(this.failed, target)) return;
     if (base) this.timer = setTimeout(() => void this.paintExact(), this.pause);
     else void this.paintExact();
   }
@@ -175,19 +187,20 @@ export class PagePainter {
   private async paintExact(): Promise<void> {
     if (this.isPainting) return;
     this.isPainting = true;
-    const target = this.view!;
+    const view = this.view!;
+    const target = targetOf(view);
     this.abort = new AbortController();
     const { signal } = this.abort;
     /** Something older is still better than nothing, unless the newest state is already there. */
     const isWanted = (): boolean => !this.isClosed && this.view!.scale === target.scale && (this.view!.edits === target.edits || !this.base?.canvas);
     try {
-      const { page, notes } = await this.exactPage.get(changesOf(target.edits));
+      const { page, notes } = await this.exactPage.get(changesOf(target.edits, target.blank));
       if (!this.isClosed) this.options.onNotes?.(target.edits, notes);
       if (isWanted()) {
         const { canvas } = await renderPageToCanvas(page, target.scale / page.userUnit, { canvas: this.makeCanvas(), signal });
         if (isWanted()) this.showExact(canvas, target);
         releaseCanvas(canvas);
-        if (notes.some(({ kind }) => kind !== 'link' && BOUND.has(kind))) this.renewBase(target);
+        if (notes.some(({ kind, block }) => (kind !== 'link' && BOUND.has(kind)) || (block !== undefined && block === view.live?.part.block))) this.renewBase(view);
       }
     } catch (error) {
       if (!this.isClosed && !isCancelled(error)) {
@@ -197,13 +210,14 @@ export class PagePainter {
     } finally {
       this.isPainting = false;
     }
-    if (this.view !== target) this.refresh();
+    if (this.view !== view) this.refresh();
   }
 
-  private showExact(picture: HTMLCanvasElement, { edits, scale }: View): void {
+  private showExact(picture: HTMLCanvasElement, target: Target): void {
+    const { edits, scale } = target;
     this.fit(picture);
     context2d(this.canvas).drawImage(picture, 0, 0);
-    this.exact = { edits, scale };
+    this.exact = target;
     this.liveArea = undefined;
     const { live } = this.view!;
     if (live?.corners && this.view!.edits === edits) this.takeSnapshot(live, scale);
@@ -239,7 +253,7 @@ export class PagePainter {
     return base;
   }
 
-  /** The markings of a text go along with it in the exact picture. They stay like that when the typing goes on. */
+  /** In the exact picture, markings and frames go along with their text. They stay like that when the typing goes on. */
   private renewBase({ edits, scale }: View): void {
     const old = this.base;
     if (!old?.canvas || old.scale !== scale) return;
@@ -260,6 +274,8 @@ export class PagePainter {
       }
       if (base.canvas) releaseCanvas(base.canvas);
       base.canvas = canvas;
+      // It can differ from the old one anywhere, for example in the frame of a text box.
+      this.liveArea = undefined;
       this.refresh();
     } catch (error) {
       // The exact picture takes longer, but it does without this one.

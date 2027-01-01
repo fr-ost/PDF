@@ -1,3 +1,5 @@
+import type { Box } from './engines/geometry';
+
 /** Two-dimensional transformations as PDF writes them: x' = a·x + c·y + e, y' = b·x + d·y + f. */
 export type Matrix = [number, number, number, number, number, number];
 
@@ -15,6 +17,13 @@ export function multiplyMatrix(m1: Matrix, m2: Matrix): Matrix {
     m1[4] * m2[0] + m1[5] * m2[2] + m2[4],
     m1[4] * m2[1] + m1[5] * m2[3] + m2[5],
   ];
+}
+
+/** The upright box around a transformed one. */
+export function transformBox([x0, y0, x1, y1]: Box, m: Matrix): Box {
+  const corners = [applyMatrix(m, x0, y0), applyMatrix(m, x1, y0), applyMatrix(m, x0, y1), applyMatrix(m, x1, y1)];
+  const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
 /** Undoes a transformation, unless it flattens everything. */

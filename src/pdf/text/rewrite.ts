@@ -1,5 +1,6 @@
 /**
- * Changes text and pictures of a page inside the page's own instructions.
+ * Changes text and pictures of a page, or of something above it, inside its
+ * own instructions.
  *
  * Text that stays where it is keeps the operator that draws it, byte for byte.
  * Letters that go away are taken out of their strings, and new or moved ones
@@ -8,12 +9,12 @@
  */
 import { PDFDict, PDFNumber, type PDFDocument, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
 import { getPageGeometry, type Box } from '../engines/geometry';
-import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../matrix';
+import { applyMatrix, invertMatrix, multiplyMatrix, transformBox, type Matrix } from '../matrix';
 import type { Moved, MovedLetter, PageMoves } from '../notes/follow';
 import type { Typeface } from './bundled';
 import { BundledFont, type BundledFonts, type WritableFont } from './bundledFonts';
 import {
-  State, boxOfMatrix, contains, groupsOf, readPageContent, transformBox,
+  State, boxOfMatrix, contains, groupsOf, intersect, isUpright, readPageContent,
   type ClipArea, type ContentUnit, type FontStore, type ImageDraw, type MarkedContent, type PageContent, type Paint, type Rule, type Scope, type ShownGlyph, type TextShow,
 } from './content';
 import { describeBlock, imageId, sourcesOf, visibleBox } from './describe';
@@ -22,11 +23,11 @@ import { DictToken, NameToken, type ContentOp } from './lexer';
 import { isSpace, type Frame } from './lines';
 import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type DecorationInfo, type ImageChange, type PageChanges, type StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
-import { getDict, getNumber, name, rawText } from './pdfObjects';
+import { getDict, getNumber, getNumbers, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
 import type { MarkedPassage } from './structure';
 import { StringBuilder, Typesetter, fillOperator } from './typesetting';
-import { UnitWriter, num, operandText, rewriteForm } from './units';
+import { UnitWriter, copyForm, num, operandText, type FormChange } from './units';
 
 /** Movements smaller than this, in points, are none. */
 const STILL = 0.01;
@@ -38,6 +39,12 @@ export interface ChangedPage {
   moves: PageMoves;
 }
 
+/** A page as it was read, and the fonts that its text can use. */
+export interface ReadPage {
+  content: PageContent;
+  typefaces: readonly Typeface[];
+}
+
 /** Applies changes to a page. The bundled fonts are written by `bundled.finish` once all pages are done. */
 export async function changePage(
   doc: PDFDocument,
@@ -47,11 +54,13 @@ export async function changePage(
   bundled: BundledFonts,
   /** New pictures that are already part of the document. */
   pictures: ReadonlyMap<string, PDFRef> = new Map(),
+  read?: ReadPage,
 ): Promise<ChangedPage> {
+  const { node } = doc.getPage(index);
   const { box } = getPageGeometry(doc.getPage(index));
-  const content = await readPageContent(doc, index, fonts);
+  const content = read?.content ?? (await readPageContent(doc, index, fonts));
   const blocks = changes.blocks?.length ? layoutText(content, box) : [];
-  const rewriter = new PageRewriter(doc, index, content, box, fonts, bundled);
+  const rewriter = new SheetRewriter(doc, content, box, fonts, bundled, read?.typefaces ?? typefacesOf([content]));
   const byId = new Map(blocks.map((block) => [block.id, block]));
   for (const change of changes.blocks ?? []) {
     const block = byId.get(change.id);
@@ -62,13 +71,19 @@ export async function changePage(
     const change = imageChanges.get(imageId(image));
     if (change) rewriter.changeImage(image, change, pictures);
   }
-  rewriter.finish();
-  return { passages: rewriter.changedPassages(), moves: { letters: () => rewriter.letters(blocks), pictures: rewriter.movedPictures } };
+  const changed = rewriter.finish();
+  if (changed) {
+    node.set(name('Contents'), doc.context.register(doc.context.flateStream(changed.bytes)));
+    if (changed.resources) node.set(name('Resources'), changed.resources);
+    // Previews and private data of other programs still show the old page.
+    for (const key of ['Thumb', 'PieceInfo']) node.delete(name(key));
+  }
+  return { passages: rewriter.changedPassages(node), moves: { letters: () => rewriter.letters(blocks), pictures: rewriter.movedPictures } };
 }
 
-/** The fonts of a page in the order they appear. */
-export function pageTypefaces(content: PageContent): Typeface[] {
-  const fonts = new Set(content.shows.flatMap(({ state }) => state.font?.font ?? []));
+/** The fonts of a page and of what lies above it, in the order they appear. */
+export function typefacesOf(contents: readonly PageContent[]): Typeface[] {
+  const fonts = new Set(contents.flatMap(({ shows }) => shows.flatMap(({ state }) => state.font?.font ?? [])));
   return [...fonts].map(({ key, family, bold, italic, serif, mono }) => ({ id: key, family, bold, italic, serif, mono }));
 }
 
@@ -130,7 +145,7 @@ function lookOf(show: TextShow): Look {
 const solid = (css: string): Paint => ({ ops: fillOperator(css), css, isPattern: false, unit: undefined });
 
 /** The same colour for outlines. */
-const asStroke = (paint: Paint): Paint => ({ ...paint, ops: new UnitWriter({ id: '', bytes: new Uint8Array(), resources: undefined }, undefined as never).paintOps({ ...paint, unit: undefined }, 'stroke', 'fill') });
+const asStroke = (paint: Paint): Paint => ({ ...paint, ops: new UnitWriter({ id: '', bytes: new Uint8Array(), resources: undefined, ctm: [1, 0, 0, 1, 0, 0] }, undefined as never).paintOps({ ...paint, unit: undefined }, 'stroke', 'fill') });
 
 /** A look with everything changed that differs between two styles. */
 function restyled(look: Look, from: StyleInfo, to: StyleInfo, font: WritableFont, keepsColor = false): Look {
@@ -264,7 +279,7 @@ class Pen {
   private alpha: [number, number];
 
   constructor(
-    private readonly rewriter: PageRewriter,
+    private readonly rewriter: SheetRewriter,
     private readonly writer: UnitWriter,
     private readonly host: State,
   ) {
@@ -377,11 +392,23 @@ interface Spot {
   state: State;
 }
 
-class PageRewriter {
+/** Where things of a page go when the frame around a text changes. */
+export interface Reshaping {
+  /** A point of something that can be seen. */
+  point(x: number, y: number): readonly [x: number, y: number];
+  /** An area that cuts off what is outside. */
+  window(box: Box): Box;
+}
+
+/** Collects changes of a page, or of a drawing above it, and writes them all at once. */
+export class SheetRewriter {
   private readonly writers = new Map<ContentUnit, UnitWriter>();
   private readonly plans = new Map<TextShow, ShowPlan>();
   private readonly removedRules = new Set<Rule>();
   private readonly pageEnd: string[] = [];
+  /** See `reshape`, and the drawings that have other edges because of that. */
+  private reshaping: Reshaping | undefined;
+  private readonly boxes = new Map<ContentUnit, Box>();
   private readonly looks = new Map<TextShow, Look>();
   private readonly alphaStates = new Map<string, PDFRef>();
   private readonly movedLetters = new Map<StyledChar, MovedLetter[]>();
@@ -393,13 +420,14 @@ class PageRewriter {
 
   constructor(
     private readonly doc: PDFDocument,
-    private readonly index: number,
     private readonly content: PageContent,
+    /** The box of the page. */
     private readonly box: Box,
     private readonly fonts: FontStore,
     private readonly bundled: BundledFonts,
+    typefaces: readonly Typeface[],
   ) {
-    this.typesetter = new Typesetter((id) => this.font(id), pageTypefaces(content));
+    this.typesetter = new Typesetter((id) => this.font(id), typefaces);
   }
 
   // --- Resources ----------------------------------------------------------------------
@@ -452,7 +480,8 @@ class PageRewriter {
 
   // --- Text ----------------------------------------------------------------------------
 
-  async changeBlock(block: TextBlock, change: BlockChange): Promise<void> {
+  /** `onPlaced` learns where the text will be before anything of it is written. */
+  async changeBlock(block: TextBlock, change: BlockChange, onPlaced?: (placement: Placement) => void): Promise<void> {
     const info = describeBlock(block);
     const sources = sourcesOf(block);
     const letters = sources.flat().filter((char) => char !== undefined);
@@ -481,6 +510,7 @@ class PageRewriter {
       return (style && this.typesetter.width(style.font, text)) ?? 0.5 * [...text].length;
     };
     const placement = reflow(info, edit, measure, this.box);
+    onPlaced?.(placement);
     new BlockWriter(block, info, sources, edit, styles, placement, change.dx ?? 0, change.dy ?? 0, this.typesetter).run({
       drop: (char) => this.drop(char),
       note: (char, after) => this.note(block.frame, char, after),
@@ -540,7 +570,7 @@ class PageRewriter {
     const [first, last] = [visible[0], visible.at(-1)];
     if (first && last) {
       const box = moveBox(stretchBox(run.frame, first.s, last.end, first.t - 0.1 * size, first.t + 0.6 * size), run.dx, run.dy);
-      if (!fits(show.state.clip?.box, box, 0.05 * size)) {
+      if (!fits(this.visible(show.state.clip), box, 0.05 * size)) {
         const spot = this.spotOutside(show.state.scope, box, 0.05 * size);
         const pen = new Pen(this, spot.writer, isolated(spot.state));
         pen.draw(run);
@@ -551,10 +581,16 @@ class PageRewriter {
     this.plan(show).inserts.push({ index, run });
   }
 
+  /** What can be seen where something is clipped, once all frames have moved. */
+  private visible(clip: ClipArea | undefined): Box | undefined {
+    if (!this.reshaping || !clip) return clip?.box;
+    return intersect(this.visible(clip.outer), isUpright(clip.ctm) ? this.reshaping.window(clip.own) : clip.own);
+  }
+
   /** The nearest place after the given scope where nothing cuts off a box, nor its corners if that matters. */
   private spotOutside(scope: Scope, box: Box, tolerance: number, corners = false): Spot {
     for (let at: Scope | undefined = scope; at; at = at.parent) {
-      if (!at.end || !at.outer || !fits(at.outer.clip?.box, box, tolerance)) continue;
+      if (!at.end || !at.outer || !fits(this.visible(at.outer.clip), box, tolerance)) continue;
       let { clip } = at.outer;
       while (corners && clip?.isBox) clip = clip.outer;
       if (corners && clip) continue;
@@ -563,7 +599,9 @@ class PageRewriter {
       return { writer, state: at.outer, insert: (text) => writer.insert(end.end, text) };
     }
     const page: ContentUnit = this.content.page;
-    return { writer: this.writer(page), state: new State({ unit: page, parent: undefined, outer: undefined }), insert: (text) => void this.pageEnd.push(text) };
+    const state = new State({ unit: page, parent: undefined, outer: undefined });
+    state.ctm = page.ctm;
+    return { writer: this.writer(page), state, insert: (text) => void this.pageEnd.push(text) };
   }
 
   /** Draws an underline or strikethrough after the text it belongs to. */
@@ -572,7 +610,7 @@ class PageRewriter {
     const box = moveBox(stretchBox(frame, s0, s1, t + line.offset - half, t + line.offset + half), dx, dy);
     const { end } = show.textObject;
     let spot: Spot;
-    if (end && fits(show.state.clip?.box, box, 0.5)) {
+    if (end && fits(this.visible(show.state.clip), box, 0.5)) {
       const writer = this.writer(show.unit);
       const state = show.state.clone();
       state.ctm = end.ctm;
@@ -676,9 +714,52 @@ class PageRewriter {
     }
   }
 
+  // --- Frames -----------------------------------------------------------------------------
+
+  /** Draws the lines and areas around a text somewhere else, and cuts off there. Has to come before the text. */
+  reshape(block: TextBlock, reshaping: Reshaping): void {
+    this.reshaping = reshaping;
+    const isStill = (from: readonly number[], to: readonly number[]): boolean => from.every((v, i) => Math.abs(v - to[i]!) < STILL);
+    /** Corners or other points in the coordinates of a drawing, and where they go. */
+    const moved = (ctm: Matrix, points: readonly number[], move: Reshaping['point']): number[] => {
+      const back = invertMatrix(ctm);
+      const places = Array.from({ length: points.length >> 1 }, (_, i) => applyMatrix(ctm, points[2 * i]!, points[2 * i + 1]!));
+      const now = places.map(([x, y]) => move(x, y));
+      return !back || isStill(places.flat(), now.flat()) ? [...points] : now.flatMap(([x, y]) => applyMatrix(back, x, y));
+    };
+    /** Points of something that cuts off go where their part of its box goes. */
+    const within = (box: Box): Reshaping['point'] => {
+      const now = reshaping.window(box);
+      const along = (v: number, axis: 0 | 1): number => now[axis] + (v - box[axis]) * ((now[axis + 2]! - now[axis]) / (box[axis + 2]! - box[axis]) || 0);
+      return (x, y) => [along(x, 0), along(y, 1)];
+    };
+    // Underlines go with their letters.
+    const bound = new Set(block.lines.flatMap(({ chars }) => chars.flatMap(({ underline, strike }) => [...(underline?.ops ?? []), ...(strike?.ops ?? [])])));
+    for (const { unit, ops, ctm, box, isClip } of this.content.paths) {
+      if (!isUpright(ctm)) continue;
+      const move = isClip ? within(box) : reshaping.point;
+      for (const op of ops) {
+        const args = op.args.map(Number);
+        if (op.op === 'h' || bound.has(op) || !args.every(Number.isFinite)) continue;
+        const [x, y, w, h] = args as [number, number, number, number];
+        const before = op.op === 're' ? [x, y, x + w, y + h] : args;
+        const after = moved(ctm, before, move);
+        if (after.every((v, i) => v === before[i])) continue;
+        const now = op.op === 're' ? [after[0]!, after[1]!, after[2]! - after[0]!, after[3]! - after[1]!] : after;
+        this.writer(unit).replace(op, `${now.map(num).join(' ')} ${op.op}`);
+      }
+    }
+    for (const unit of this.content.units) {
+      const box = unit.parent && isUpright(unit.ctm) ? getNumbers(unit.stream?.dict, 'BBox', 4) : undefined;
+      const now = box && moved(unit.ctm, box, within(transformBox(box as Box, unit.ctm)));
+      if (now?.some((v, i) => v !== box![i])) this.boxes.set(unit, now as Box);
+    }
+  }
+
   // --- Writing ------------------------------------------------------------------------------
 
-  finish(): void {
+  /** The new instructions, and the resources if they changed. Undefined if nothing did. */
+  finish(): FormChange | undefined {
     for (const show of this.plans.keys()) for (let mark = show.state.marked; mark; mark = mark.parent) this.stripText(mark);
     // Whatever else could be read only with the help of these marks needs its own.
     for (const show of this.content.shows) {
@@ -692,16 +773,16 @@ class PageRewriter {
     const { context } = this.doc;
     // Forms before the units that draw them.
     for (const unit of [...this.content.units].reverse()) {
-      const writer = this.writers.get(unit);
-      if (!writer?.isChanged || !unit.parent) continue;
+      const [writer, box] = [this.writer(unit), this.boxes.get(unit)];
+      if (!(writer.isChanged || box) || !unit.parent) continue;
       const { unit: outer, op } = unit.parent;
       const parent = this.writer(outer);
-      parent.replace(op, `${parent.nameFor('XObject', rewriteForm(writer, context), 'UX')} Do`);
+      const copy = copyForm(unit.stream!, { bytes: writer.bytes(), resources: writer.changedResources, box }, context);
+      parent.replace(op, `${parent.nameFor('XObject', copy, 'UX')} Do`);
     }
 
     const page = this.writer(this.content.page);
-    const { node } = this.doc.getPage(this.index);
-    if (!page.isChanged && this.pageEnd.length === 0) return;
+    if (!page.isChanged && this.pageEnd.length === 0) return undefined;
     let [prefix, suffix] = ['', ''];
     if (this.pageEnd.length) {
       // Text at the end must not inherit anything from the page.
@@ -709,10 +790,7 @@ class PageRewriter {
       prefix = 'q\n';
       suffix = `\n${this.content.openText ? 'ET ' : ''}${'Q '.repeat(this.content.openScopes + 1)}\n${this.pageEnd.join('\n')}\n`;
     }
-    node.set(name('Contents'), context.register(context.flateStream(page.bytes(prefix, suffix))));
-    if (page.changedResources) node.set(name('Resources'), page.changedResources);
-    // Previews and private data of other programs still show the old page.
-    for (const key of ['Thumb', 'PieceInfo']) node.delete(name(key));
+    return { bytes: page.bytes(prefix, suffix), resources: page.changedResources };
   }
 
   /** The operators that draw what is left of a string and what is new in it. */
@@ -775,12 +853,12 @@ class PageRewriter {
     this.writer(mark.unit).replace(mark.op, entries.length ? `${label} <<${entries.join(' ')}>> BDC` : `${label} BMC`);
   }
 
-  /** Passages with new text that the structure of the document knows about. */
-  changedPassages(): MarkedPassage[] {
+  /** Passages with new text that the structure of the document knows about. `owner` is what has the instructions. */
+  changedPassages(owner: PDFDict): MarkedPassage[] {
     const marks = new Set<MarkedContent>();
     for (const show of this.plans.keys()) for (let mark = show.state.marked; mark; mark = mark.parent) marks.add(mark);
     return [...marks].flatMap(({ unit, mcid }) => {
-      const parents = getNumber(unit.stream?.dict ?? this.doc.getPage(this.index).node, 'StructParents');
+      const parents = getNumber(unit.stream?.dict ?? owner, 'StructParents');
       return parents === undefined || mcid === undefined ? [] : [{ parents, mcid }];
     });
   }

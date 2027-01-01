@@ -1,19 +1,31 @@
 /**
- * Interprets a page: follows its drawing instructions and reports where every
- * letter, image and thin line ends up, together with the state it is drawn in
- * and the exact operator that draws it. The text editor uses this to know what
- * to change; the instructions themselves stay untouched.
+ * Interprets a page, or something that lies above one and is drawn like it:
+ * follows the drawing instructions and reports where every letter, image and
+ * thin line ends up, together with the state it is drawn in and the exact
+ * operator that draws it. The text editor uses this to know what to change;
+ * the instructions themselves stay untouched.
  *
  * Coordinates are in the page's own space ("page space"): points, y up,
  * before the page's /Rotate is applied.
  */
 import { PDFArray, PDFDict, PDFHexString, PDFName, PDFRef, PDFStream, PDFString, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
-import { applyMatrix, multiplyMatrix, type Box, type Matrix } from '../engines/geometry';
+import type { Box } from '../engines/geometry';
+import { applyMatrix, multiplyMatrix, transformBox, type Matrix } from '../matrix';
 import type { CMapLoader } from './cmap';
 import { DEVICE_SPACES, colorSpace, toHex, type ColorSpace } from './color';
 import { ContentReader, DictToken, NameToken, OPERAND_COUNT, StringToken, type ContentOp, type Operand } from './lexer';
 import { loadPdfFont, type FontGlyph, type PdfFont } from './pdfFont';
 import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup, name, rawText, streamBytes } from './pdfObjects';
+
+/** Instructions that can be read and changed: those of a page, or of something above it. */
+export interface Sheet {
+  readonly bytes: Uint8Array;
+  readonly resources: PDFDict | undefined;
+  /** Where its own coordinates are on the page. */
+  readonly ctm: Matrix;
+  /** For what is above a page: the drawing that has the instructions, and its edges, in its own coordinates. */
+  readonly drawing?: { stream: PDFStream; box: Box };
+}
 
 /** A sequence of instructions: the page itself or a form ("reusable drawing") it uses. */
 export interface ContentUnit {
@@ -21,8 +33,11 @@ export interface ContentUnit {
   readonly id: string;
   readonly bytes: Uint8Array;
   readonly resources: PDFDict | undefined;
-  /** Forms only: the stream, and the instruction that draws it. */
+  /** Where its own coordinates are on the page. */
+  readonly ctm: Matrix;
+  /** All but pages: the stream. */
   readonly stream?: PDFStream;
+  /** Forms only: the instruction that draws it. */
   readonly parent?: { unit: ContentUnit; op: ContentOp; name: string };
 }
 
@@ -236,12 +251,27 @@ export interface Rule {
   siblings: number;
 }
 
+/** A line or an area of something above a page. */
+export interface DrawnPath {
+  unit: ContentUnit;
+  ops: ContentOp[];
+  /** Coordinates it is written in. */
+  ctm: Matrix;
+  /** Where it is on the page. */
+  box: Box;
+  isPainted: boolean;
+  /** What comes after it can be seen only inside. */
+  isClip: boolean;
+}
+
 export interface PageContent {
   page: ContentUnit;
   units: ContentUnit[];
   shows: TextShow[];
   images: ImageDraw[];
   rules: Rule[];
+  /** All of them for what is above a page, none for pages. */
+  paths: DrawnPath[];
   /** What the page leaves unfinished: how many `q` are open at its end, and whether a `BT` is. */
   openScopes: number;
   openText: boolean;
@@ -335,13 +365,21 @@ export function pageBytes(doc: PDFDocument, pageIndex: number): Uint8Array {
   return joined;
 }
 
-export async function readPageContent(doc: PDFDocument, pageIndex: number, fonts: FontStore): Promise<PageContent> {
-  const resources = pageResources(doc.getPage(pageIndex).node);
-  const page: ContentUnit = { id: '', bytes: pageBytes(doc, pageIndex), resources };
-  const interpreter = new Interpreter(page, fonts, new LayerStates(doc));
+export const pageSheet = (doc: PDFDocument, pageIndex: number): Sheet => ({
+  bytes: pageBytes(doc, pageIndex),
+  resources: pageResources(doc.getPage(pageIndex).node),
+  ctm: [1, 0, 0, 1, 0, 0],
+});
+
+export async function readSheet(doc: PDFDocument, sheet: Sheet, fonts: FontStore): Promise<PageContent> {
+  const { bytes, resources, ctm, drawing } = sheet;
+  const page: ContentUnit = { id: '', bytes, resources, ctm, ...(drawing && { stream: drawing.stream }) };
+  const interpreter = new Interpreter(page, sheet, fonts, new LayerStates(doc));
   await interpreter.run(page, interpreter.root, 0);
   return interpreter.finish();
 }
+
+export const readPageContent = (doc: PDFDocument, pageIndex: number, fonts: FontStore): Promise<PageContent> => readSheet(doc, pageSheet(doc, pageIndex), fonts);
 
 interface Subpath {
   box: Box;
@@ -357,6 +395,7 @@ class Interpreter {
   private readonly shows: TextShow[] = [];
   private readonly images: ImageDraw[] = [];
   private readonly rules: Rule[] = [];
+  private readonly paths: DrawnPath[] = [];
   private readonly covers: { box: Box; order: number }[] = [];
   private readonly strayRestores: ContentOp[] = [];
   private order = 0;
@@ -372,22 +411,25 @@ class Interpreter {
 
   constructor(
     private readonly page: ContentUnit,
+    private readonly sheet: Sheet,
     private readonly fonts: FontStore,
     private readonly layers: LayerStates,
   ) {
     this.units = [page];
     this.root = new State({ unit: page, parent: undefined, outer: undefined });
+    this.root.ctm = sheet.ctm;
+    if (sheet.drawing) this.root.clip = clipToBox(sheet.drawing.box, sheet.ctm, undefined);
   }
 
   finish(): PageContent {
     for (const item of [...this.shows, ...this.images]) {
       item.hidden ??= this.hiddenReason(item);
     }
-    const { page, units, images, rules, openScopes, openText, strayRestores, truncated } = this;
+    const { page, units, images, rules, paths, openScopes, openText, strayRestores, truncated } = this;
     const shows = this.shows.filter((show) => show.glyphs.length > 0);
     applyActualText(shows);
     const uses = truncated || this.isUseUnknown ? undefined : this.uses;
-    return { page, units, shows, images, rules, openScopes, openText, strayRestores, truncated, uses };
+    return { page, units, shows, images, rules, paths, openScopes, openText, strayRestores, truncated, uses };
   }
 
   private hiddenReason(item: TextShow | ImageDraw): HiddenReason | undefined {
@@ -517,6 +559,7 @@ class Interpreter {
         case 'S': case 's': case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': case 'n': {
           this.order++;
           if (op.op !== 'n') this.paintPath(unit, state, op, path);
+          if (this.sheet.drawing) for (const { ops, box } of path) this.paths.push({ unit, ops, ctm: state.ctm, box, isPainted: op.op !== 'n', isClip: clip !== undefined });
           if (clip && path.length > 0) state.clip = clipTo(unit, state, path, clip);
           clip = undefined;
           path = [];
@@ -795,10 +838,12 @@ class Interpreter {
     }
     const bytes = streamBytes(stream);
     if (!bytes) return;
+    const matrix = getNumbers(dict, 'Matrix', 6) as Matrix | undefined;
     const form: ContentUnit = {
       id: `${unit.id}${unit.id ? '/' : ''}${op.start}`,
       bytes,
       resources: getDict(dict, 'Resources') ?? unit.resources,
+      ctm: matrix ? multiplyMatrix(matrix, state.ctm) : state.ctm,
       stream,
       parent: { unit, op, name: objectName },
     };
@@ -809,14 +854,9 @@ class Interpreter {
       const { fillAlpha: alpha, blend, mask, group: outer } = state;
       Object.assign(inner, { fillAlpha: alpha, strokeAlpha: alpha, blend: undefined, mask: undefined, group: { alpha, blend, mask, outer } });
     }
-    const matrix = getNumbers(dict, 'Matrix', 6) as Matrix | undefined;
-    if (matrix) inner.ctm = multiplyMatrix(matrix, inner.ctm);
+    inner.ctm = form.ctm;
     const bbox = getNumbers(dict, 'BBox', 4) as Box | undefined;
-    if (bbox) {
-      const own = transformBox(bbox, inner.ctm);
-      const [x0, y0, x1, y1] = bbox;
-      inner.clip = { box: intersect(state.clip?.box, own), own, isBox: isUpright(inner.ctm), ctm: inner.ctm, ops: () => `${x0} ${y0} ${x1 - x0} ${y1 - y0} re W n`, outer: state.clip };
-    }
+    if (bbox) inner.clip = clipToBox(bbox, inner.ctm, state.clip);
     await this.run(form, inner, depth + 1);
   }
 
@@ -855,6 +895,12 @@ function clipTo(unit: ContentUnit, state: State, path: readonly Subpath[], opera
   return { box: intersect(outer?.box, own), own, isBox: isBoxPath(path, own, ctm), ctm, ops, outer };
 }
 
+function clipToBox(box: Box, ctm: Matrix, outer: ClipArea | undefined): ClipArea {
+  const own = transformBox(box, ctm);
+  const [x0, y0, x1, y1] = box;
+  return { box: intersect(outer?.box, own), own, isBox: isUpright(ctm), ctm, ops: () => `${x0} ${y0} ${x1 - x0} ${y1 - y0} re W n`, outer };
+}
+
 /** Whether a path is one upright rectangle, however it is written. */
 function isBoxPath(path: readonly Subpath[], [x0, y0, x1, y1]: Box, ctm: Matrix): boolean {
   const [part, more] = path.filter(({ points }) => points > 1);
@@ -870,7 +916,7 @@ function isBoxPath(path: readonly Subpath[], [x0, y0, x1, y1]: Box, ctm: Matrix)
 }
 
 /** Whether a matrix keeps horizontal and vertical lines horizontal and vertical. */
-const isUpright = ([a, b, c, d]: Matrix): boolean => Math.abs(b) + Math.abs(c) < 0.01 || Math.abs(a) + Math.abs(d) < 0.01;
+export const isUpright = ([a, b, c, d]: Matrix): boolean => Math.abs(b) + Math.abs(c) < 0.01 || Math.abs(a) + Math.abs(d) < 0.01;
 
 /** Which optional layers a document shows when it is opened. */
 class LayerStates {
@@ -944,12 +990,6 @@ export function intersect(a: Box | undefined, b: Box): Box {
 
 export const contains = (outer: Box, inner: Box, tolerance = 0): boolean =>
   outer[0] <= inner[0] + tolerance && outer[1] <= inner[1] + tolerance && outer[2] >= inner[2] - tolerance && outer[3] >= inner[3] - tolerance;
-
-export function transformBox(box: Box, m: Matrix): Box {
-  const out: Box = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of [[box[0], box[1]], [box[2], box[1]], [box[0], box[3]], [box[2], box[3]]] as const) grow(out, applyMatrix(m, x, y));
-  return out;
-}
 
 export const boxOfMatrix = (m: Matrix): Box => transformBox([0, 0, 1, 1], m);
 

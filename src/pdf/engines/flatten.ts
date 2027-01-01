@@ -9,11 +9,11 @@ import { FLAG, FormReader, PageWidget, inherited, lineOf, textOf } from '../form
 import type { BundledFonts } from '../text/bundledFonts';
 import type { FontStore } from '../text/content';
 import { ContentReader, NameToken } from '../text/lexer';
-import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, name, streamBytes } from '../text/pdfObjects';
-import { applyMatrix, multiplyMatrix, type Matrix } from '../matrix';
+import { asName, asNumber, getArray, getDict, getName, getNumber, getStream, lookup, name, streamBytes } from '../text/pdfObjects';
+import { multiplyMatrix } from '../matrix';
 import { NOTICEABLE, coverage, overlap, type Shape } from './layers';
 import { markupDrawing, markupLook } from './markupLook';
-import { isOpenForSignature, overlaysOf, rectOf, type Overlay } from './overlays';
+import { fitDrawing, isOpenForSignature, overlaysOf, rectOf, type Overlay } from './overlays';
 import { pruneDocument } from './prune';
 
 /** Something that has to be seen above the fields and notes of a page. */
@@ -228,23 +228,16 @@ export class Flattener {
   }
 
   private draw(page: PDFPage, { annotation, turn }: Item, { drawing, object, rect = rectOf(annotation) }: Look): void {
-    const box = getNumbers(drawing?.dict, 'BBox', 4);
-    if (!drawing || !object || !box || !rect) return;
+    const fit = drawing && rect && fitDrawing(drawing.dict, rect);
+    if (!drawing || !object || !fit) return;
     const { context } = this.doc;
     const { dict } = drawing;
     // What every viewer knows about a drawing of a field has to be said for one on a page.
     dict.set(name('Subtype'), name('Form'));
     const fonts = lookup(getDict(this.doc.catalog, 'AcroForm'), 'DR');
     if (!dict.has(name('Resources')) && fonts) dict.set(name('Resources'), fonts);
-    const matrix = (getNumbers(dict, 'Matrix', 6) ?? [1, 0, 0, 1, 0, 0]) as Matrix;
-    const corners = [[box[0]!, box[1]!], [box[2]!, box[1]!], [box[0]!, box[3]!], [box[2]!, box[3]!]].map(([x, y]) => applyMatrix(matrix, x!, y!));
-    const [xs, ys] = [corners.map(([x]) => x), corners.map(([, y]) => y)];
-    const [left, bottom, width, height] = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
-    if (!width || !height) return;
-    const [sx, sy] = [(rect[2]! - rect[0]!) / width, (rect[3]! - rect[1]!) / height];
-    const place = multiplyMatrix([sx, 0, 0, sy, rect[0]! - left * sx, rect[1]! - bottom * sy], turn);
     const shown = page.node.newXObject('UL', object instanceof PDFRef ? object : context.register(drawing));
-    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...place), drawObject(shown), popGraphicsState());
+    page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...multiplyMatrix(fit, turn)), drawObject(shown), popGraphicsState());
   }
 
   /** A drawing without anything in it. (PDF.js draws highlights itself unless theirs says something about blending.) */

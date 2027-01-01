@@ -15,17 +15,18 @@ import type { DocumentForm } from '../forms/model';
 import { changeNotes, putStandIns } from '../notes/change';
 import { followContents } from '../notes/follow';
 import type { NoteInfo } from '../notes/model';
-import { NoteReader } from '../notes/read';
+import { NoteReader, type Note } from '../notes/read';
+import { changeTextBoxes, readTexts, type TextBox } from '../notes/textBoxes';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
 import { BundledFonts } from './bundledFonts';
 import type { CMapLoader } from './cmap';
-import { FontStore, readPageContent, type PageContent } from './content';
+import { FontStore, type PageContent } from './content';
 import { describeBlock, describeImages } from './describe';
 import { describeFace, describeFont } from './fontInfo';
 import { layoutText } from './layout';
 import type { FontInfo, PageChanges, PageText, PictureFile } from './model';
 import type { PdfFont } from './pdfFont';
-import { changePage, pageTypefaces } from './rewrite';
+import { changePage } from './rewrite';
 import { stringOperand } from './units';
 
 /** Files that come with the extension. */
@@ -103,12 +104,11 @@ export class EditSession {
   page(index: number): Promise<PageText> {
     return this.queue(async () => {
       const { box } = getPageGeometry(this.doc.getPage(index));
-      const content = await readPageContent(this.doc, index, this.fonts);
-      const typefaces = pageTypefaces(content);
+      const { content, boxes, typefaces } = await readTexts(this.doc, index, this.noteReader, this.fonts);
       const fields = await this.formReader.page(index);
       const newFonts: FontInfo[] = [];
       const formFonts = await Promise.all(fields.flatMap(({ look }) => (look.own ? [this.fonts.find(look.own, this.doc)] : [])));
-      for (const font of new Set([...fontsOf(content), ...formFonts.filter((font) => font !== undefined)])) {
+      for (const font of new Set([...[content, ...boxes.map((own) => own.content)].flatMap(fontsOf), ...formFonts.filter((font) => font !== undefined)])) {
         font.settle();
         if (this.described.has(font.key)) continue;
         this.described.add(font.key);
@@ -117,10 +117,10 @@ export class EditSession {
       newFonts.push(...(await this.describeFaces([...typefaces.flatMap((face) => fontChain(face, []).filter(bundledFace)), ...fields.map(({ look }) => look.font)])));
       return {
         box,
-        blocks: layoutText(content, box).map(describeBlock),
+        blocks: [...layoutText(content, box), ...boxes.map(({ block }) => block)].map(describeBlock),
         images: describeImages(content),
         fields,
-        notes: this.noteReader.page(index).map(({ info }) => info),
+        notes: infosOf(this.noteReader.page(index), boxes),
         fonts: typefaces.map(({ id }) => id),
         newFonts,
         isScan: isScan(content, box),
@@ -190,12 +190,14 @@ export class EditSession {
         // Fields without a name are known by their place among the links and notes, which other changes alter.
         await showAnswers(doc, index, changes.fields ?? {}, this.formReader, bundled);
         changeNotes(doc, index, this.noteReader, changes.notes ?? []);
-        const { moves } = await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
+        const texts = await readTexts(doc, index, this.noteReader, this.fonts);
+        await changeTextBoxes(doc, index, texts, changes.blocks ?? [], this.fonts, bundled);
+        const { moves } = await changePage(doc, index, changes, this.fonts, bundled, this.pictures, texts);
         const { copies } = followContents(doc, index, this.noteReader, moves, changes.notes);
         bundled.finish(doc);
         const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], { isPreview: true });
         const bytes = await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
-        return { bytes, notes: this.noteReader.page(index, copies).map(({ info }) => info) };
+        return { bytes, notes: infosOf(this.noteReader.page(index, copies), texts.boxes) };
       } finally {
         for (const key of node.keys()) if (!entries.has(key)) node.delete(key);
         for (const [key, value] of entries) node.set(key, value);
@@ -221,7 +223,16 @@ export async function embedPicture(doc: PDFDocument, { kind, bytes }: PictureFil
   return image.ref;
 }
 
-const fontsOf = (content: PageContent): Set<PdfFont> => new Set(content.shows.flatMap(({ state }) => state.font?.font ?? []));
+const fontsOf = (content: PageContent): PdfFont[] => [...new Set(content.shows.flatMap(({ state }) => state.font?.font ?? []))];
+
+/** What the editor is told about notes. Those with a text that can be changed know where it is. */
+function infosOf(notes: readonly Note[], boxes: readonly TextBox[]): NoteInfo[] {
+  const blocks = new Map(boxes.map(({ note, block }) => [note.info.id, block.id]));
+  return notes.map(({ info }) => {
+    const block = blocks.get(info.id);
+    return block === undefined ? info : { ...info, block };
+  });
+}
 
 /** Scanners put one picture on a page, and text recognition adds invisible letters to it. */
 function isScan(content: PageContent, box: PageText['box']): boolean {

@@ -45,8 +45,8 @@ export function reflow(block: BlockInfo, edit: BlockEdit, measure: Measure, page
 class Reflow {
   private readonly count: number;
   private readonly align: Align;
-  private readonly left: number;
-  private readonly right: number;
+  private left: number;
+  private right: number;
   /** Whether the text is still set in the column it was set in. */
   private readonly sameColumn: boolean;
   /** Whether lines are drawn the way they were: same alignment, same column. */
@@ -84,6 +84,22 @@ class Reflow {
     this.width = chars.map((_, i) => this.naturalWidth(i));
     this.advance = chars.map((_, i) => this.naturalAdvance(i));
     this.s = new Array<number>(this.count).fill(0);
+    if (block.box && block.open && this.sameColumn) this.hug();
+  }
+
+  /** A box that grows with its text is as wide as the longest line. It stays at the side where its lines were aligned. */
+  private hug(): void {
+    const { align, left, right } = this.block;
+    let [widest, start] = [0, 0];
+    for (let i = 0; i <= this.count; i++) {
+      if (i < this.count && this.edit.chars[i]!.text !== '\n') continue;
+      widest = Math.max(widest, this.extent(start, i).natural);
+      start = i + 1;
+    }
+    const width = Math.min(widest, this.right - this.left);
+    const share = align === 'center' ? 0.5 : align === 'right' ? 1 : 0;
+    this.left = left + share * (right - left - width);
+    this.right = this.left + width;
   }
 
   run(): Placement {
@@ -235,6 +251,11 @@ class Reflow {
     const { lines } = this.block;
     const first = lines[0]!.s0;
     const shift = this.edit.left === undefined ? 0 : this.edit.left - this.block.left;
+    if (this.block.box) {
+      const from = this.edit.chars[start]?.from;
+      const own = from === undefined ? undefined : lines[this.lineOf[from]!]!;
+      return (own && own.from === from ? own.s0 : this.lines.length ? this.block.left : first) + shift;
+    }
     const rest = lines.length > 1 ? median(lines.slice(1).map((line) => line.s0)) : this.hanging();
     if (this.lines.length === 0) return first + shift;
     if (isFirst) {
@@ -274,7 +295,8 @@ class Reflow {
     const index = this.lineOf[from]!;
     const line = this.block.lines[index]!;
     const length = chars[end - 1]!.text === '\n' ? end - start - 1 : end - start;
-    if (line.from !== from || line.to - line.from !== length) return undefined;
+    const ownEnd = this.block.chars[line.to - 1]!.text === '\n' ? line.to - 1 : line.to;
+    if (line.from !== from || ownEnd - line.from !== length) return undefined;
     for (let i = 0; i < length; i++) if (!this.kept[start + i] || chars[start + i]!.from !== from + i) return undefined;
     const isLast = end >= this.count || chars[end - 1]!.text === '\n';
     if (this.align === 'justify' && isLast !== (line.end === 'break')) return undefined;

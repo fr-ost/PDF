@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import { click, contract, locate, registration, reviewed } from './editorHelpers';
+import { click, contract, locate, registration, reviewed, withTextBox } from './editorHelpers';
 import { addFiles, expect, openTool, pdfFile, runPrimary, settled, test } from './fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from './fakeAi';
 import { makeImagePdf, makeProsePdf, makeTextPdf } from '../helpers/fixtures';
@@ -239,6 +239,16 @@ test.describe('accessibility', () => {
       await bar.getByRole('button', { name: 'Select this link' }).click();
       await bar.getByLabel('Opens').fill('not an address');
       await expectAccessible(app, `${theme}: editor with a wrong address`);
+      await goHome(app);
+
+      await openTool(app, 'edit');
+      await addFiles(app, [pdfFile('box.pdf', await withTextBox())]);
+      await expect(app.getByTestId('page-text').nth(1)).toBeAttached();
+      await click(app, { x: 440, y: 230 });
+      await expect(app.getByTestId('caret')).toBeVisible();
+      await bar.getByRole('button', { name: /^Whole comment/ }).click();
+      await expectAccessible(app, `${theme}: editor with a text box of another app`);
+      await app.keyboard.press('Escape');
       await goHome(app);
     });
   });

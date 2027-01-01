@@ -31,6 +31,14 @@ export async function extractText(bytes: Uint8Array, password?: string): Promise
   return out;
 }
 
+/** The text boxes above a page: their lines as they are drawn, without the empty ones, their place, and what the file says that someone typed. */
+export async function textBoxesIn(bytes: Uint8Array, pageNumber = 1): Promise<{ lines: string[]; rect: number[]; text: string }[]> {
+  const doc = await openWithPdfjs(bytes);
+  const annotations = await (await doc.getPage(pageNumber)).getAnnotations();
+  await doc.loadingTask.destroy();
+  return annotations.filter(({ subtype }) => subtype === 'FreeText').map(({ textContent, rect, contentsObj }) => ({ lines: (textContent ?? []).filter(Boolean), rect, text: contentsObj.str }));
+}
+
 /** Searches a page as the Redact tool does: the areas of each match, in points from the top left. */
 export async function findInPdf(bytes: Uint8Array, query: string, options: Partial<SearchOptions> = {}, pageNumber = 1): Promise<Area[][]> {
   const doc = await openWithPdfjs(bytes);
