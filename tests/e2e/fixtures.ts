@@ -106,7 +106,7 @@ export async function runPrimary(page: Page): Promise<void> {
   await button.click();
 }
 
-/** Files are not read until the returned function is called, so jobs and password checks started meanwhile wait. */
+/** Only the start of a file can be read until the returned function is called, so opening it, jobs and password checks wait. */
 export async function holdReads(page: Page): Promise<() => Promise<void>> {
   await page.evaluate(() => {
     const read = Blob.prototype.arrayBuffer;
@@ -119,7 +119,7 @@ export async function holdReads(page: Page): Promise<() => Promise<void>> {
       });
     });
     Blob.prototype.arrayBuffer = async function (this: Blob) {
-      await held;
+      if (this instanceof File) await held;
       return read.call(this);
     };
   });

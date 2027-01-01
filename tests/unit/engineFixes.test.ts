@@ -17,7 +17,7 @@ import { writeMetadata } from '../../src/pdf/engines/metadata';
 import { compressPdf } from '../../src/pdf/engines/compress';
 import { stripExifSegments, readJpegHeader } from '../../src/pdf/engines/imageFormats';
 import { parsePageRanges } from '../../src/pdf/pageRanges';
-import { findTextBoxes, pageTextContains, partitionTextItems, textItemGeometry, type TextItemLike } from '../../src/pdf/redaction';
+import { partitionTextItems, textItemGeometry, type TextItemLike } from '../../src/pdf/redaction';
 import { nodeImageCodec } from '../helpers/nodeCodec';
 import { makeJpeg, withExifOrientation } from '../helpers/fixtures';
 import { openWithPdfjs, pageInfo } from '../helpers/pdfjs';
@@ -292,7 +292,7 @@ describe('compression', () => {
   });
 });
 
-describe('page ranges and search', () => {
+describe('page ranges and vertical text', () => {
   it('treats spaces between numbers as separators', () => {
     const pages = (q: string) => {
       const r = parsePageRanges(q, 40);
@@ -301,18 +301,6 @@ describe('page ranges and search', () => {
     expect(pages('1 5')).toEqual([1, 5]);
     expect(pages('1-3 5')).toEqual([1, 2, 3, 5]);
     expect(pages('2 - 4, 7')).toEqual([2, 3, 4, 7]);
-  });
-
-  const identity = [1, 0, 0, -1, 0, 300];
-  const item = (str: string, x: number, y: number, extra: Partial<TextItemLike> = {}): TextItemLike => ({ str, transform: [10, 0, 0, 10, x, y], width: str.length * 5, height: 10, ...extra });
-
-  it('finds words split across text items and line breaks', () => {
-    const items = [item('Patient ', 20, 250), item('John', 60, 250), item(' ', 80, 250), item('Smith was seen.', 85, 250, { hasEOL: true }), item('Referred to John', 20, 230, { hasEOL: true }), item('Smith for review.', 20, 215)];
-    const boxes = findTextBoxes(items, 'John Smith', identity, { caseSensitive: false, wholeWord: true });
-    // Two occurrences: "John"+" "+"Smith…" (three items, one of them the space) and "…John"⏎"Smith…".
-    expect(boxes.length).toBe(5);
-    expect(pageTextContains(items, 'john smith', identity, { caseSensitive: false, wholeWord: false })).toBe(true);
-    expect(pageTextContains(items, 'Jane', identity, { caseSensitive: false, wholeWord: false })).toBe(false);
   });
 
   it('measures vertical text down the column', () => {
@@ -324,9 +312,6 @@ describe('page ranges and search', () => {
     const { keep, removed } = partitionTextItems([column], [{ x: 140, y: 80, w: 40, h: 100 }], viewport, 400);
     expect(removed).toBe(1);
     expect(keep).toEqual([]);
-    const [box] = findTextBoxes([column], 'EFG', viewport, { caseSensitive: true, wholeWord: false });
-    expect(box!.y).toBeLessThan(110);
-    expect(box!.y + box!.h).toBeGreaterThan(150);
   });
 });
 

@@ -42,7 +42,7 @@ export function pageRotation(page: PDFPage): Rotation {
 }
 
 /** A page's box, its own or an inherited one. The nearest one counts, and only if it has a size, as in viewers. */
-function readBox(dict: PDFDict, key: string): Box | undefined {
+export function readBox(dict: PDFDict, key: string): Box | undefined {
   let node: PDFDict | undefined = dict;
   const visited = new Set<PDFDict>();
   while (node && !visited.has(node)) {
@@ -78,6 +78,12 @@ export function getPageGeometry(page: PDFPage): PageGeometry {
   const h = box[3] - box[1];
   const swap = rotation === 90 || rotation === 270;
   return { box, rotation, width: swap ? h : w, height: swap ? w : h };
+}
+
+/** Large sheets are measured in larger units: how many points one unit of the page is. */
+export function userUnit(page: PDFPage): number {
+  const unit = page.node.lookup(PDFName.of('UserUnit'));
+  return unit instanceof PDFNumber && unit.asNumber() > 0 ? unit.asNumber() : 1;
 }
 
 /** Matrix mapping y-up display space to the page's user space. */

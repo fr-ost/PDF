@@ -13,7 +13,7 @@ import { runInWorker } from '../../pdf/workers/client';
 import type { CompressReport } from '../../pdf/engines/compress';
 import type { CompressionLevel } from '../../pdf/compressionPresets';
 import { getDocumentProxy } from '../../pdf/renderers/documents';
-import { canvasToBlob, releaseCanvas, renderPageToCanvas } from '../../pdf/renderers/render';
+import { canvasToBlob, releaseCanvas, renderPageToCanvas, safeScale } from '../../pdf/renderers/render';
 import { PdfToolError } from '../../pdf/errors';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { useSettings } from '../../services/settings-service/settings';
@@ -32,6 +32,8 @@ interface CompressResult {
   originalSize: number;
   report?: CompressReport;
   rasterized: boolean;
+  /** Pages too large for the chosen resolution. */
+  clamped?: number;
 }
 
 export default function CompressTool({ tool, initialFiles }: ToolProps) {
@@ -57,12 +59,15 @@ export default function CompressTool({ tool, initialFiles }: ToolProps) {
       const doc = await getDocumentProxy(e.id);
       if (!doc) throw new PdfToolError('UNKNOWN', 'The document is no longer open. Please add it again.');
       const pages = [];
+      let clamped = 0;
       for (let i = 0; i < doc.numPages; i++) {
         if (signal.aborted) throw new PdfToolError('CANCELLED', 'Cancelled');
         progress((i / doc.numPages) * 0.85, `Rendering page ${i + 1} of ${doc.numPages}`);
         const page = await doc.getPage(i + 1);
         const vp = page.getViewport({ scale: 1 });
-        const { canvas } = await renderPageToCanvas(page, rasterDpi / 72, { signal });
+        const { scale, clamped: wasClamped } = safeScale(page, rasterDpi / 72);
+        if (wasClamped) clamped++;
+        const { canvas } = await renderPageToCanvas(page, scale, { signal });
         const blob = await canvasToBlob(canvas, 'image/jpeg', rasterQuality);
         releaseCanvas(canvas);
         page.cleanup();
@@ -71,7 +76,7 @@ export default function CompressTool({ tool, initialFiles }: ToolProps) {
       const bytes = await runInWorker('rasterToPdf', { pages }, { signal, onProgress: (v, l) => progress(0.85 + v * 0.15, l) });
       const outputs = [makeOutput(outputName(e.name, 'compressed'), bytes, 'pdf', { pageCount: pages.length })];
       recordHistory(tool, [e], outputs);
-      return { outputs, originalSize: e.size, rasterized: true };
+      return { outputs, originalSize: e.size, rasterized: true, clamped };
     });
 
   const result = task.result;
@@ -112,6 +117,7 @@ export default function CompressTool({ tool, initialFiles }: ToolProps) {
             ) : (
               <p className="mt-3 text-xs text-fg-subtle">Pages were converted to images; text is no longer selectable.</p>
             )}
+            {result.clamped ? <Alert tone="info" className="mt-3">{pluralize(result.clamped, 'page')} exceeded the browser’s maximum image size and {result.clamped === 1 ? 'was' : 'were'} converted at a lower resolution.</Alert> : null}
           </ResultPanel>
         ) : null
       }

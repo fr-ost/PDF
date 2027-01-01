@@ -31,7 +31,8 @@ export interface Placement {
 }
 
 const PX_TO_PT = 0.75; // 96 DPI screen pixels to points
-const MAX_PAGE_PT = 14400; // PDF implementation limit (200 inches)
+const MIN_PAGE_PT = 3; // PDF implementation limits
+const MAX_PAGE_PT = 14400; // 200 inches
 
 export function computePlacement(image: { width: number; height: number; orientation: number }, options: ImagesToPdfOptions): Placement {
   const swap = orientationSwapsAxes(image.orientation);
@@ -49,8 +50,8 @@ export function computePlacement(image: { width: number; height: number; orienta
     const shrink = Math.min(1, maxContent / w, maxContent / h);
     w *= shrink;
     h *= shrink;
-    pageWidth = w + 2 * margin;
-    pageHeight = h + 2 * margin;
+    pageWidth = Math.max(MIN_PAGE_PT, w + 2 * margin);
+    pageHeight = Math.max(MIN_PAGE_PT, h + 2 * margin);
   } else {
     const base =
       options.pageSize === 'custom'
@@ -64,7 +65,7 @@ export function computePlacement(image: { width: number; height: number; orienta
     pageWidth = w;
     pageHeight = h;
   }
-  if (pageWidth < 3 || pageHeight < 3 || pageWidth > MAX_PAGE_PT || pageHeight > MAX_PAGE_PT) {
+  if (pageWidth < MIN_PAGE_PT || pageHeight < MIN_PAGE_PT || pageWidth > MAX_PAGE_PT || pageHeight > MAX_PAGE_PT) {
     throw new PdfToolError('INVALID_INPUT', 'The page size must be between 3 and 14,400 points.');
   }
 

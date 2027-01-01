@@ -5,6 +5,7 @@
  */
 import { PDFDocument, PDFName, PDFObjectCopier, type PDFRef } from '@cantoo/pdf-lib';
 import { assembleNewFromDocs } from '../engines/assemble';
+import { embedImage } from '../engines/embedImage';
 import { getPageGeometry } from '../engines/geometry';
 import { loadPdf, type PdfSource } from '../engines/load';
 import { readDocumentForm } from '../engines/overlays';
@@ -195,7 +196,7 @@ export class EditSession {
 }
 
 export async function embedPicture(doc: PDFDocument, { kind, bytes }: PictureFile): Promise<PDFRef> {
-  const image = kind === 'png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  const image = await embedImage(doc, kind, bytes);
   await image.embed();
   return image.ref;
 }

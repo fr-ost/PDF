@@ -7,19 +7,18 @@
  * redacted areas have already been painted over (the image is produced by
  * the UI with PDF.js). The original page objects — text, fonts, vector
  * graphics, images and annotations — are removed from the file entirely by
- * the pruning pass.
+ * the pruning pass. Pages often share a list of these, so each one first gets
+ * a list of its own.
  *
  * Optionally an invisible text layer is rebuilt from the page's original text
  * for text that lies completely OUTSIDE every redaction box, so the rest of
  * the page remains searchable. Text touching a redaction box is never kept.
  *
- * "Remove hidden information" additionally strips metadata, XMP, document
- * JavaScript, attachments, bookmarks, the structure tree (which can contain
- * alternate text) and application data, since any of these can repeat the
- * redacted content.
+ * "Remove hidden information" additionally strips everything that is not
+ * visible on a page, since it can repeat the redacted content (see
+ * hiddenInformation).
  */
 import {
-  PDFArray,
   PDFName,
   PDFNumber,
   PDFRef,
@@ -34,15 +33,17 @@ import {
   popGraphicsState,
   pushGraphicsState,
   PDFDict,
-  type PDFDocument,
+  PDFPage,
   type PDFFont,
-  type PDFPage,
 } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { formatPageList } from '../pageRanges';
 import { toWinAnsi } from '../winAnsi';
 import type { ProgressFn } from './assemble';
-import { stripMetadata } from './compress';
+import { removeHiddenInformation } from './hiddenInformation';
 import { loadPdf, savePdf, type PdfSource } from './load';
+import { separateResources } from './pageResources';
+import { setPageOrder } from './pageTree';
 import { pruneDocument } from './prune';
 
 export interface RedactionTextItem {
@@ -69,24 +70,6 @@ export interface RedactedPageInput {
 
 export interface RedactOptions {
   removeHiddenInformation: boolean;
-}
-
-export function sanitizeDocument(doc: PDFDocument): void {
-  stripMetadata(doc);
-  const catalog = doc.catalog;
-  for (const key of ['OpenAction', 'AA', 'Outlines', 'StructTreeRoot', 'MarkInfo', 'PieceInfo', 'Perms', 'SpiderInfo', 'Threads', 'Collection']) {
-    catalog.delete(PDFName.of(key));
-  }
-  const pageMode = catalog.lookup(PDFName.of('PageMode'));
-  if (pageMode === PDFName.of('UseOutlines') || pageMode === PDFName.of('UseAttachments')) catalog.delete(PDFName.of('PageMode'));
-  const names = catalog.lookup(PDFName.of('Names'));
-  if (names instanceof PDFDict) {
-    names.delete(PDFName.of('JavaScript'));
-    names.delete(PDFName.of('EmbeddedFiles'));
-  }
-  for (const page of doc.getPages()) {
-    for (const key of ['AA', 'PieceInfo', 'Metadata', 'StructParents', 'Thumb']) page.node.delete(PDFName.of(key));
-  }
 }
 
 function drawInvisibleText(page: PDFPage, font: PDFFont, fontKey: PDFName, items: RedactionTextItem[]): void {
@@ -119,11 +102,15 @@ function drawInvisibleText(page: PDFPage, font: PDFFont, fontKey: PDFName, items
 export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], options: RedactOptions, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
   if (pages.length === 0) throw new PdfToolError('INVALID_INPUT', 'Mark at least one area to redact.');
   const { doc } = await loadPdf(source);
+  const unclear = separateResources(doc, new Set(pages.map(({ pageIndex }) => pageIndex)));
+  if (unclear.length > 0) {
+    const several = unclear.length > 1;
+    throw new PdfToolError('INVALID_INPUT', `Page${several ? 's' : ''} ${formatPageList(unclear)} may contain pictures of a redacted page, but ${several ? 'they' : 'it'} can’t be read completely. Mark an area on ${several ? 'each of these pages' : 'this page'} as well, so that nothing is left behind.`);
+  }
   const originalPages = doc.getPages().map((p) => p.ref);
   const pageCount = originalPages.length;
   const seen = new Set<number>();
-  const removedAnnots: PDFRef[] = [];
-  const remapPages: [PDFRef, PDFRef][] = [];
+  const replacedPages = new Map<PDFRef, PDFRef>();
   let font: PDFFont | undefined;
 
   const sorted = [...pages].sort((a, b) => a.pageIndex - b.pageIndex);
@@ -136,23 +123,12 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
     progress(i / sorted.length, `Flattening page ${input.pageIndex + 1}`);
 
     const image = input.image.kind === 'png' ? await doc.embedPng(input.image.bytes) : await doc.embedJpg(input.image.bytes);
-    // Everything attached to the original page goes with it (form widgets with
-    // their values, links, comments); the pruner is told explicitly because the
-    // page object is deleted right away.
-    const oldPage = doc.getPage(input.pageIndex);
-    const annots = oldPage.node.lookup(PDFName.of('Annots'));
-    if (annots instanceof PDFArray) {
-      for (let k = 0; k < annots.size(); k++) {
-        const a = annots.get(k);
-        if (a instanceof PDFRef) removedAnnots.push(a);
-      }
-    }
-    const newPage = doc.insertPage(input.pageIndex, [input.width, input.height]);
+    const newPage = PDFPage.create(doc);
+    newPage.setSize(input.width, input.height);
     // Don't inherit /Rotate or /CropBox from the page tree: the image already shows the page as displayed.
     newPage.node.set(PDFName.of('Rotate'), PDFNumber.of(0));
     newPage.node.set(PDFName.of('CropBox'), doc.context.obj([0, 0, input.width, input.height]));
-    remapPages.push([oldPage.ref, newPage.ref]);
-    doc.removePage(input.pageIndex + 1);
+    replacedPages.set(originalPages[input.pageIndex]!, newPage.ref);
     newPage.drawImage(image, { x: 0, y: 0, width: input.width, height: input.height });
     if (input.textItems.length > 0) {
       font ??= await doc.embedFont(StandardFonts.Helvetica);
@@ -161,14 +137,21 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
     }
   }
 
+  // The library would look for a page by the numbers in the page tree, which can be wrong.
+  setPageOrder(doc, originalPages.map((ref) => replacedPages.get(ref) ?? ref));
+
   // XFA form data repeats every field value (including fields on redacted pages).
   const acroForm = doc.catalog.lookup(PDFName.of('AcroForm'));
   if (acroForm instanceof PDFDict) acroForm.delete(PDFName.of('XFA'));
   doc.catalog.delete(PDFName.of('NeedsRendering'));
-  if (options.removeHiddenInformation) sanitizeDocument(doc);
-  // Links to a redacted page now lead to its flattened replacement; its old
-  // structure elements (alt text, actual text) are dropped.
-  pruneDocument(doc, { originalPages, removedAnnots, remapPages, replacedPagesAreGone: true });
+  // In pages saved from a website, these list every picture that came with them.
+  const names = doc.catalog.lookup(PDFName.of('Names'));
+  if (names instanceof PDFDict) for (const key of ['IDS', 'URLS']) names.delete(PDFName.of(key));
+  const removedAnnots = options.removeHiddenInformation ? removeHiddenInformation(doc) : [];
+  // Everything attached to a redacted page goes with it: form fields with their
+  // values, links and comments, and its structure elements (alt text, actual
+  // text). Links to it now lead to its flattened replacement.
+  pruneDocument(doc, { originalPages, removedAnnots, replacedPages });
   progress(0.95, 'Saving');
   return savePdf(doc, { stamp: !options.removeHiddenInformation });
 }

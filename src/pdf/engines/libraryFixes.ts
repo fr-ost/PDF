@@ -10,8 +10,16 @@
  * 3. Dictionaries with stray tokens ("/BaseFont /Arial,Unicode MS"): viewers
  *    skip the token, the parser gives up on the whole object.
  * 4. Cross-reference entries: appending one searched all earlier ones.
+ * 5. Pages that share lists: many writers keep one list of fonts and pictures
+ *    for all pages, and each page that something was added to got a copy of it.
+ *    Some also share the list of instructions, and what was added to one page
+ *    showed up in all of them.
+ * 6. JPEG files with padding between their parts were refused.
+ * 7. Pages with a list of the wrong kind, such as a number where the fonts
+ *    belong: viewers go on without it, the library refused to draw on them.
  */
-import { PDFCrossRefStream, PDFHexString, PDFName, PDFNull, PDFObjectParser, type PDFObject, type PDFRef, type PDFString } from '@cantoo/pdf-lib';
+import { JpegEmbedder, PDFArray, PDFCrossRefStream, PDFDict, PDFHexString, PDFName, PDFNull, PDFObjectParser, PDFPageLeaf, PDFRef, PDFStream, type PDFObject, type PDFString } from '@cantoo/pdf-lib';
+import { stripJpegPadding } from './imageFormats';
 
 interface Bytes {
   bytes: Uint8Array;
@@ -145,3 +153,36 @@ xref.appendEntry = function (this: typeof xref, entry) {
   if (!last || last.ref.objectNumber <= entry.ref.objectNumber) this.entries.push(entry);
   else appendEntry.call(this, entry);
 };
+
+interface Leaf {
+  normalized: boolean;
+  normalize(): void;
+}
+const [CONTENTS, ANNOTS, RESOURCES] = ['Contents', 'Annots', 'Resources'].map((key) => PDFName.of(key)) as [PDFName, PDFName, PDFName];
+const leaf = PDFPageLeaf.prototype as unknown as Leaf;
+const normalize = leaf.normalize;
+leaf.normalize = function (this: Leaf) {
+  if (this.normalized) return;
+  const page = this as unknown as PDFPageLeaf;
+  const contents = page.lookup(CONTENTS);
+  if (contents instanceof PDFArray) page.set(CONTENTS, contents.clone());
+  else if (!(contents instanceof PDFStream)) page.delete(CONTENTS);
+  const annots = page.lookup(ANNOTS);
+  if (annots instanceof PDFArray) page.set(ANNOTS, annots.clone());
+  else page.delete(ANNOTS);
+  if (!(page.context.lookup(page.getInheritableAttribute(RESOURCES)) instanceof PDFDict)) page.set(RESOURCES, page.context.obj({}));
+  const own = page.get(RESOURCES);
+  const resources = page.Resources()!;
+  for (const key of ['Font', 'XObject', 'ExtGState'].map((kind) => PDFName.of(kind))) if (!(resources.lookup(key) instanceof PDFDict)) resources.delete(key);
+  const entries = resources.entries();
+  normalize.call(this);
+  // Only names that are new to a list are added to it, so shared lists can stay where they are.
+  for (const [key, value] of entries) {
+    if (value instanceof PDFRef && page.context.lookup(value) === resources.get(key)) resources.set(key, value);
+  }
+  if (own) page.set(RESOURCES, own);
+  else page.delete(RESOURCES);
+};
+
+const readJpeg = JpegEmbedder.for;
+JpegEmbedder.for = (bytes) => readJpeg(stripJpegPadding(bytes));

@@ -140,6 +140,43 @@ describe('files that list the same page twice', () => {
   });
 });
 
+describe('redacting a page of a file whose page tree is not in order', () => {
+  /** Pages 2 and 3 are in a group of their own. */
+  const grouped = (root: string, group: string) => {
+    const inGroup = (contents: number) => page(contents).replace('/Parent 2 0 R', '/Parent 10 0 R');
+    return rawPdf({
+      1: '<< /Type /Catalog /Pages 2 0 R >>',
+      2: `<< /Type /Pages /Kids [3 0 R 10 0 R 12 0 R] ${root} >>`,
+      3: page(6),
+      4: inGroup(7),
+      5: inGroup(8),
+      6: text('One'),
+      7: text('Two'),
+      8: text('Three'),
+      9: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      10: `<< /Type /Pages /Kids [4 0 R 5 0 R] ${group} >>`,
+      11: '<< /Type /Pages /Kids [] /Count 0 >>',
+      12: page(13),
+      13: text('Four'),
+    });
+  };
+  const image = { kind: 'png' as const, bytes: new Uint8Array(createCanvas(300, 200).encodeSync('png')) };
+
+  it.each([
+    ['too few pages in a group', '/Count 4', '/Parent 2 0 R /Count 1'],
+    ['too many pages in a group', '/Count 4', '/Parent 2 0 R /Count 9'],
+    ['no numbers of pages', '', '/Parent 2 0 R'],
+    ['a group that names another one as its parent', '/Count 4', '/Parent 11 0 R /Count 2'],
+  ])('replaces that page and no other: %s', async (_, root, group) => {
+    const input = grouped(root, group);
+    for (const marked of [[0], [1], [2], [3], [1, 2], [0, 3]]) {
+      const pages = marked.map((pageIndex) => ({ pageIndex, image, width: 300, height: 200, textItems: [] }));
+      const out = await redactPdf(source(input), pages, { removeHiddenInformation: false });
+      expect(await extractText(out)).toEqual(['One', 'Two', 'Three', 'Four'].map((word, i) => (marked.includes(i) ? '' : word)));
+    }
+  });
+});
+
 describe('pages added from another file', () => {
   it('do not take over the rotation and crop box of the first file’s page tree', async () => {
     const base = rawPdf({

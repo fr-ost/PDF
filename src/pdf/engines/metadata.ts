@@ -3,6 +3,7 @@ import { PDFDict, PDFHexString, PDFName, PDFRawStream, PDFRef, PDFString, decode
 import { PdfToolError } from '../errors';
 import { stripMetadata } from './compress';
 import { loadPdf, savePdf, type PdfSource } from './load';
+import { decodeTextString, unescapeXml } from './textStrings';
 
 export interface PdfMetadata {
   title: string;
@@ -42,15 +43,11 @@ function safeDate(read: () => Date | undefined): string | null {
   }
 }
 
-/** The entry as written, whatever its length. The library knows neither UTF-8 text (PDF 2.0) nor language codes in it. */
+/** The entry as written, whatever its length. */
 function infoText(doc: PDFDocument, key: string): string | undefined {
   try {
     const value = getOrCreateInfo(doc).lookup(PDFName.of(key));
-    if (!(value instanceof PDFString || value instanceof PDFHexString)) return undefined;
-    const bytes = value.asBytes();
-    const text = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? new TextDecoder().decode(bytes) : value.decodeText();
-    // eslint-disable-next-line no-control-regex -- the escape character marks a language code
-    return text.replace(/\u001b[A-Za-z]{2,8}(?:-?[A-Za-z]{2})?\u001b/g, '');
+    return value instanceof PDFString || value instanceof PDFHexString ? decodeTextString(value.asBytes()) : undefined;
   } catch {
     return undefined;
   }
@@ -72,14 +69,7 @@ function xmpText(xmp: string, tag: string): string | undefined {
   const content = inner?.[1] ?? inner?.[2];
   if (content === undefined) return undefined;
   const items = [...content.matchAll(/<rdf:li\b(?:[^>]*\/>|[^>]*>([\s\S]*?)<\/rdf:li>)/g)].map((m) => m[1] ?? '');
-  const named: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
-  const unescape = (t: string): string =>
-    t.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(lt|gt|quot|apos|amp));/gi, (whole, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
-      if (name) return named[name.toLowerCase()]!;
-      const code = hex ? Number.parseInt(hex, 16) : Number(decimal);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    });
-  return unescape((tag === 'dc:creator' ? items.join(', ') : items[0]) ?? content).trim();
+  return unescapeXml((tag === 'dc:creator' ? items.join(', ') : items[0]) ?? content).trim();
 }
 
 /** Full values (not shortened for display). */

@@ -2,9 +2,9 @@
  * Images → PDF.
  *
  * JPEG and PNG files are embedded directly (JPEG data is not re-encoded, so
- * there is no generational quality loss). Other formats are converted to PNG
- * or JPEG by the caller before reaching this engine. EXIF orientation is
- * applied losslessly through the placement matrix.
+ * there is no generational quality loss) and keep their colour profiles. Other
+ * formats are converted to PNG or JPEG by the caller before reaching this
+ * engine. EXIF orientation is applied losslessly through the placement matrix.
  */
 import {
   PDFDocument,
@@ -15,6 +15,7 @@ import {
   type PDFImage,
 } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { embedImage } from './embedImage';
 import { savePdf } from './load';
 import type { ProgressFn } from './assemble';
 
@@ -31,16 +32,27 @@ export interface EmbeddableImage {
 import { computePlacement, orientationMatrix, type ImagesToPdfOptions } from '../imageLayout';
 export { computePlacement, orientationMatrix, type ImagesToPdfOptions, type Placement } from '../imageLayout';
 
-export async function imagesToPdf(images: EmbeddableImage[], options: ImagesToPdfOptions, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
+/** `reencode` converts images that the library cannot read. */
+export async function imagesToPdf(
+  images: EmbeddableImage[],
+  options: ImagesToPdfOptions,
+  progress: ProgressFn = () => undefined,
+  reencode?: (image: EmbeddableImage) => Promise<EmbeddableImage>,
+): Promise<Uint8Array> {
   if (images.length === 0) throw new PdfToolError('INVALID_INPUT', 'Add at least one image.');
   const doc = await PDFDocument.create({ updateMetadata: false });
   for (let i = 0; i < images.length; i++) {
-    const img = images[i]!;
+    let img = images[i]!;
     progress(i / images.length, `Adding ${img.name}`);
     let embedded: PDFImage;
     try {
-      embedded = img.kind === 'jpeg' ? await doc.embedJpg(img.bytes) : await doc.embedPng(img.bytes);
+      embedded = await embedImage(doc, img.kind, img.bytes).catch(async (err: unknown) => {
+        if (!reencode) throw err;
+        img = await reencode(img);
+        return embedImage(doc, img.kind, img.bytes);
+      });
     } catch (err) {
+      if (err instanceof PdfToolError) throw err;
       throw new PdfToolError('INVALID_INPUT', `This image could not be embedded (${err instanceof Error ? err.message : 'unknown error'}).`, img.name);
     }
     const placement = computePlacement({ width: embedded.width, height: embedded.height, orientation: img.orientation }, options);

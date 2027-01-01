@@ -7,8 +7,10 @@
  *     target DPI. Each image is only replaced if the result is meaningfully
  *     smaller. Text, fonts and vector drawings are never rasterised.
  *     Images with masks-as-colour-keys, CMYK/Indexed/special colour spaces,
- *     non-8-bit depth, decode arrays, JPEG 2000, JBIG2 or CCITT are left as-is.
- *     Flat-colour graphics (few distinct colours) stay lossless.
+ *     gray colour profiles, non-8-bit depth, decode arrays, JPEG 2000, JBIG2
+ *     or CCITT are left as-is.
+ *     Flat-colour graphics (few distinct colours or, in gray, sharp edges)
+ *     stay lossless.
  *  2. Removes duplicate identical streams (common in merged documents).
  *  3. Drops unreachable objects, page thumbnails and private app data
  *     (/PieceInfo, which can contain an entire copy of the source artwork).
@@ -32,7 +34,10 @@ import {
   type PDFObject,
 } from '@cantoo/pdf-lib';
 import { zlibSync } from 'fflate';
-import { getPageGeometry } from './geometry';
+import { pageBytes, pageResources } from '../text/content';
+import { getDict, getNumbers, name, streamBytes } from '../text/pdfObjects';
+import { drawnObjects, type DrawnObject } from './contentScan';
+import { multiplyMatrix, readBox, userUnit, type Matrix } from './geometry';
 import { readJpegHeader, stripExifSegments } from './imageFormats';
 import { loadPdf, savePdf, type PdfSource } from './load';
 import { pruneDocument } from './prune';
@@ -81,12 +86,11 @@ const N = {
   Decode: PDFName.of('Decode'),
   Mask: PDFName.of('Mask'),
   SMask: PDFName.of('SMask'),
+  Matte: PDFName.of('Matte'),
   DeviceRGB: PDFName.of('DeviceRGB'),
   DeviceGray: PDFName.of('DeviceGray'),
   ICCBased: PDFName.of('ICCBased'),
   N: PDFName.of('N'),
-  Resources: PDFName.of('Resources'),
-  XObject: PDFName.of('XObject'),
   Type: PDFName.of('Type'),
   Metadata: PDFName.of('Metadata'),
   Thumb: PDFName.of('Thumb'),
@@ -103,36 +107,58 @@ function num(obj: PDFObject | undefined): number | undefined {
   return obj instanceof PDFNumber ? obj.asNumber() : undefined;
 }
 
-/** For each image, the largest page dimension (pt) of any page that uses it. */
-function computeImageLimits(doc: PDFDocument): { limits: Map<string, number>; fallback: number } {
-  const limits = new Map<string, number>();
-  let fallback = 0;
-  const ctx = doc.context;
-  for (const page of doc.getPages()) {
-    const g = getPageGeometry(page);
-    const dim = Math.max(g.width, g.height);
-    fallback = Math.max(fallback, dim);
-    const visited = new Set<string>();
-    const walk = (resources: PDFObject | undefined, depth: number) => {
-      const res = resources instanceof PDFRef ? ctx.lookup(resources) : resources;
-      if (!(res instanceof PDFDict) || depth > 12) return;
-      const xobjects = res.lookup(N.XObject);
-      if (!(xobjects instanceof PDFDict)) return;
-      for (const [, value] of xobjects.entries()) {
-        if (!(value instanceof PDFRef)) continue;
-        const key = keyOf(value);
-        if (visited.has(key)) continue;
-        visited.add(key);
-        const xobj = ctx.lookup(value);
-        if (!(xobj instanceof PDFStream)) continue;
-        const subtype = xobj.dict.get(N.Subtype);
-        if (subtype === N.Image) limits.set(key, Math.max(limits.get(key) ?? 0, dim));
-        else if (subtype === N.Form) walk(xobj.dict.get(N.Resources), depth + 1);
+/** How large a picture appears, in points. */
+interface ShownSize {
+  /** The longer side of the page it is on. */
+  page: number;
+  width: number;
+  height: number;
+}
+
+/** Forms can contain each other, so a small file can ask for an endless number of drawings. */
+const LIMITS = { depth: 12, drawsPerPage: 200_000 } as const;
+
+/** Looks through all pages for the largest size at which each picture appears. */
+function shownSizes(doc: PDFDocument): { sizes: Map<PDFRef, ShownSize>; largestPage: number } {
+  const sizes = new Map<PDFRef, ShownSize>();
+  const forms = new Map<PDFStream, DrawnObject[]>();
+  let largestPage = 0;
+  let draws = 0;
+  const visit = (objects: DrawnObject[], resources: PDFDict | undefined, outer: Matrix, page: number, depth: number): void => {
+    const xobjects = getDict(resources, 'XObject');
+    if (!xobjects || depth > LIMITS.depth) return;
+    for (const object of objects) {
+      if (++draws > LIMITS.drawsPerPage) return;
+      const ref = xobjects.get(name(object.name));
+      const stream = ref instanceof PDFRef ? doc.context.lookup(ref) : undefined;
+      if (!(ref instanceof PDFRef) || !(stream instanceof PDFStream)) continue;
+      const subtype = stream.dict.lookup(N.Subtype);
+      const [a, b, c, d, e, f] = multiplyMatrix(object.matrix, outer);
+      if (subtype === N.Image) {
+        const known = sizes.get(ref);
+        sizes.set(ref, {
+          page: Math.max(page, known?.page ?? 0),
+          width: Math.max(Math.hypot(a, b), known?.width ?? 0),
+          height: Math.max(Math.hypot(c, d), known?.height ?? 0),
+        });
+      } else if (subtype === N.Form) {
+        let inner = forms.get(stream);
+        if (!inner) forms.set(stream, (inner = drawnObjects(streamBytes(stream) ?? new Uint8Array())));
+        const matrix = (getNumbers(stream.dict, 'Matrix', 6) as Matrix | undefined) ?? [1, 0, 0, 1, 0, 0];
+        visit(inner, getDict(stream.dict, 'Resources') ?? resources, multiplyMatrix(matrix, [a, b, c, d, e, f]), page, depth + 1);
       }
-    };
-    walk(page.node.Resources(), 0);
-  }
-  return { limits, fallback: fallback || 842 };
+    }
+  };
+  doc.getPages().forEach((page, i) => {
+    // A crop box shows only a part of a scan, so the size of the whole sheet counts.
+    const [x0, y0, x1, y1] = readBox(page.node, 'MediaBox') ?? [0, 0, 612, 792];
+    const unit = userUnit(page);
+    const side = Math.max(x1 - x0, y1 - y0) * unit;
+    largestPage = Math.max(largestPage, side);
+    draws = 0;
+    visit(drawnObjects(pageBytes(doc, i)), pageResources(page.node), [unit, 0, 0, unit, 0, 0], side, 0);
+  });
+  return { sizes, largestPage: largestPage || 842 };
 }
 
 function collectMaskRefs(doc: PDFDocument): Set<string> {
@@ -161,7 +187,6 @@ function resolveColorSpace(doc: PDFDocument, value: PDFObject | undefined): Colo
     const profile = cs.lookup(1);
     const n = profile instanceof PDFStream ? num(profile.dict.lookup(N.N)) : undefined;
     if (n === 3) return { components: 3, keepColorSpace: true };
-    if (n === 1) return { components: 1, keepColorSpace: false };
   }
   return null;
 }
@@ -228,15 +253,27 @@ export function undoPredictor(data: Uint8Array, predictor: number, colors: numbe
 
 /** True for flat-colour artwork (charts, screenshots, logos) that JPEG would damage. */
 export function looksLikeGraphic(data: Uint8Array, components: 1 | 3, pixelCount: number): boolean {
+  if (components === 1) return hasSharpEdges(data, pixelCount);
   const step = Math.max(1, Math.floor(pixelCount / 60000));
   const colors = new Set<number>();
   for (let p = 0; p < pixelCount; p += step) {
-    const i = p * components;
-    const c = components === 3 ? (data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]! : data[i]!;
-    colors.add(c);
+    const i = p * 3;
+    colors.add((data[i]! << 16) | (data[i + 1]! << 8) | data[i + 2]!);
     if (colors.size > 256) return false;
   }
   return true;
+}
+
+/** Gray pictures never have many colours. In artwork the shade jumps, in photos and scans it mostly changes gradually. */
+function hasSharpEdges(shades: Uint8Array, pixelCount: number): boolean {
+  let changes = 0;
+  let jumps = 0;
+  for (let p = 1; p < pixelCount; p++) {
+    const difference = Math.abs(shades[p]! - shades[p - 1]!);
+    if (difference > 0) changes++;
+    if (difference >= 32) jumps++;
+  }
+  return jumps >= changes * 0.4;
 }
 
 function fnv1a(bytes: Uint8Array): number {
@@ -358,7 +395,7 @@ export async function compressPdf(source: PdfSource, options: CompressOptions, c
   doc.catalog.delete(N.PieceInfo);
   if (options.removeMetadata) stripMetadata(doc);
 
-  const { limits, fallback } = computeImageLimits(doc);
+  const { sizes, largestPage } = shownSizes(doc);
   const maskRefs = collectMaskRefs(doc);
   const images = ctx.enumerateIndirectObjects().filter(([, o]) => o instanceof PDFRawStream && o.dict.get(N.Subtype) === N.Image) as [PDFRef, PDFRawStream][];
 
@@ -367,7 +404,8 @@ export async function compressPdf(source: PdfSource, options: CompressOptions, c
     const [ref, stream] = images[i]!;
     progress(0.05 + (i / Math.max(1, images.length)) * 0.75, `Optimising image ${i + 1} of ${images.length}`);
     try {
-      if (await recompressImage(doc, ref, stream, preset, limits.get(keyOf(ref)) ?? fallback, maskRefs, codec)) imagesRecompressed++;
+      const shown = sizes.get(ref) ?? { page: largestPage, width: 0, height: 0 };
+      if (await recompressImage(doc, ref, stream, preset, shown, maskRefs, codec)) imagesRecompressed++;
     } catch {
       // Any failure leaves the original image untouched.
     }
@@ -401,7 +439,7 @@ async function recompressImage(
   ref: PDFRef,
   stream: PDFRawStream,
   preset: CompressionPreset,
-  maxPageDimPt: number,
+  shown: ShownSize,
   maskRefs: Set<string>,
   codec: ImageCodec,
 ): Promise<boolean> {
@@ -421,9 +459,12 @@ async function recompressImage(
   if (filter !== N.DCTDecode && filter !== N.FlateDecode) return false;
   if (filter === N.DCTDecode && dict.has(N.DecodeParms)) return false;
 
-  const limitPx = Math.ceil((maxPageDimPt / 72) * preset.dpi);
-  const longest = Math.max(width, height);
-  const scale = longest > limitPx * 1.1 ? limitPx / longest : 1;
+  // Enough for a picture that fills the page, and for its own size where it is stretched or larger than the page.
+  const pixels = (points: number): number => (points / 72) * preset.dpi;
+  const needed = Math.max(pixels(shown.page) / Math.max(width, height), pixels(shown.width) / width, pixels(shown.height) / height);
+  // With /Matte, the picture and its soft mask must have the same size.
+  const isMatted = getDict(dict, 'SMask')?.has(N.Matte);
+  const scale = needed < 1 / 1.1 && !isMatted ? needed : 1;
   if (scale === 1 && filter === N.DCTDecode && !preset.recompressWithoutResize) return false;
 
   let input: CodecInput;

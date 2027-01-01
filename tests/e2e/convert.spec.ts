@@ -144,4 +144,17 @@ test.describe('convert tools', () => {
     await expect(app.getByTestId('result-panel')).toHaveCount(0);
     expectNoErrors(errors);
   });
+
+  test('maximum compression also works for pages larger than the biggest image of the browser', async ({ app, errors }) => {
+    const doc = await PDFDocument.create();
+    doc.addPage([14173, 5669]).drawText('Banner', { x: 100, y: 100, size: 2000 }); // 5 × 2 m
+    await openTool(app, 'compress');
+    await addFiles(app, [pdfFile('banner.pdf', await doc.save())]);
+    await app.getByRole('switch', { name: 'Maximum compression' }).click();
+    await app.getByLabel('Resolution').selectOption('200');
+    await runPrimary(app);
+    await expect(app.getByText('1 page exceeded the browser’s maximum image size and was converted at a lower resolution.')).toBeVisible({ timeout: 60_000 });
+    expect(await pageInfo((await downloadResult(app)).bytes)).toMatchObject([{ width: 14173, height: 5669 }]);
+    expectNoErrors(errors);
+  });
 });

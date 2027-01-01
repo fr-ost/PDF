@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { createCanvas } from '@napi-rs/canvas';
 import { redactPdf } from '../../src/pdf/engines/redact';
-import { findTextBoxes, partitionTextItems, type TextItemLike } from '../../src/pdf/redaction';
+import { pageTextItems } from '../../src/pdf/pageSearch';
+import { partitionTextItems } from '../../src/pdf/redaction';
 import { source } from '../helpers/fixtures';
-import { extractText, openWithPdfjs } from '../helpers/pdfjs';
+import { extractText, findInPdf, openWithPdfjs } from '../helpers/pdfjs';
 
 async function makeConfidentialPdf(rotate = 0): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -27,9 +28,8 @@ async function redactLikeTheApp(bytes: Uint8Array, query: string, pages: number[
   for (const pageIndex of pages) {
     const page = await pdf.getPage(pageIndex + 1);
     const viewport = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
-    const items = content.items.filter((i): i is TextItemLike & typeof i => 'str' in i) as unknown as TextItemLike[];
-    const boxes = findTextBoxes(items, query, viewport.transform, { caseSensitive: false, wholeWord: false });
+    const items = await pageTextItems(page);
+    const boxes = (await findInPdf(bytes, query, {}, pageIndex + 1)).flat();
     const scale = 2;
     const render = page.getViewport({ scale });
     const canvas = createCanvas(Math.ceil(render.width), Math.ceil(render.height));
@@ -111,13 +111,5 @@ describe('secure redaction', () => {
   it('rejects empty or invalid redaction lists', async () => {
     const input = await makeConfidentialPdf();
     await expect(redactPdf(source(input), [], { removeHiddenInformation: true })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-  });
-
-  it('finds whole words and respects case sensitivity', () => {
-    const item: TextItemLike = { str: 'Secret secretary SECRET', transform: [10, 0, 0, 10, 0, 100], width: 120, height: 10 };
-    const identity = [1, 0, 0, -1, 0, 200];
-    expect(findTextBoxes([item], 'secret', identity, { caseSensitive: false, wholeWord: true })).toHaveLength(2);
-    expect(findTextBoxes([item], 'secret', identity, { caseSensitive: true, wholeWord: false })).toHaveLength(1);
-    expect(findTextBoxes([item], 'secret', identity, { caseSensitive: false, wholeWord: false })).toHaveLength(3);
   });
 });

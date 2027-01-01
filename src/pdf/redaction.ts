@@ -5,13 +5,16 @@
  */
 import type { RedactionTextItem } from './engines/redact';
 
-export interface RedactionBox {
-  id: string;
-  page: number;
+export interface Area {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+export interface RedactionBox extends Area {
+  id: string;
+  page: number;
   /** Where the box came from, for display purposes. */
   source: 'manual' | 'search' | 'page';
 }
@@ -41,9 +44,10 @@ export interface TextGeometry {
   bbox: [number, number, number, number];
 }
 
-type M = [number, number, number, number, number, number];
+export type Matrix = [number, number, number, number, number, number];
 
-function multiply(m1: M, m2: number[]): M {
+/** The matrix that applies `m2` first and then `m1`. */
+export function multiply(m1: Matrix, m2: number[]): Matrix {
   return [
     m1[0] * m2[0]! + m1[2] * m2[1]!,
     m1[1] * m2[0]! + m1[3] * m2[1]!,
@@ -59,7 +63,7 @@ const DESCENT = 0.28;
 
 /** Geometry of a text item, optionally restricted to a fraction [from, to] of its run. */
 export function textItemGeometry(item: TextItemLike, viewportTransform: number[], from = 0, to = 1): TextGeometry {
-  const tx = multiply(viewportTransform as M, item.transform);
+  const tx = multiply(viewportTransform as Matrix, item.transform);
   const fontSize = Math.hypot(tx[2], tx[3]) || Math.abs(item.height) || 1;
   const angle = Math.atan2(tx[1], tx[0]);
   const scale = Math.hypot(viewportTransform[0]!, viewportTransform[1]!) || 1;
@@ -96,7 +100,7 @@ export function textItemGeometry(item: TextItemLike, viewportTransform: number[]
   return { x: ox, y: oy, angle, width, fontSize, bbox: bboxOf(corners) };
 }
 
-export function boxIntersects(bbox: [number, number, number, number], box: Pick<RedactionBox, 'x' | 'y' | 'w' | 'h'>, padding = 1): boolean {
+export function boxIntersects(bbox: [number, number, number, number], box: Area, padding = 1): boolean {
   return bbox[0] < box.x + box.w + padding && bbox[2] > box.x - padding && bbox[1] < box.y + box.h + padding && bbox[3] > box.y - padding;
 }
 
@@ -107,7 +111,7 @@ export function boxIntersects(bbox: [number, number, number, number], box: Pick<
  */
 export function partitionTextItems(
   items: TextItemLike[],
-  boxes: Pick<RedactionBox, 'x' | 'y' | 'w' | 'h'>[],
+  boxes: Area[],
   viewportTransform: number[],
   pageHeight: number,
 ): { keep: RedactionTextItem[]; removed: number } {
@@ -125,104 +129,4 @@ export function partitionTextItems(
     keep.push({ text: item.str, x: g.x, y: pageHeight - g.y, width: g.width, height: g.fontSize, angle: -g.angle });
   }
   return { keep, removed };
-}
-
-export interface SearchOptions {
-  caseSensitive: boolean;
-  wholeWord: boolean;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-interface JoinedText {
-  text: string;
-  /** For each character of `text`: the item it comes from (-1 for inserted separators) and its index there. */
-  item: number[];
-  char: number[];
-}
-
-/**
- * Joins a page's text items into one string, so words split across items
- * (bold first name, line breaks, kerning) can be found. A space or line break
- * is inserted where the layout shows one but the text has none.
- */
-function joinItems(items: TextItemLike[], viewportTransform: number[]): JoinedText {
-  const out: JoinedText = { text: '', item: [], char: [] };
-  const push = (ch: string, item: number, char: number) => {
-    out.text += ch;
-    out.item.push(item);
-    out.char.push(char);
-  };
-  let prev: { g: TextGeometry; eol: boolean } | null = null;
-  const endsWithSpace = () => /\s/.test(out.text.charAt(out.text.length - 1));
-  items.forEach((it, index) => {
-    if (!it.str) {
-      if (it.hasEOL && out.text && !endsWithSpace()) push('\n', -1, -1);
-      return;
-    }
-    const g = textItemGeometry(it, viewportTransform);
-    if (prev && out.text && !endsWithSpace() && !/^\s/.test(it.str)) {
-      if (prev.eol) push('\n', -1, -1);
-      else {
-        const endX = prev.g.vertical ? prev.g.x : prev.g.x + Math.cos(prev.g.angle) * prev.g.width;
-        const endY = prev.g.vertical ? prev.g.y + prev.g.width : prev.g.y + Math.sin(prev.g.angle) * prev.g.width;
-        const gap = Math.hypot(g.x - endX, g.y - endY);
-        const sameLine = Math.abs(prev.g.vertical ? g.x - prev.g.x : g.y - prev.g.y) < 0.5 * g.fontSize;
-        if (!sameLine) push('\n', -1, -1);
-        else if (gap > 0.2 * g.fontSize) push(' ', -1, -1);
-      }
-    }
-    for (let c = 0; c < it.str.length; c++) push(it.str[c]!, index, c);
-    prev = { g, eol: !!it.hasEOL };
-  });
-  return out;
-}
-
-function queryPattern(query: string, options: SearchOptions): RegExp | null {
-  const words = query.trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return null;
-  // Whitespace in the query matches any (or no) whitespace between items.
-  const body = words.map(escapeRegExp).join('\\s*');
-  return new RegExp(options.wholeWord ? `(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])` : body, options.caseSensitive ? 'gu' : 'giu');
-}
-
-/** Finds occurrences of a query in a page's text (also across items) and returns covering boxes. */
-export function findTextBoxes(items: TextItemLike[], query: string, viewportTransform: number[], options: SearchOptions): { x: number; y: number; w: number; h: number }[] {
-  const pattern = queryPattern(query, options);
-  if (!pattern) return [];
-  const joined = joinItems(items, viewportTransform);
-  const boxes: { x: number; y: number; w: number; h: number }[] = [];
-  for (const match of joined.text.matchAll(pattern)) {
-    const start = match.index ?? 0;
-    // Character range covered in each item touched by the match.
-    const ranges = new Map<number, [number, number]>();
-    for (let k = start; k < start + match[0].length; k++) {
-      const item = joined.item[k]!;
-      if (item < 0) continue;
-      const c = joined.char[k]!;
-      const r = ranges.get(item);
-      if (r) r[1] = c + 1;
-      else ranges.set(item, [c, c + 1]);
-    }
-    for (const [index, [from, to]] of ranges) {
-      const item = items[index]!;
-      const len = item.str.length || 1;
-      const g = textItemGeometry(item, viewportTransform, from / len, to / len);
-      // Character widths vary, so pad generously along the baseline.
-      const padX = g.fontSize * 0.35;
-      const padY = g.fontSize * (g.vertical ? 0.35 : 0.08);
-      boxes.push({ x: g.bbox[0] - padX, y: g.bbox[1] - padY, w: g.bbox[2] - g.bbox[0] + 2 * padX, h: g.bbox[3] - g.bbox[1] + 2 * padY });
-    }
-  }
-  return boxes;
-}
-
-/** True if the page's text (joined across items, as for search) contains the term. */
-export function pageTextContains(items: TextItemLike[], term: string, viewportTransform: number[], options: SearchOptions): boolean {
-  const pattern = queryPattern(term, options);
-  if (!pattern) return false;
-  pattern.lastIndex = 0;
-  return pattern.test(joinItems(items, viewportTransform).text);
 }

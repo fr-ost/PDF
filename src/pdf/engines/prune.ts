@@ -10,11 +10,11 @@
  *  - page objects that are no longer part of the page tree (outline/link
  *    destinations, annotation /P entries, …), unless the page was replaced
  *    (redaction), in which case references move to the replacement;
- *  - annotations of removed pages (reachable e.g. through the structure tree,
- *    /IRT reply chains or form field /Kids);
- *  - structure tree content of removed pages: marked-content and object
- *    references on those pages, then elements left without content (alt
- *    text, actual text).
+ *  - annotations of removed and replaced pages (reachable e.g. through the
+ *    structure tree, /IRT reply chains or form field /Kids);
+ *  - structure tree content of these pages: marked-content and object
+ *    references on them, then elements left without content (alt text, actual
+ *    text).
  * Link annotations pointing to removed pages, bookmarks that lead only to
  * removed pages and form fields whose widgets lived only on removed pages are
  * dropped. Finally, every unreachable indirect object is deleted.
@@ -62,14 +62,12 @@ const N = {
 };
 
 export interface PruneOptions {
-  /** Page refs that existed before editing; their annotations are treated as removed. */
+  /** Page refs that existed before editing. Annotations of those that are not in the page tree any more go with them. */
   originalPages?: PDFRef[];
-  /** Annotations of pages that were removed or replaced (their page objects may already be gone). */
+  /** Annotations that were taken off a page. */
   removedAnnots?: PDFRef[];
-  /** Replaced pages (old → new): references to the old page are redirected to the new one. */
-  remapPages?: [PDFRef, PDFRef][];
-  /** Structure elements of replaced pages describe content that no longer exists: drop them. */
-  replacedPagesAreGone?: boolean;
+  /** The new pages that took the place of old ones, by the old one: what refers to the old page leads to the new one. */
+  replacedPages?: ReadonlyMap<PDFRef, PDFRef>;
 }
 
 export interface PruneReport {
@@ -156,16 +154,15 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
   const ctx = doc.context;
   const pages = doc.getPages();
   const kept = new Set(pages.map((p) => refKey(p.ref)));
-  const remap = new Map<string, PDFRef>();
-  for (const [from, to] of options.remapPages ?? []) remap.set(refKey(from), to);
+  const replaced = options.replacedPages ?? new Map<PDFRef, PDFRef>();
 
-  // Original pages that are gone (their objects may still exist, or may be deleted already).
+  // Original pages that are gone.
   const removedPages = new Set<string>();
   const removedAnnots = new Set<string>((options.removedAnnots ?? []).map(refKey));
   for (const ref of options.originalPages ?? []) {
     const key = refKey(ref);
-    if (kept.has(key) || remap.has(key)) continue;
-    removedPages.add(key);
+    if (kept.has(key)) continue;
+    if (!replaced.has(ref)) removedPages.add(key);
     for (const a of annotRefs(ctx.lookup(ref))) removedAnnots.add(refKey(a));
   }
   // Annotations listed on kept pages always stay, whatever their (possibly wrong) /P says.
@@ -175,34 +172,28 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
   const isRemovedPageRef = (value: PDFObject | undefined): boolean => {
     if (!(value instanceof PDFRef)) return false;
     const key = refKey(value);
-    if (kept.has(key) || remap.has(key)) return false;
+    if (kept.has(key) || replaced.has(value)) return false;
     return removedPages.has(key) || isPageDict(ctx.lookup(value));
   };
 
-  const isGonePage = (value: PDFObject | undefined): boolean =>
-    isRemovedPageRef(value) || (!!options.replacedPagesAreGone && value instanceof PDFRef && remap.has(refKey(value)));
+  const isGonePage = (value: PDFObject | undefined): boolean => isRemovedPageRef(value) || (value instanceof PDFRef && replaced.has(value));
   const isGoneAnnot = (ref: PDFRef): boolean => {
     const key = refKey(ref);
     if (keptAnnots.has(key)) return false;
     if (removedAnnots.has(key)) return true;
     const target = ctx.lookup(ref);
-    return isAnnotDict(target) && isRemovedPageRef(target.get(N.P));
+    return isAnnotDict(target) && isGonePage(target.get(N.P));
   };
   // 0. Structure tree: content of removed pages, then elements left empty.
   const removedStruct = pruneStructTree(doc, isGonePage, isGoneAnnot);
 
-  /** True for annotations of removed pages and structure elements of removed pages. */
+  /** True for annotations and structure elements of removed and replaced pages. */
   const isGone = (ref: PDFRef, target: PDFObject | undefined): boolean => {
     const key = refKey(ref);
     if (keptAnnots.has(key)) return false;
     if (removedAnnots.has(key) || removedStruct.has(key)) return true;
-    if (isAnnotDict(target) && isRemovedPageRef(target.get(N.P))) return true;
-    if (target instanceof PDFDict && target.has(N.S) && target.has(N.K)) {
-      const pg = target.get(N.Pg);
-      if (isRemovedPageRef(pg)) return true;
-      if (options.replacedPagesAreGone && pg instanceof PDFRef && remap.has(refKey(pg))) return true;
-    }
-    return false;
+    if (isAnnotDict(target) && isGonePage(target.get(N.P))) return true;
+    return target instanceof PDFDict && target.has(N.S) && target.has(N.K) && isGonePage(target.get(N.Pg));
   };
 
   // 1. Drop link annotations on kept pages whose target page was removed (buttons stay, without the jump).
@@ -231,7 +222,7 @@ export function pruneDocument(doc: PDFDocument, options: PruneOptions = {}): Pru
     if (value === undefined) return;
     if (value instanceof PDFRef) {
       let ref = value;
-      const mapped = remap.get(refKey(ref));
+      const mapped = replaced.get(ref);
       if (mapped) {
         set(mapped);
         ref = mapped;

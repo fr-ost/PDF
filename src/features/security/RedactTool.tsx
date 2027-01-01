@@ -5,11 +5,11 @@
  * 2. Each affected page is rendered with PDF.js and the boxes are burned into
  *    the image; the original page content is then removed from the file by
  *    the worker (see engines/redact.ts).
- * 3. The exported file is re-opened and its text is extracted to verify that
- *    nothing remains inside the redacted areas.
+ * 3. The exported file is opened again to check that no text is left inside the
+ *    marked areas, and to look for the marked words in the rest of the file.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { CheckCircle2, ChevronLeft, ChevronRight, FileX2, MousePointer2, Search, ShieldAlert, Square, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileX2, MousePointer2, Search, ShieldAlert, Square, Trash2, ZoomIn, ZoomOut } from 'lucide-react';
 import type { ToolProps } from '../registry';
 import { ToolShell } from '../../components/tool/ToolShell';
 import { PageCanvas, type PageInfo } from '../../components/tool/PageCanvas';
@@ -25,36 +25,30 @@ import { useHotkeys } from '../../hooks/useHotkeys';
 import { runInWorker } from '../../pdf/workers/client';
 import { PdfToolError } from '../../pdf/errors';
 import { getDocumentProxy } from '../../pdf/renderers/documents';
-import { destroyPdfDocument, openPdfDocument, type PDFDocumentProxy } from '../../pdf/renderers/pdfjs';
+import { OPS } from '../../pdf/renderers/pdfjs';
 import { canvasToBlob, releaseCanvas, renderPageToCanvas, safeScale } from '../../pdf/renderers/render';
-import { boxIntersects, findTextBoxes, pageTextContains, partitionTextItems, textItemGeometry, type RedactionBox, type TextItemLike } from '../../pdf/redaction';
+import { findOnPage, pageTextItems } from '../../pdf/pageSearch';
+import { formatPageList } from '../../pdf/pageRanges';
+import { partitionTextItems, type RedactionBox } from '../../pdf/redaction';
+import { textFinder } from '../../pdf/textSearch';
 import type { RedactedPageInput } from '../../pdf/engines/redact';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { outputName } from '../../utils/filenames';
-import { formatPageList } from '../../pdf/pageRanges';
 import { pluralize } from '../../utils/format';
 import { cn } from '../../utils/cn';
+import { checkRedaction } from './redactionCheck';
+import { RedactionReport, type MarkedWord, type RedactionCheck } from './RedactionReport';
 
-interface Verification {
-  leaks: number;
-  checkedPages: number;
-  termsOnOtherPages: { term: string; pages: number[] }[];
-}
-
-async function pageTextItems(doc: PDFDocumentProxy, index: number): Promise<{ items: TextItemLike[]; transform: number[]; width: number; height: number }> {
-  const page = await doc.getPage(index + 1);
-  const viewport = page.getViewport({ scale: 1 });
-  const content = await page.getTextContent();
-  const styles = content.styles as Record<string, { vertical?: boolean }>;
-  const items = content.items
-    .filter((i): i is typeof i & TextItemLike & { fontName: string } => 'str' in i && 'transform' in i)
-    .map((i) => ({ str: i.str, transform: i.transform, width: i.width, height: i.height, hasEOL: i.hasEOL, vertical: !!styles[i.fontName]?.vertical }));
-  return { items, transform: viewport.transform, width: viewport.width, height: viewport.height };
+/** A word that was searched for in several ways is checked in the way that finds the most. */
+function addWord(words: MarkedWord[], word: MarkedWord): MarkedWord[] {
+  const same = words.find(({ text }) => text === word.text);
+  const merged = { ...word, caseSensitive: word.caseSensitive && same?.caseSensitive !== false, wholeWord: word.wholeWord && same?.wholeWord !== false };
+  return [...words.filter((other) => other !== same), merged];
 }
 
 export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const files = useToolFiles(tool, initialFiles);
-  const task = useTask<{ outputs: OutputFile[]; verification: Verification }>();
+  const task = useTask<{ outputs: OutputFile[]; check: RedactionCheck }>();
   const [boxes, setBoxes] = useState<RedactionBox[]>([]);
   const [page, setPage] = useState(0);
   const [mode, setMode] = useState<'draw' | 'select'>('draw');
@@ -66,8 +60,8 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [found, setFound] = useState<{ query: string; boxes: Omit<RedactionBox, 'id' | 'source'>[] } | null>(null);
-  const [terms, setTerms] = useState<string[]>([]);
+  const [found, setFound] = useState<{ query: string; matches: number; boxes: Omit<RedactionBox, 'id' | 'source'>[]; unreadPages: number[] } | null>(null);
+  const [markedWords, setMarkedWords] = useState<MarkedWord[]>([]);
   const [fill, setFill] = useState<'#000000' | '#ffffff'>('#000000');
   const [dpi, setDpi] = useState(200);
   const [keepText, setKeepText] = useState(true);
@@ -86,7 +80,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
 
   useEffect(() => {
     setBoxes([]);
-    setTerms([]);
+    setMarkedWords([]);
     setFound(null);
     setPage(0);
   }, [entry?.id]);
@@ -164,17 +158,26 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   };
 
   const search = async () => {
-    const doc = entry ? await getDocumentProxy(entry.id) : undefined;
+    const doc = entry && (await getDocumentProxy(entry.id));
     if (!doc || !query.trim() || searching) return;
-    // The field is read-only while searching, so results always match the query shown.
+    // The search can't be changed while it runs, so results always match the query shown.
     setSearching(true);
     try {
+      const find = textFinder(query, { caseSensitive, wholeWord });
       const results: Omit<RedactionBox, 'id' | 'source'>[] = [];
+      const unreadPages: number[] = [];
+      let count = 0;
       for (let i = 0; i < doc.numPages; i++) {
-        const { items, transform } = await pageTextItems(doc, i);
-        for (const b of findTextBoxes(items, query, transform, { caseSensitive, wholeWord })) results.push({ page: i, ...b });
+        try {
+          const [matches = []] = await findOnPage(await doc.getPage(i + 1), OPS, [find]);
+          count += matches.length;
+          for (const area of matches.flat()) results.push({ page: i, ...area });
+        } catch {
+          if (!getDocumentProxy(entry.id)) return; // the file was removed
+          unreadPages.push(i);
+        }
       }
-      setFound({ query: query.trim(), boxes: results });
+      setFound({ query: query.trim(), matches: count, boxes: results, unreadPages });
     } finally {
       setSearching(false);
     }
@@ -183,7 +186,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
   const addFound = () => {
     if (!found) return;
     setBoxes((bs) => [...bs, ...found.boxes.map((b) => ({ ...b, id: crypto.randomUUID(), source: 'search' as const }))]);
-    setTerms((t) => [...new Set([...t, found.query])]);
+    setMarkedWords((words) => addWord(words, { text: found.query, caseSensitive, wholeWord }));
     if (found.boxes[0]) goToPage(found.boxes[0].page);
     setFound(null);
     setQuery('');
@@ -211,41 +214,16 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
         }
         const blob = await canvasToBlob(canvas, 'image/jpeg', 0.9);
         releaseCanvas(canvas);
-        const textItems = keepText ? partitionTextItems((await pageTextItems(doc, index)).items, pageBoxList, vp.transform, vp.height).keep : [];
+        const textItems = keepText ? partitionTextItems(await pageTextItems(pdfPage), pageBoxList, vp.transform, vp.height).keep : [];
         pdfPage.cleanup();
         inputs.push({ pageIndex: index, image: { kind: 'jpeg', bytes: new Uint8Array(await blob.arrayBuffer()) }, width: vp.width, height: vp.height, textItems });
       }
       const bytes = await runInWorker('redact', { source: await toSource(entry!), pages: inputs, options: { removeHiddenInformation: sanitize } }, { signal, onProgress: (v, l) => progress(0.7 + v * 0.2, l) });
 
-      // Verify the output independently by extracting its text again.
-      progress(0.92, 'Verifying redactions');
-      const out = await openPdfDocument(bytes.slice());
-      let leaks = 0;
-      const termsOnOtherPages: Verification['termsOnOtherPages'] = [];
-      try {
-        for (const index of redactedPages) {
-          const { items, transform } = await pageTextItems(out, index);
-          const pageBoxList = boxes.filter((b) => b.page === index);
-          for (const item of items) {
-            if (item.str.trim() && pageBoxList.some((b) => boxIntersects(textItemGeometry(item, transform).bbox, b, 0))) leaks++;
-          }
-        }
-        for (const term of terms) {
-          const pages: number[] = [];
-          for (let i = 0; i < out.numPages; i++) {
-            const { items, transform } = await pageTextItems(out, i);
-            // Same matching as the search (also across text items), so nothing slips through.
-            if (pageTextContains(items, term, transform, { caseSensitive, wholeWord: false })) pages.push(i);
-          }
-          if (pages.length) termsOnOtherPages.push({ term, pages });
-        }
-      } finally {
-        await destroyPdfDocument(out);
-      }
-      if (leaks > 0) throw new PdfToolError('UNKNOWN', 'Verification failed: some text could still be extracted from a redacted area. The file was not saved. Please report this issue.');
+      const check = await checkRedaction({ name: entry!.name, bytes }, boxes, markedWords, { signal, progress });
       const outputs = [makeOutput(outputName(entry!.name, 'redacted'), bytes, 'pdf', { pageCount })];
       recordHistory(tool, [entry!], outputs);
-      return { outputs, verification: { leaks, checkedPages: redactedPages.length, termsOnOtherPages } };
+      return { outputs, check };
     });
 
   return (
@@ -257,14 +235,7 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
       result={
         task.result ? (
           <ResultPanel outputs={task.result.outputs} title="Redaction complete" onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }}>
-            <Alert tone="success" icon={CheckCircle2} title="Verified">
-              Text extraction of the new file found no text inside the {pluralize(boxes.length, 'redacted area')} on {pluralize(task.result.verification.checkedPages, 'page')}.
-            </Alert>
-            {task.result.verification.termsOnOtherPages.map((t) => (
-              <Alert key={t.term} tone="warning" className="mt-2" title={`“${t.term}” can still be found`}>
-                It still appears as text on page{t.pages.length > 1 ? 's' : ''} {formatPageList(t.pages.map((p) => p))} outside the marked areas (for example where words are split across lines). Review those pages and redact them if needed.
-              </Alert>
-            ))}
+            <RedactionReport check={task.result.check} hiddenInformationRemoved={sanitize} />
           </ResultPanel>
         ) : null
       }
@@ -274,24 +245,25 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
             <Field label="Find text to redact" htmlFor="redact-q">
               <div className="flex gap-2">
                 <TextInput id="redact-q" value={query} placeholder="Name, number, email…" readOnly={searching} aria-busy={searching || undefined} onChange={(e) => { setQuery(e.target.value); setFound(null); }} />
-                <IconButton icon={Search} label="Search" variant="secondary" type="submit" disabled={!query.trim() || searching} />
+                <IconButton icon={Search} label="Search" variant="secondary" type="submit" disabled={!entry || !query.trim() || searching} />
               </div>
             </Field>
             <div className="flex gap-4">
-              <Checkbox label="Match case" checked={caseSensitive} onChange={setCaseSensitive} />
-              <Checkbox label="Whole words" checked={wholeWord} onChange={setWholeWord} />
+              <Checkbox label="Match case" checked={caseSensitive} disabled={searching} onChange={(on) => { setCaseSensitive(on); setFound(null); }} />
+              <Checkbox label="Whole words" checked={wholeWord} disabled={searching} onChange={(on) => { setWholeWord(on); setFound(null); }} />
             </div>
             {searching ? <p className="flex items-center gap-2 text-xs text-fg-muted"><Spinner size={12} /> Searching all pages…</p> : null}
             {found ? (
               found.boxes.length ? (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-2 px-3 py-2 text-sm" data-testid="search-results">
-                  <span>{pluralize(found.boxes.length, 'match', 'matches')} on {pluralize(new Set(found.boxes.map((b) => b.page)).size, 'page')}</span>
+                  <span>{pluralize(found.matches, 'match', 'matches')} on {pluralize(new Set(found.boxes.map((b) => b.page)).size, 'page')}</span>
                   <Button size="sm" variant="primary" onClick={addFound}>Mark all</Button>
                 </div>
               ) : (
                 <p className="text-xs text-fg-muted">No matches. Scanned pages contain images, not text — draw boxes instead.</p>
               )
             ) : null}
+            {found?.unreadPages.length ? <Alert tone="warning">The text of {found.unreadPages.length === 1 ? 'page' : 'pages'} {formatPageList(found.unreadPages)} could not be read and was not searched.</Alert> : null}
           </form>
           <Field label="Redaction colour">
             <Segmented label="Redaction colour" value={fill} onChange={setFill} options={[{ value: '#000000', label: 'Black' }, { value: '#ffffff', label: 'White' }]} />
@@ -304,12 +276,12 @@ export default function RedactTool({ tool, initialFiles }: ToolProps) {
             </Select>
           </Field>
           <Checkbox checked={keepText} onChange={setKeepText} label="Keep other text searchable" description="Rebuilds an invisible text layer only for text completely outside the boxes." />
-          <Checkbox checked={sanitize} onChange={setSanitize} label="Remove hidden information" description="Metadata, bookmarks, attachments, scripts and tags can repeat redacted content." />
+          <Checkbox checked={sanitize} onChange={setSanitize} label="Remove hidden information" description="Metadata, bookmarks, attachments, scripts, tags and digital signatures can repeat redacted content." />
           <Alert tone="info" icon={ShieldAlert} title="How this redaction works">
             Pages with redactions are flattened into images with the areas painted over, and their original text, images and annotations are deleted from the file. Other pages are untouched.
           </Alert>
           {boxes.length ? (
-            <Button variant="ghost" size="sm" icon={Trash2} className="w-full" onClick={() => { setBoxes([]); setTerms([]); }}>Clear all marks</Button>
+            <Button variant="ghost" size="sm" icon={Trash2} className="w-full" onClick={() => { setBoxes([]); setMarkedWords([]); }}>Clear all marks</Button>
           ) : null}
         </>
       }

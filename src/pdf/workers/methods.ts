@@ -6,6 +6,7 @@ import { assembleInPlace, assembleNew, splitDocument, type PagePlanItem, type Pr
 import { compressPdf, type CompressOptions } from '../engines/compress';
 import { exportEdits } from '../engines/editorExport';
 import type { DocumentEdits } from '../engines/annotations';
+import { findInFile, type SearchWord } from '../engines/fileSearch';
 import { imagesToPdf, rasterPagesToPdf, type EmbeddableImage, type ImagesToPdfOptions, type RasterPage } from '../engines/imagesToPdf';
 import type { PdfSource } from '../engines/load';
 import { readMetadata, writeMetadata, type EditableMetadata } from '../engines/metadata';
@@ -27,19 +28,9 @@ async function embedImagesToPdf(images: RawImageInput[], options: ImagesToPdfOpt
     report((i / images.length) * 0.4, `Preparing ${images[i]!.name}`);
     prepared.push(await prepareImage(images[i]!));
   }
-  try {
-    return await imagesToPdf(prepared, options, (v, l) => report(0.4 + v * 0.6, l));
-  } catch (err) {
-    // Some unusual JPEG/PNG variants cannot be embedded directly; fall back to
-    // decoding and re-encoding them with the browser.
-    if (!(err instanceof PdfToolError) || err.code !== 'INVALID_INPUT' || !err.fileName) throw err;
-    const fixed: EmbeddableImage[] = [];
-    for (const img of prepared) {
-      if (img.name === err.fileName) fixed.push(await reencodeImage({ name: img.name, bytes: img.bytes }, img.kind === 'png' ? 'image/png' : 'image/jpeg'));
-      else fixed.push(img);
-    }
-    return imagesToPdf(fixed, options, (v, l) => report(0.4 + v * 0.6, l));
-  }
+  // Some unusual JPEG/PNG variants cannot be embedded directly; fall back to
+  // decoding and re-encoding them with the browser.
+  return imagesToPdf(prepared, options, (v, l) => report(0.4 + v * 0.6, l), (img) => reencodeImage(img, `image/${img.kind}`));
 }
 
 /** The document that is open in the editor. The editor has a worker of its own, so there is only one. */
@@ -76,6 +67,7 @@ export const workerMethods = {
   readMetadata: (a: { source: PdfSource }) => readMetadata(a.source),
   writeMetadata: (a: { source: PdfSource; values: EditableMetadata | null }) => writeMetadata(a.source, a.values),
   redact: (a: { source: PdfSource; pages: RedactedPageInput[]; options: RedactOptions }, r: ProgressFn) => redactPdf(a.source, a.pages, a.options, r),
+  findInFile: (a: { source: PdfSource; words: SearchWord[] }) => findInFile(a.source, a.words),
   zip: (a: { entries: ZipEntry[] }) => Promise.resolve(createZip(a.entries)),
 };
 

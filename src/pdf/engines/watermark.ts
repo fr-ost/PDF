@@ -1,11 +1,12 @@
 /** Text and image watermarks, positioned in display space. */
-import { degrees, type PDFImage, type PDFPage } from '@cantoo/pdf-lib';
+import { degrees, drawImage, setGraphicsState, type PDFImage } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { FONT_ASCENT, toWinAnsi, type FontFamily } from '../winAnsi';
 import type { ProgressFn } from './assemble';
-import { FontCache, clamp, parseHexColor, sendNewContentToBack, withDisplaySpace } from './drawing';
+import { FontCache, clamp, drawOnPage, parseHexColor, sendNewContentToBack } from './drawing';
+import { embedImage } from './embedImage';
 import { loadPdf, savePdf, type PdfSource } from './load';
-import { anchorCenters, originForCenter, type Anchor, type Size } from '../placement';
+import { anchorCenters, originForCenter, type Anchor } from '../placement';
 export { anchorCenters, originForCenter, rotatedHalfExtents, type Anchor } from '../placement';
 
 export interface WatermarkOptions {
@@ -32,10 +33,9 @@ export interface WatermarkOptions {
 
 export async function addWatermark(source: PdfSource, options: WatermarkOptions, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
   const { doc } = await loadPdf(source);
-  const pages = doc.getPages();
-  const targets = [...new Set(options.pages)].filter((i) => i >= 0 && i < pages.length);
+  const targets = [...new Set(options.pages)].filter((i) => i >= 0 && i < doc.getPageCount());
   if (targets.length === 0) throw new PdfToolError('INVALID_INPUT', 'Select at least one page to watermark.');
-  const opacity = clamp(options.opacity, 0.02, 1);
+  const transparency = doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: clamp(options.opacity, 0.02, 1) }));
 
   const fonts = new FontCache(doc);
   let image: PDFImage | undefined;
@@ -44,32 +44,28 @@ export async function addWatermark(source: PdfSource, options: WatermarkOptions,
     if (!text) throw new PdfToolError('INVALID_INPUT', 'Enter the watermark text.');
   } else {
     if (!options.image) throw new PdfToolError('INVALID_INPUT', 'Choose an image for the watermark.');
-    image = options.image.kind === 'png' ? await doc.embedPng(options.image.bytes) : await doc.embedJpg(options.image.bytes);
+    image = await embedImage(doc, options.image.kind, options.image.bytes);
   }
   const font = await fonts.get(options.font, options.bold, options.italic);
   const color = parseHexColor(options.color);
   const size = clamp(options.fontSize, 4, 500);
+  const rotate = degrees(options.rotation);
 
   targets.forEach((index, n) => {
-    const page: PDFPage = pages[index]!;
-    withDisplaySpace(page, (g) => {
-      let item: Size;
-      if (image) {
-        const w = g.width * clamp(options.imageScale, 0.02, 1);
-        item = { w, h: (w * image.height) / image.width };
-      } else {
-        item = { w: font.widthOfTextAtSize(text, size), h: size * FONT_ASCENT[options.font] };
-      }
-      for (const [cx, cy] of anchorCenters(options.position, { w: g.width, h: g.height }, item, options.rotation, options.margin)) {
-        const [x, y] = originForCenter(cx, cy, item, options.rotation);
-        if (image) {
-          page.drawImage(image, { x, y, width: item.w, height: item.h, rotate: degrees(options.rotation), opacity });
-        } else {
-          page.drawText(text, { x, y, size, font, color, opacity, rotate: degrees(options.rotation) });
-        }
+    drawOnPage(doc, index, (page, sheet) => {
+      const w = image ? sheet.width * clamp(options.imageScale, 0.02, 1) : font.widthOfTextAtSize(text, size);
+      const h = image ? (w * image.height) / image.width : size * FONT_ASCENT[options.font];
+      // Named once per page: the library would add them to the page again for every tile.
+      page.pushOperators(setGraphicsState(page.node.newExtGState('GS', transparency)));
+      const imageName = image && page.node.newXObject('Image', image.ref);
+      if (!image) page.setFont(font);
+      for (const [cx, cy] of anchorCenters(options.position, { w: sheet.width, h: sheet.height }, { w, h }, options.rotation, options.margin)) {
+        const [x, y] = originForCenter(cx, cy, { w, h }, options.rotation);
+        if (imageName) page.pushOperators(...drawImage(imageName, { x, y, width: w, height: h, rotate, xSkew: degrees(0), ySkew: degrees(0) }));
+        else page.drawText(text, { x, y, size, color, rotate });
       }
     });
-    if (options.layer === 'under') sendNewContentToBack(page);
+    if (options.layer === 'under') sendNewContentToBack(doc.getPage(index));
     progress((n + 1) / targets.length, `Page ${n + 1} of ${targets.length}`);
   });
   return savePdf(doc);
