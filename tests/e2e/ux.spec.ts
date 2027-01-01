@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { addFiles, expect, expectNoErrors, holdReads, openTool, pdfFile, runPrimary, settled, test, waitForPages } from './fixtures';
+import { addFiles, downloadResult, expect, expectNoErrors, holdReads, openTool, pdfFile, runPrimary, settled, test, waitForPages } from './fixtures';
 import { makeTextPdf } from '../helpers/fixtures';
 import { protectPdf } from '../../src/pdf/engines/security';
 
@@ -95,6 +95,41 @@ test.describe('interaction details', () => {
     await expect(start).toHaveValue('');
     await start.pressSequentially('5');
     await expect(start).toHaveValue('5');
+    expectNoErrors(errors);
+  });
+
+  test('a tool for one file says which one is open and can open another one', async ({ app, errors }) => {
+    const open = app.getByTestId('open-file');
+    const choose = async (file: ReturnType<typeof pdfFile>): Promise<void> => {
+      const chooser = app.waitForEvent('filechooser');
+      await open.getByRole('button', { name: 'Open another PDF' }).click();
+      await (await chooser).setFiles([file]);
+    };
+    await openTool(app, 'rotate');
+    await expect(open).toHaveCount(0);
+    await addFiles(app, [pdfFile('wrong.pdf', await makeTextPdf({ pages: 3 }))]);
+    await waitForPages(app, 3);
+    await expect(open).toContainText('wrong.pdf');
+    await app.getByRole('button', { name: 'Rotate Page 1 right' }).click();
+    await expect(app.getByRole('button', { name: 'Undo' })).toBeEnabled();
+
+    await choose(pdfFile('right.pdf', await makeTextPdf({ pages: 5 })));
+    await waitForPages(app, 5);
+    await expect(open).toContainText('right.pdf');
+    await expect(app.getByRole('button', { name: 'Undo' })).toBeDisabled();
+    // One that can't be opened here leaves everything as it is.
+    await choose({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Some notes') });
+    await expect(app.getByText('“notes.txt” was not added')).toBeVisible();
+    await expect(open).toContainText('right.pdf');
+    await waitForPages(app, 5);
+
+    await app.getByRole('button', { name: 'Rotate Page 2 right' }).click();
+    const release = await holdReads(app);
+    await runPrimary(app);
+    await expect(app.getByTestId('task-progress')).toBeVisible();
+    await expect(open.getByRole('button')).toBeDisabled();
+    await release();
+    expect((await downloadResult(app)).name).toBe('right-rotated.pdf');
     expectNoErrors(errors);
   });
 

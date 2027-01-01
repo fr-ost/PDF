@@ -4,11 +4,12 @@
  */
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, X } from 'lucide-react';
+import { ChevronRight, FolderOpen, X } from 'lucide-react';
 import { CATEGORY_INFO, type ToolDefinition } from '../../features/registry';
 import { accentStyle } from '../../features/categories';
 import { prefersReducedMotion, routeHref, setLeaveGuard } from '../../app/router';
 import type { FileListApi } from '../../hooks/useFileList';
+import { ACCEPT_ATTR } from '../../services/file-service/files';
 import { useFocusOnStep } from '../../hooks/useFocus';
 import type { TaskStatus } from '../../hooks/useTask';
 import { Button } from '../ui/Button';
@@ -38,18 +39,43 @@ export interface PrimaryAction {
   tone?: 'primary' | 'danger';
 }
 
-export function ToolHeader({ tool }: { tool: ToolDefinition }) {
+/** What a tool for one file works on, and the way to another one. */
+function OpenFile({ name, disabled, onFile }: { name: string; disabled: boolean; onFile: (file: File) => void }) {
+  const chooser = useRef<HTMLInputElement>(null);
+  return (
+    <div className="mt-1 flex h-5 min-w-0 items-center gap-1 text-sm" data-testid="open-file">
+      <p className="truncate font-medium">{name}</p>
+      <Button size="sm" variant="ghost" icon={FolderOpen} className="shrink-0" onClick={() => chooser.current?.click()} disabled={disabled}>
+        Open another PDF
+      </Button>
+      <input
+        ref={chooser}
+        type="file"
+        accept={ACCEPT_ATTR.pdf}
+        className="hidden"
+        aria-label="Open another PDF"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) onFile(file);
+        }}
+      />
+    </div>
+  );
+}
+
+function ToolHeader({ tool, file }: { tool: ToolDefinition; file?: ReactNode }) {
   const Icon = tool.icon;
   return (
     <header className="enter flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between" style={accentStyle(tool.category)}>
-      <div className="flex items-start gap-4">
+      <div className="flex min-w-0 items-start gap-4">
         <div className="relative shrink-0">
           <div aria-hidden className="absolute inset-0 rounded-2xl bg-[linear-gradient(135deg,var(--c1),var(--c2))] opacity-45 blur-xl" />
           <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,var(--c1),var(--c2))] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.3)] ring-1 ring-white/15">
             <Icon size={22} aria-hidden />
           </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-xs font-medium text-fg-subtle">
             <a href={routeHref({ name: 'category', category: tool.category })} className="transition-colors hover:text-fg">
               {CATEGORY_INFO[tool.category].title}
@@ -58,10 +84,10 @@ export function ToolHeader({ tool }: { tool: ToolDefinition }) {
             <span aria-current="page">{tool.name}</span>
           </nav>
           <h1 className="display mt-0.5 text-[26px] leading-tight">{tool.name}</h1>
-          <p className="mt-1 text-sm text-fg-muted">{tool.description}</p>
+          {file ?? <p className="mt-1 text-sm text-fg-muted">{tool.description}</p>}
         </div>
       </div>
-      <p className="inline-flex items-center gap-2 self-start rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg-muted shadow-card sm:self-auto">
+      <p className="inline-flex shrink-0 items-center gap-2 self-start rounded-full border border-line bg-surface/80 px-3 py-1.5 text-xs font-medium text-fg-muted shadow-card sm:self-auto">
         <span className="live-dot" aria-hidden /> Private · nothing uploaded
       </p>
     </header>
@@ -218,6 +244,11 @@ export function ToolShell({
     return () => setLeaveGuard(null);
   }, [working, leaveMessage]);
 
+  const openAnother = (file: File): void => {
+    reset();
+    void files.add([file]);
+  };
+
   const notices = <Notices tool={tool} files={files} showResult={showResult} />;
   if (layout === 'workspace' && working) {
     return (
@@ -231,7 +262,7 @@ export function ToolShell({
 
   return (
     <div className={cn('mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-10', floating && 'pb-28 lg:pb-8')} data-tool={tool.id}>
-      <ToolHeader tool={tool} />
+      <ToolHeader tool={tool} file={working && layout === 'split' && !tool.multiple ? <OpenFile name={files.entries[0]!.name} disabled={task.status === 'running'} onFile={openAnother} /> : undefined} />
       {notices}
 
       <div ref={viewRef} tabIndex={-1} role="group" aria-label={tool.name} className="mt-6 outline-none">

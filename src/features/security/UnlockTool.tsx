@@ -28,6 +28,7 @@ export default function UnlockTool({ tool, initialFiles }: ToolProps) {
   useEffect(() => {
     setInfo(null);
     setInfoError(null);
+    setOwnerPassword('');
     if (!entry) return;
     let cancelled = false;
     void (async () => {
