@@ -2,9 +2,8 @@
 export type NumberPosition = 'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right';
 export type NumberFormat = 'n' | 'page-n' | 'n-of-total' | 'page-n-of-total';
 
-export function formatPageNumber(n: number, total: number, options: { format: NumberFormat; prefix: string; suffix: string }): string {
-  const core =
-    options.format === 'page-n' ? `Page ${n}` : options.format === 'n-of-total' ? `${n} of ${total}` : options.format === 'page-n-of-total' ? `Page ${n} of ${total}` : `${n}`;
-  return `${options.prefix}${core}${options.suffix}`;
+/** The part between the prefix and the suffix. */
+export function pageNumber(n: number, total: number, format: NumberFormat): string {
+  return format === 'page-n' ? `Page ${n}` : format === 'n-of-total' ? `${n} of ${total}` : format === 'page-n-of-total' ? `Page ${n} of ${total}` : `${n}`;
 }
 

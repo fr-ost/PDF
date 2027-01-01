@@ -93,6 +93,29 @@ describe('secure redaction', () => {
     expect((await extractText(out)).join(' ')).not.toContain('9876');
   });
 
+  const kept = (text: string, at: { y?: number; width?: number } = {}) => ({ text, x: 50, y: 700, width: 200, height: 12, angle: 0, ...at });
+  /** A page whose picture hides everything but these texts. */
+  const redactedWith = async (...textItems: ReturnType<typeof kept>[]) => {
+    const image = { kind: 'png' as const, bytes: new Uint8Array(createCanvas(10, 10).encodeSync('png')) };
+    return redactPdf(source(await makeConfidentialPdf()), [{ pageIndex: 0, image, width: 595, height: 842, textItems }], { removeHiddenInformation: true });
+  };
+
+  it.each([
+    'Договор № 12 подписан', 'Αθήνα, 5 Μαΐου', 'Zażółć gęślą jaźń', 'Trần Thị Ánh', '保密协议 2024', '機密書類（社外秘）', '기밀 문서', 'বাংলাদেশ সরকার', 'गोपनीय दस्तावेज़', 'เอกสารลับ',
+    'העסקה נחתמה', 'חוזה מספר 12 חתום', 'العقد رقم 12 موقع', 'نسخة PDF للعميل', 'Done 🎉 ≤ 5 Ω → ok', '𠮷野家',
+  ])('keeps “%s” searchable', async (text) => {
+    expect((await extractText(await redactedWith(kept(text))))[0]).toBe(text);
+  });
+
+  it('keeps the place of text in any script', async () => {
+    const out = await redactedWith(kept('Plain text', { y: 720 }), kept('Договор', { width: 90 }), kept('保密协议', { y: 680, width: 48 }));
+    const pdf = await openWithPdfjs(out);
+    const { items } = await (await pdf.getPage(1)).getTextContent();
+    const found = items.flatMap((item) => ('str' in item && item.str.trim() ? [[item.str, ...[item.transform[4], item.transform[5], item.width, item.height].map((n) => Math.round(n as number))]] : []));
+    expect(found).toEqual([['Plain text', 50, 720, 200, 12], ['Договор', 50, 700, 90, 12], ['保密协议', 50, 680, 48, 12]]);
+    await pdf.loadingTask.destroy();
+  });
+
   it('works on rotated pages', async () => {
     const input = await makeConfidentialPdf(90);
     const { out, inputs } = await redactLikeTheApp(input, 'Account number', [0]);

@@ -1,7 +1,6 @@
 /**
  * The 14 standard PDF fonts only cover the WinAnsi character set (Western
- * European). Text outside it needs an embedded font. These helpers let the
- * UI warn early instead of failing at export time.
+ * European). Text outside it needs an embedded font.
  */
 const EXTRA = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
 const SUPPORTED = new Set<number>();
@@ -12,27 +11,6 @@ for (const ch of EXTRA) SUPPORTED.add(ch.codePointAt(0)!);
 export function isWinAnsiChar(ch: string): boolean {
   const cp = ch.codePointAt(0);
   return cp !== undefined && SUPPORTED.has(cp);
-}
-
-/** Returns the distinct characters that the standard fonts cannot render. */
-export function findUnsupportedChars(text: string): string[] {
-  const bad = new Set<string>();
-  for (const ch of text) {
-    if (ch === '\n' || ch === '\r' || ch === '\t') continue;
-    if (!isWinAnsiChar(ch)) bad.add(ch);
-  }
-  return [...bad];
-}
-
-/** Normalises common typographic characters and replaces anything unsupported. */
-export function toWinAnsi(text: string, replacement = '?'): string {
-  let out = '';
-  for (const ch of text.replace(/\t/g, '    ').replace(/\r\n?/g, '\n')) {
-    if (ch === '\n' || isWinAnsiChar(ch)) out += ch;
-    else if (ch === ' ' || /\s/.test(ch)) out += ' ';
-    else out += replacement;
-  }
-  return out;
 }
 
 export type FontFamily = 'Helvetica' | 'Times' | 'Courier';

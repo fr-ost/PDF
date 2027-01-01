@@ -135,7 +135,7 @@ function subsetTag(glyphs: readonly number[]): string {
   return Array.from({ length: 6 }, (_, i) => String.fromCharCode(65 + (Math.floor(hash / 26 ** i) % 26))).join('');
 }
 
-function toUnicodeMap(entries: (readonly [code: number, text: string])[]): string {
+export function toUnicodeMap(entries: (readonly [code: number, text: string])[]): string {
   const hex = (n: number): string => n.toString(16).padStart(4, '0').toUpperCase();
   const blocks: string[] = [];
   for (let i = 0; i < entries.length; i += 100) {

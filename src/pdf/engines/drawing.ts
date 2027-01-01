@@ -71,6 +71,9 @@ export class FontCache {
   }
 }
 
+/** How wide a text is at a font size of 1. For a whole text, the library would subtract kerning, which it does not write. */
+export const widthOf = (font: PDFFont, text: string): number => [...text].reduce((sum, char) => sum + font.widthOfTextAtSize(char, 1), 0);
+
 export function parseHexColor(hex: string, fallback: RGB = rgb(0, 0, 0)): RGB {
   const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return fallback;

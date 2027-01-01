@@ -11,12 +11,12 @@ import { ColorField, Field, NumberInput, Segmented, Select, Slider, TextInput } 
 import { useTask } from '../../hooks/useTask';
 import { runInWorker } from '../../pdf/workers/client';
 import { parsePageRanges } from '../../pdf/pageRanges';
-import { formatPageNumber, type NumberFormat, type NumberPosition } from '../../pdf/pageNumberFormat';
-import { FONT_ASCENT, FONT_DESCENT, FONT_FAMILIES, findUnsupportedChars, type FontFamily } from '../../pdf/winAnsi';
+import { pageNumber, type NumberFormat, type NumberPosition } from '../../pdf/pageNumberFormat';
+import { FONT_ASCENT, FONT_DESCENT, FONT_FAMILIES, type FontFamily } from '../../pdf/winAnsi';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
-import { cssFont, measureTextWidth } from '../../utils/measureText';
 import { outputName } from '../../utils/filenames';
 import { PositionGrid, PreviewPager } from '../shared/PreviewPager';
+import { PictureNote, StampText, stampWidth, useStampPart } from '../shared/StampText';
 
 const POSITIONS: NumberPosition[][] = [
   ['top-left', 'top-center', 'top-right'],
@@ -56,12 +56,12 @@ export default function PageNumberTool({ tool, initialFiles }: ToolProps) {
           ? [...parsed.pages].sort((a, b) => a - b)
           : [];
   const total = startNumber + pages.length - 1;
-  const unsupported = findUnsupportedChars(prefix + suffix);
-  const sample = formatPageNumber(startNumber, total, { format, prefix, suffix });
+  const look = { font, bold, italic: false, color, size: fontSize };
+  const [before, after] = [useStampPart(prefix, look), useStampPart(suffix, look)];
 
   const apply = () =>
     task.run(async ({ signal, progress }) => {
-      const options = { position, margin, startNumber, format, prefix, suffix, font, bold, fontSize, color, pages };
+      const options = { position, margin, startNumber, format, prefix: before, suffix: after, font, bold, fontSize, color, pages };
       const bytes = await runInWorker('pageNumbers', { source: await toSource(entry!), options }, { signal, onProgress: progress });
       const outputs = [makeOutput(outputName(entry!.name, 'numbered'), bytes, 'pdf', { pageCount })];
       recordHistory(tool, [entry!], outputs);
@@ -73,7 +73,7 @@ export default function PageNumberTool({ tool, initialFiles }: ToolProps) {
       tool={tool}
       files={files}
       task={task}
-      primary={{ label: 'Add page numbers', onClick: () => void apply(), disabled: !entry || pages.length === 0 || unsupported.length > 0, hint: pages.length ? `Example: “${sample}”` : 'Choose pages to number.' }}
+      primary={{ label: 'Add page numbers', onClick: () => void apply(), disabled: !entry || pages.length === 0, hint: pages.length ? `Example: “${prefix}${pageNumber(startNumber, total, format)}${suffix}”` : 'Choose pages to number.' }}
       result={task.result ? <ResultPanel outputs={task.result} onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }} /> : null}
       options={
         <>
@@ -92,7 +92,7 @@ export default function PageNumberTool({ tool, initialFiles }: ToolProps) {
             <Field label="Prefix" htmlFor="pn-prefix"><TextInput id="pn-prefix" value={prefix} maxLength={40} placeholder="e.g. – " onChange={(e) => setPrefix(e.target.value)} /></Field>
             <Field label="Suffix" htmlFor="pn-suffix"><TextInput id="pn-suffix" value={suffix} maxLength={40} placeholder="e.g.  –" onChange={(e) => setSuffix(e.target.value)} /></Field>
           </div>
-          {unsupported.length ? <p className="text-[12.5px] text-danger">Not supported by the built-in fonts: {unsupported.join(' ')}</p> : null}
+          <PictureNote parts={[before, after]} />
           <Field label="Start numbering at" htmlFor="pn-start"><NumberInput id="pn-start" value={startNumber} min={0} max={1000000} onChange={(v) => setStartNumber(Math.round(v))} /></Field>
           <div className="flex items-end gap-2">
             <Field label="Font" htmlFor="pn-font" className="flex-1">
@@ -118,14 +118,14 @@ export default function PageNumberTool({ tool, initialFiles }: ToolProps) {
             {(info) => {
               const n = pages.indexOf(shownPage);
               if (n < 0) return <div className="absolute inset-x-0 bottom-2 text-center text-xs text-fg-subtle">Not numbered</div>;
-              const label = formatPageNumber(startNumber + n, total, { format, prefix, suffix });
-              const width = measureTextWidth(label, font, fontSize, bold);
+              const label = [before, pageNumber(startNumber + n, total, format), after];
+              const width = stampWidth(label, look);
               const [v, h] = position.split('-') as ['top' | 'bottom', 'left' | 'center' | 'right'];
               const x = h === 'left' ? margin : h === 'right' ? info.width - margin - width : (info.width - width) / 2;
               const yUp = v === 'top' ? info.height - margin - fontSize * FONT_ASCENT[font] : margin + fontSize * FONT_DESCENT[font];
               return (
                 <svg viewBox={`0 0 ${info.width} ${info.height}`} className="absolute inset-0 h-full w-full" aria-hidden>
-                  <text x={x} y={info.height - yUp} fill={color} style={{ fontFamily: cssFont(font), fontSize, fontWeight: bold ? 700 : 400, whiteSpace: 'pre' }}>{label}</text>
+                  <StampText parts={label} look={look} x={x} y={info.height - yUp} />
                 </svg>
               );
             }}

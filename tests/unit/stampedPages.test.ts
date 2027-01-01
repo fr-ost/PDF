@@ -1,11 +1,12 @@
 /** Page numbers and watermarks on pages that are put together in unusual ways. */
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from '@cantoo/pdf-lib';
-import { addPageNumbers, type PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
-import { addWatermark, type WatermarkOptions } from '../../src/pdf/engines/watermark';
+import type { PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
+import type { WatermarkOptions } from '../../src/pdf/engines/watermark';
 import { makePng, makeTextPdf, source } from '../helpers/fixtures';
 import { objectPdf, stream } from '../helpers/objectPdf';
 import { extractText, openWithPdfjs, renderPage } from '../helpers/pdfjs';
+import { addPageNumbers, addWatermark } from '../helpers/stamps';
 
 const all = (count: number): number[] => Array.from({ length: count }, (_, i) => i);
 const numbers = (count: number): PageNumberOptions => ({ position: 'bottom-center', margin: 20, startNumber: 1, format: 'page-n', prefix: '', suffix: '', font: 'Helvetica', bold: false, fontSize: 12, color: '#000000', pages: all(count) });

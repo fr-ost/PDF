@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from '@cantoo/pdf-lib';
 import { exportEdits } from '../../src/pdf/engines/editorExport';
 import { embedImage } from '../../src/pdf/engines/embedImage';
-import { addWatermark } from '../../src/pdf/engines/watermark';
+import { addWatermark } from '../helpers/stamps';
 import { makeJpeg, makePng, makeTextPdf, source } from '../helpers/fixtures';
 import { withPngProfile } from '../helpers/png';
 import { loadCMap, loadFontFile } from '../helpers/textEngine';

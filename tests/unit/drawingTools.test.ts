@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { addWatermark, anchorCenters, originForCenter, type WatermarkOptions } from '../../src/pdf/engines/watermark';
-import { addPageNumbers, formatPageNumber, type PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
+import { anchorCenters, originForCenter, type WatermarkOptions } from '../../src/pdf/engines/watermark';
+import type { PageNumberOptions } from '../../src/pdf/engines/pageNumbers';
 import { displayToUserMatrix, applyMatrix } from '../../src/pdf/engines/geometry';
-import { findUnsupportedChars, toWinAnsi } from '../../src/pdf/winAnsi';
+import { pageNumber } from '../../src/pdf/pageNumberFormat';
 import { makePng, makeTextPdf, source } from '../helpers/fixtures';
 import { extractText, renderPage } from '../helpers/pdfjs';
+import { addPageNumbers, addWatermark } from '../helpers/stamps';
 
 const wm: WatermarkOptions = {
   type: 'text', text: 'CONFIDENTIAL', font: 'Helvetica', bold: true, italic: false, fontSize: 48, color: '#ff0000', imageScale: 0.3,
@@ -87,9 +88,12 @@ describe('page numbers', () => {
   const opts: PageNumberOptions = { position: 'bottom-center', margin: 30, startNumber: 1, format: 'page-n-of-total', prefix: '', suffix: '', font: 'Helvetica', bold: false, fontSize: 11, color: '#000000', pages: [0, 1, 2] };
 
   it('formats labels', () => {
-    expect(formatPageNumber(3, 9, { format: 'n', prefix: '- ', suffix: ' -' })).toBe('- 3 -');
-    expect(formatPageNumber(3, 9, { format: 'n-of-total', prefix: '', suffix: '' })).toBe('3 of 9');
-    expect(formatPageNumber(3, 9, { format: 'page-n', prefix: '', suffix: '' })).toBe('Page 3');
+    expect((['n', 'n-of-total', 'page-n', 'page-n-of-total'] as const).map((format) => pageNumber(3, 9, format))).toEqual(['3', '3 of 9', 'Page 3', 'Page 3 of 9']);
+  });
+
+  it('puts a prefix and a suffix around them', async () => {
+    const out = await addPageNumbers(source(await makeTextPdf({ pages: 1 })), { ...opts, format: 'n', prefix: '- ', suffix: ' -', pages: [0] });
+    expect((await extractText(out))[0]).toContain('- 1 -');
   });
 
   it('numbers selected pages with a custom start', async () => {
@@ -102,13 +106,5 @@ describe('page numbers', () => {
 
   it('rejects bad start numbers', async () => {
     await expect(addPageNumbers(source(await makeTextPdf({ pages: 1 })), { ...opts, startNumber: -1, pages: [0] })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
-  });
-});
-
-describe('WinAnsi helpers', () => {
-  it('detects unsupported characters and replaces them', () => {
-    expect(findUnsupportedChars('Café €5 — “ok”')).toEqual([]);
-    expect(findUnsupportedChars('Привет 你好')).toEqual(['П', 'р', 'и', 'в', 'е', 'т', '你', '好']);
-    expect(toWinAnsi('A\tB→C')).toBe('A    B?C');
   });
 });

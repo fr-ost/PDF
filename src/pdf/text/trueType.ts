@@ -344,6 +344,36 @@ export function subsetTrueType(data: Uint8Array, glyphs: ReadonlySet<number>): U
   }));
 }
 
+/**
+ * A font for text that is not meant to be seen: glyph 0 is empty, and the
+ * others are boxes of these widths (in thousandths), so that found text can be
+ * marked.
+ */
+export function boxFont(widths: readonly number[]): Uint8Array {
+  const [EM, TOP, BOTTOM] = [1000, 800, -200];
+  const table = (size: number, fields: readonly (readonly [offset: number, value: number])[]): Uint8Array => {
+    const bytes = new Uint8Array(size);
+    const view = new DataView(bytes.buffer);
+    for (const [offset, value] of fields) view.setUint16(offset, value & 0xffff);
+    return bytes;
+  };
+  const words = (values: readonly number[]): Uint8Array => table(values.length * 2, values.map((value, i) => [i * 2, value]));
+  // One contour of four points. Their distances are given in full (flag 1).
+  const height = TOP - BOTTOM;
+  const boxes = widths.flatMap((width) => [1, 0, BOTTOM, width, TOP, 3, 0, 0x0101, 0x0101, 0, 0, width, 0, BOTTOM, height, 0, -height, 0]);
+  const count = widths.length + 1;
+  const length = boxes.length / Math.max(1, widths.length);
+  return writeFont([
+    ['glyf', words(boxes)],
+    ['head', table(54, [[0, 1], [12, 0x5f0f], [14, 0x3cf5], [18, EM], [38, BOTTOM], [40, EM], [42, TOP], [46, 8], [48, 2]])],
+    ['hhea', table(36, [[0, 1], [4, TOP], [6, BOTTOM], [10, EM], [18, 1], [34, count]])],
+    ['hmtx', words([0, ...widths].flatMap((width) => [width, 0]))],
+    // In units of two bytes. The first glyph has none.
+    ['loca', words([0, ...Array.from({ length: count }, (_, i) => i * length)])],
+    ['maxp', table(32, [[0, 1], [4, count], [6, 4], [8, 1], [14, 2]])],
+  ]);
+}
+
 function sideBearing(font: TrueTypeFont, hmtx: Uint8Array, glyph: number): number {
   const bytes = new Bytes(hmtx);
   const hhea = font.table('hhea');

@@ -18,29 +18,12 @@
  * visible on a page, since it can repeat the redacted content (see
  * hiddenInformation).
  */
-import {
-  PDFName,
-  PDFNumber,
-  PDFRef,
-  TextRenderingMode,
-  beginText,
-  endText,
-  setFontAndSize,
-  setTextMatrix,
-  setTextRenderingMode,
-  showText,
-  StandardFonts,
-  popGraphicsState,
-  pushGraphicsState,
-  PDFDict,
-  PDFPage,
-  type PDFFont,
-} from '@cantoo/pdf-lib';
+import { PDFDict, PDFName, PDFNumber, PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { formatPageList } from '../pageRanges';
-import { toWinAnsi } from '../winAnsi';
 import type { ProgressFn } from './assemble';
 import { removeHiddenInformation } from './hiddenInformation';
+import { InvisibleText } from './invisibleText';
 import { loadPdf, savePdf, type PdfSource } from './load';
 import { separateResources } from './pageResources';
 import { setPageOrder } from './pageTree';
@@ -72,33 +55,6 @@ export interface RedactOptions {
   removeHiddenInformation: boolean;
 }
 
-function drawInvisibleText(page: PDFPage, font: PDFFont, fontKey: PDFName, items: RedactionTextItem[]): void {
-  for (const item of items) {
-    const text = toWinAnsi(item.text).replace(/\n/g, ' ');
-    if (!text.trim() || !(item.height > 0) || !(item.width > 0)) continue;
-    let natural: number;
-    try {
-      natural = font.widthOfTextAtSize(text, item.height);
-    } catch {
-      continue;
-    }
-    if (!(natural > 0)) continue;
-    const k = Math.min(20, Math.max(0.05, item.width / natural));
-    const c = Math.cos(item.angle);
-    const s = Math.sin(item.angle);
-    page.pushOperators(
-      pushGraphicsState(),
-      beginText(),
-      setFontAndSize(fontKey, item.height),
-      setTextRenderingMode(TextRenderingMode.Invisible),
-      setTextMatrix(c * k, s * k, -s, c, item.x, item.y),
-      showText(font.encodeText(text)),
-      endText(),
-      popGraphicsState(),
-    );
-  }
-}
-
 export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], options: RedactOptions, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
   if (pages.length === 0) throw new PdfToolError('INVALID_INPUT', 'Mark at least one area to redact.');
   const { doc } = await loadPdf(source);
@@ -111,7 +67,7 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
   const pageCount = originalPages.length;
   const seen = new Set<number>();
   const replacedPages = new Map<PDFRef, PDFRef>();
-  let font: PDFFont | undefined;
+  const invisible = new InvisibleText(doc);
 
   const sorted = [...pages].sort((a, b) => a.pageIndex - b.pageIndex);
   for (let i = 0; i < sorted.length; i++) {
@@ -130,12 +86,9 @@ export async function redactPdf(source: PdfSource, pages: RedactedPageInput[], o
     newPage.node.set(PDFName.of('CropBox'), doc.context.obj([0, 0, input.width, input.height]));
     replacedPages.set(originalPages[input.pageIndex]!, newPage.ref);
     newPage.drawImage(image, { x: 0, y: 0, width: input.width, height: input.height });
-    if (input.textItems.length > 0) {
-      font ??= await doc.embedFont(StandardFonts.Helvetica);
-      const key = newPage.node.newFontDictionary('F', font.ref);
-      drawInvisibleText(newPage, font, key, input.textItems);
-    }
+    await invisible.write(newPage, input.textItems);
   }
+  invisible.finish();
 
   // The library would look for a page by the numbers in the page tree, which can be wrong.
   setPageOrder(doc, originalPages.map((ref) => replacedPages.get(ref) ?? ref));

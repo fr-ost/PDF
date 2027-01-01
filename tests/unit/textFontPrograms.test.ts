@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { CffFont } from '@/pdf/text/cff';
-import { TrueTypeFont, subsetTrueType } from '@/pdf/text/trueType';
+import { TrueTypeFont, boxFont, subsetTrueType } from '@/pdf/text/trueType';
 import { Type1Font } from '@/pdf/text/type1';
 import { makeType1, standardFont } from '../helpers/fonts';
 
@@ -46,6 +46,17 @@ describe('TrueType programs', () => {
     expect(TrueTypeFont.parse(new Uint8Array(400).fill(7))).toBeUndefined();
     const cut = (await standardFont('LiberationSans-Regular.ttf')).slice(0, 700);
     expect(() => TrueTypeFont.parse(cut)?.hasOutline(5)).not.toThrow();
+  });
+});
+
+describe('the font of invisible text', () => {
+  it('has an empty glyph, and a box for each width', () => {
+    const data = boxFont([280, 1000]);
+    const font = TrueTypeFont.parse(data)!;
+    expect([font.glyphCount, font.unitsPerEm, font.ascent, font.descent]).toEqual([3, 1000, 800, -200]);
+    expect([0, 1, 2].map((glyph) => font.advance(glyph))).toEqual([0, 280, 1000]);
+    expect([0, 1, 2].map((glyph) => font.outline(glyph).length > 0)).toEqual([false, true, true]);
+    expect(subsetTrueType(data, new Set([2]))).toBeDefined();
   });
 });
 

@@ -48,8 +48,8 @@ export const workerMethods = {
   imagesToPdf: (a: { images: RawImageInput[]; options: ImagesToPdfOptions }, r: ProgressFn) => embedImagesToPdf(a.images, a.options, r),
   rasterToPdf: (a: { pages: RasterPage[] }, r: ProgressFn) => rasterPagesToPdf(a.pages, r),
   compress: (a: { source: PdfSource; options: CompressOptions }, r: ProgressFn) => compressPdf(a.source, a.options, browserImageCodec, r),
-  watermark: (a: { source: PdfSource; options: WatermarkOptions }, r: ProgressFn) => addWatermark(a.source, a.options, r),
-  pageNumbers: (a: { source: PdfSource; options: PageNumberOptions }, r: ProgressFn) => addPageNumbers(a.source, a.options, r),
+  watermark: (a: { source: PdfSource; options: WatermarkOptions }, r: ProgressFn) => addWatermark(a.source, a.options, engineFiles, r),
+  pageNumbers: (a: { source: PdfSource; options: PageNumberOptions }, r: ProgressFn) => addPageNumbers(a.source, a.options, engineFiles, r),
   editOpen: async (a: { source: PdfSource }) => {
     session = await EditSession.open(a.source, engineFiles);
     return session.pages;

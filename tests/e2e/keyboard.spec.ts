@@ -82,6 +82,22 @@ test.describe('keyboard', () => {
     expectNoErrors(errors);
   });
 
+  test('Tab passes the positions of a watermark that is repeated everywhere', async ({ app, errors }) => {
+    await openTool(app, 'watermark');
+    await addFiles(app, await onePage());
+    const repeat = app.getByRole('switch', { name: 'Repeat across page' });
+    await app.getByRole('slider', { name: 'Rotation' }).focus();
+    await app.keyboard.press('Tab');
+    await expect(app.getByRole('radio', { name: 'center', exact: true })).toBeFocused();
+    await app.keyboard.press('Tab');
+    await expect(repeat).toBeFocused();
+    await app.keyboard.press('Space');
+    await app.getByRole('slider', { name: 'Rotation' }).focus();
+    await app.keyboard.press('Tab');
+    await expect(repeat).toBeFocused();
+    expectNoErrors(errors);
+  });
+
   test.describe('the focus is never dropped', () => {
     /** Expects the focus to be somewhere in the page, with the given control next in line. */
     async function expectNext(app: Page, control: Locator): Promise<void> {
