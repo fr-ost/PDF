@@ -20,6 +20,7 @@ import type { SignaturePlace } from '../../pdf/forms/model';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { cn } from '../../utils/cn';
 import { outputName } from '../../utils/filenames';
+import type { DrawnLetters } from '../../utils/letterPicture';
 import { loadImageAsset } from '../shared/imageAsset';
 import { ContextBar } from './ContextBar';
 import { BackToPage } from './controls';
@@ -27,6 +28,8 @@ import type { Item, ToolId } from './editor';
 import type { Edits } from './edits';
 import { FindBar, NOTHING_FOUND, type Found } from './FindBar';
 import { useEditorState, useHasChanges, useLatest, useSession } from './hooks';
+import { lookOf, placeOf, type LetteringLook } from './lettering';
+import { LetteringDialog } from './LetteringDialog';
 import { NOTE_KINDS, gistOf } from './noteKinds';
 import { newId } from './objects';
 import { PageList } from './PageList';
@@ -163,7 +166,7 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
 }) {
   const { document: doc, editor } = session;
   const state = useEditorState(editor);
-  const { selected, typing, missing, reveal } = state;
+  const { selected, typing, lettering, missing, reveal } = state;
   const toast = useToast();
   const stage = useStage(doc, session.view);
   const root = useRef<HTMLDivElement>(null);
@@ -221,6 +224,26 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
     if (picture) editor.replacePicture(picture.id, picture);
     backToPage();
   };
+
+  // --- Words that no font can write -----------------------------------------------------
+
+  /** The words look like the text that they were typed into, or the way they did before. */
+  const lookOfWords = (): LetteringLook => {
+    const picture = editor.object(selected!);
+    return picture?.type === 'image' && picture.lettering ? { ...picture.lettering, size: placeOf(picture, picture.lettering).size } : lookOf(editor.looks()[0]!, editor.fonts());
+  };
+  const addWords = (text: string, { size, ...style }: LetteringLook, { bytes, url, width, height, left, depth }: DrawnLetters): void => {
+    const assetId = newId();
+    doc.addPicture(assetId, { kind: 'png', bytes, url, width: width * size, height: height * size });
+    editor.addLettering({ assetId, size, width, lettering: { text, ...style, room: lettering!.room / size, left, height, depth } });
+  };
+  const leaveOut = (): void => {
+    const { next, caret } = lettering!.input!;
+    editor.type(next, caret, true);
+  };
+  // The page can have the keyboard again as soon as the dialog is gone.
+  const isInDialog = lettering !== undefined;
+  useEffect(() => (isInDialog ? backToPage : undefined), [isInDialog, backToPage]);
 
   // --- Signing ------------------------------------------------------------------------
 
@@ -429,6 +452,7 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
         <input ref={adder} type="file" accept={PICTURES} className="hidden" aria-label="Choose image to insert" onChange={(event) => choose(event.currentTarget, addPicture)} />
         <input ref={replacer} type="file" accept={PICTURES} className="hidden" aria-label="Choose another picture" onChange={(event) => choose(event.currentTarget, replacePicture)} />
         <SignaturePad open={pad !== undefined} onClose={() => setPad(undefined)} onUse={takeDrawn} />
+        {lettering ? <LetteringDialog words={lettering} look={lookOfWords()} onClose={() => editor.closeLettering()} onLeaveOut={leaveOut} onUse={addWords} /> : null}
       </div>
     </BackToPage.Provider>
   );
@@ -450,6 +474,7 @@ function describe(item: Item | undefined, { editor }: Session): string {
   const text = editor.shown(item)?.text.chars.map((char) => char.text).join('');
   if (text !== undefined) return `${editor.boxOf(item) ? 'Text box' : 'Text'} selected: ${text.slice(0, 120)}. Press Enter to edit it.`;
   const object = editor.object(item);
+  if (object?.type === 'image' && object.lettering) return `Text as a picture selected: ${object.lettering.text.slice(0, 120)}. Press Enter to change it.`;
   const note = editor.note(item);
   const gist = note && gistOf(note)?.slice(0, 200);
   const name = note ? NOTE_KINDS[note.kind].name : ((object && NAMES[object.type]) ?? 'Picture');

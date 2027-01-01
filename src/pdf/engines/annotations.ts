@@ -5,7 +5,9 @@
  * pdf-lib so the UI can use it without pulling the PDF writer into the page
  * bundle.
  */
+import type { LetterPicture } from '../stampText';
 import type { AddedText, PageChanges, PictureFile } from '../text/model';
+import type { FontFamily } from '../winAnsi';
 
 interface BaseObject {
   id: string;
@@ -81,6 +83,19 @@ export interface LinkObject extends BaseObject, Area {
 export interface ImageObject extends BaseObject, Area {
   type: 'image';
   assetId: string;
+  /** What is written in it, if it is a picture of words. */
+  lettering?: Lettering;
+}
+
+/** Words that the browser has drawn because no font in the document or in the extension has their letters. */
+export interface Lettering extends Pick<LetterPicture, 'left' | 'height' | 'depth'> {
+  text: string;
+  font: FontFamily;
+  bold: boolean;
+  italic: boolean;
+  color: string;
+  /** How long its lines can be, in ems. */
+  room: number;
 }
 
 export interface SignatureObject extends BaseObject, Area {

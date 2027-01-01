@@ -184,6 +184,10 @@ test.describe('accessibility', () => {
       await app.getByRole('button', { name: 'Text colour' }).click();
       await expectAccessible(app, `${theme}: editor with a text and its colours`);
       await app.keyboard.press('Escape');
+      await app.keyboard.insertText('1 বাংলা');
+      await expect(app.getByRole('dialog', { name: 'Add text as a picture' })).toBeVisible();
+      await expectAccessible(app, `${theme}: editor with words that no font has`);
+      await app.keyboard.press('Escape');
       await app.keyboard.press('Control+f');
       await app.keyboard.type('page');
       await app.getByRole('button', { name: 'Show replace' }).click();

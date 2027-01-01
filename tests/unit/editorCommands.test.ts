@@ -5,7 +5,7 @@ import { changesOf } from '@/features/editor/edits';
 import { withColor, withLine, withSize } from '@/features/editor/looks';
 import type { PageModel } from '@/features/editor/shownText';
 import { plainText } from '@/features/editor/typing';
-import type { EditorObject, TextObject } from '@/pdf/engines/annotations';
+import type { EditorObject, ImageObject, TextObject } from '@/pdf/engines/annotations';
 import { FontBook } from '@/pdf/text/metrics';
 import type { BlockInfo, FontInfo, ImageInfo, StyleInfo } from '@/pdf/text/model';
 
@@ -65,6 +65,111 @@ describe('going from one thing to the next', () => {
   });
 });
 
+describe('words with letters that no font has', () => {
+  /** A picture of one line: its letters reach 0.9 em above the baseline and 0.3 below it. */
+  const drawn = (text: string) => ({ assetId: `picture of ${text}`, size: 10, width: 2, lettering: { text, font: 'Helvetica' as const, bold: false, italic: false, color: '#000000', room: 30, left: -0.1, height: 1.2, depth: 0.3 } });
+  const shownAt = (): number[] => {
+    const { x, y, w, h } = objects()[0] as ImageObject;
+    return [x, y, w, h].map((v) => Math.round(v * 100) / 100);
+  };
+
+  it('change nothing at first', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.type('Hello漢é😀! world', 10);
+    expect(textOf(block('b1'))).toBe('Hello world');
+    expect(caret()).toEqual([5, 5]);
+    // The caret is at 125, and some of the page's 600 points are its margin.
+    expect(editor.state.lettering).toEqual({ text: '漢é😀!', missing: ['漢', '😀'], input: { next: 'Hello漢é😀! world', caret: 10 }, room: 451 });
+    // Some input methods send a text in several parts. By then, the text field is as it was.
+    editor.type('Hello world', 5);
+    expect(editor.state.lettering).toMatchObject({ text: '漢é😀!' });
+    editor.closeLettering();
+    expect(editor.state.lettering).toBeUndefined();
+    expect(editor.state.canUndo).toBe(false);
+  });
+
+  it('can be written without them', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.type('Hello漢é😀! world', 10);
+    editor.type('Hello漢é😀! world', 10, true);
+    expect(textOf(block('b1'))).toBe('Helloé! world');
+    expect(caret()).toEqual([7, 7]);
+    expect(editor.state.lettering).toBeUndefined();
+  });
+
+  it('become a picture at the caret', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.type('Hello漢 world', 6);
+    editor.addLettering(drawn('漢'));
+    expect(textOf(block('b1'))).toBe('Hello world');
+    // The baseline is 100 points below the top of the page.
+    expect(shownAt()).toEqual([124, 91, 20, 12]);
+    expect(editor.state).toMatchObject({ selected: { kind: 'object', page: 0, id: objects()[0]!.id }, typing: undefined, lettering: undefined });
+    editor.undo();
+    expect(objects()).toEqual([]);
+    expect(editor.state.canUndo).toBe(false);
+  });
+
+  it('take the place of what was selected', () => {
+    editor.startTyping(block('b1'), { offset: 11 }, 6);
+    editor.type('Hello 漢', 7);
+    editor.addLettering(drawn('漢'));
+    expect(textOf(block('b1'))).toBe('Hello ');
+    expect(shownAt()).toEqual([129, 91, 20, 12]);
+    editor.undo();
+    expect([textOf(block('b1')), objects().length]).toEqual(['Hello world', 0]);
+  });
+
+  it('leave no empty text behind', () => {
+    editor.placeText(0, 50, 60, 200);
+    editor.type('漢', 1);
+    expect(editor.state.lettering).toMatchObject({ text: '漢', room: 200 });
+    editor.addLettering(drawn('漢'));
+    expect(objects().map(({ type }) => type)).toEqual(['image']);
+    expect(editor.state.draft).toBeUndefined();
+  });
+
+  it('stay on the page', () => {
+    editor.placeText(0, 590, 795);
+    editor.type('漢', 1);
+    // There is always some room, here a quarter of the page.
+    expect(editor.state.lettering!.room).toBe(150);
+    editor.addLettering(drawn('漢'));
+    expect(shownAt()).toEqual([580, 788, 20, 12]);
+    editor.undo();
+    editor.placeText(0, 50, 60);
+    editor.type('漢', 1);
+    editor.addLettering({ ...drawn('漢'), width: 120 });
+    expect(shownAt()).toEqual([0, expect.any(Number), 600, 6]);
+  });
+
+  it('can be changed, and stay where they are', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.type('Hello漢 world', 6);
+    editor.addLettering(drawn('漢'));
+    const item = editor.state.selected!;
+    // Twice as large. The upper left corner stays, so the baseline is at 91 + 18 now.
+    editor.resize(item, 'se')(164, 115);
+    editor.drop();
+    expect(shownAt()).toEqual([124, 91, 40, 24]);
+    expect(editor.openLettering(item)).toBe(true);
+    expect(editor.state.lettering).toEqual({ text: '漢', missing: [], room: 600 });
+    editor.addLettering({ ...drawn('漢字'), size: 30 });
+    expect(objects()).toHaveLength(1);
+    expect(objects()[0]).toMatchObject({ assetId: 'picture of 漢字', lettering: { text: '漢字' } });
+    expect(shownAt()).toEqual([123, 82, 60, 36]);
+    expect(editor.state).toMatchObject({ selected: item, lettering: undefined });
+    editor.undo();
+    expect(shownAt()).toEqual([124, 91, 40, 24]);
+  });
+
+  it('are only in pictures of them', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    expect([block('b1'), { kind: 'image', page: 0, id: 'i1' } as Item].map((item) => editor.openLettering(item))).toEqual([false, false]);
+    expect(editor.state.lettering).toBeUndefined();
+  });
+});
+
 describe('typing into the document', () => {
   it('changes the text itself', () => {
     editor.startTyping(block('b1'), { offset: 5 });
@@ -87,16 +192,6 @@ describe('typing into the document', () => {
     editor.startTyping(block('b3'), { offset: 1 });
     expect(editor.state.selected).toEqual(block('b3'));
     expect(editor.state.typing).toBeUndefined();
-  });
-
-  it('does not take letters that no font has', () => {
-    editor.startTyping(block('b1'), { offset: 5 });
-    editor.type('Hello漢é😀! world', 10);
-    expect(textOf(block('b1'))).toBe('Helloé! world');
-    expect(caret()).toEqual([7, 7]);
-    expect(editor.state.missing).toEqual(['漢', '😀']);
-    editor.type('Helloé!, world', 8);
-    expect(editor.state.missing).toEqual([]);
   });
 
   it('deletes a text that is empty, and can go on from there', () => {

@@ -325,6 +325,7 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
       end: () => {
         if (drag) editor.drop();
         else if (isAgain && item.kind === 'note') goBelow(item, at, press);
+        else if (!isNew) editor.openLettering(item);
       },
     };
   };
@@ -498,7 +499,7 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
       if (!own) editor.selectNext(index, 1);
       else if (editor.shown(own)) editor.startTyping(own, { offset: editor.shown(own)!.layout.length });
       else if (address) address.focus();
-      else return;
+      else if (!editor.openLettering(own)) return;
     } else if (event.key !== 'Tab' || !own || !editor.selectNext(index, event.shiftKey ? -1 : 1)) return;
     event.preventDefault();
   };

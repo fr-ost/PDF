@@ -1,4 +1,4 @@
-import { useId, useState, type ComponentPropsWithRef, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useId, useState, type ComponentPropsWithRef, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
 import { chooseWithArrowKeys } from '../../utils/arrowKeys';
 import { cn } from '../../utils/cn';
@@ -28,7 +28,7 @@ export function TextInput({ className, invalid, ...rest }: ComponentPropsWithRef
   return <input className={cn(control, 'h-10', className)} aria-invalid={invalid || undefined} {...rest} />;
 }
 
-export function TextArea({ className, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function TextArea({ className, ...rest }: ComponentPropsWithRef<'textarea'>) {
   return <textarea className={cn(control, 'min-h-20 py-2.5 leading-relaxed', className)} {...rest} />;
 }
 

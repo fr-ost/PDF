@@ -16,7 +16,7 @@ export interface LetterPicture {
   left: number;
   width: number;
   height: number;
-  /** How much of the picture is below the baseline. */
+  /** How much of the picture is below the baseline of its first line. */
   depth: number;
 }
 

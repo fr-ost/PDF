@@ -151,7 +151,16 @@ function ObjectControls({ object, session, item, onRedraw, onShowPlace }: { obje
     case 'link':
       return <AddressField value={object.url} isWrong={object.url.trim() !== '' && !linkTarget(object.url)} onChange={(url) => editor.change({ url })} />;
     case 'image':
-      return opacity;
+      return (
+        <>
+          {object.lettering ? (
+            <BarButton icon={PenLine} label="Change the text of the picture" onClick={() => editor.openLettering(item)}>
+              Change text
+            </BarButton>
+          ) : null}
+          {opacity}
+        </>
+      );
     case 'signature':
       return (
         <>

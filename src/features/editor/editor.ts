@@ -3,7 +3,7 @@
  * every command does to the document. It knows nothing about the screen; the
  * components show its state and pass on what someone does.
  */
-import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
+import type { Area, EditorObject, ImageObject, TextObject } from '../../pdf/engines/annotations';
 import { NOTICEABLE, overlap, shapeOf, type Shape } from '../../pdf/engines/layers';
 import { consequences } from '../../pdf/forms/formula';
 import type { DocumentForm, FieldValue, FieldWidget, FormField, SignaturePlace } from '../../pdf/forms/model';
@@ -17,6 +17,7 @@ import { isEqual } from '../../utils/isEqual';
 import { EMPTY_EDITS, withBlock, withField, withImage, withNote, withObject, withoutObject, type Edits, type PageEdits } from './edits';
 import { findAll, type FindOptions } from './findText';
 import { emptyHistory, record, redo, undo, type History } from './history';
+import { areaAt, keepInside, placeOf, type DrawnWords } from './lettering';
 import type { Look } from './looks';
 import { DEFAULTS, areaAround, backInReach, kindOf, moveObject, newId, objectBounds, resizeArea, resizeObject, type Defaults, type Handle } from './objects';
 import { cornersOf, fitPicture, moveMatrix, scaleMatrix } from './pictures';
@@ -74,11 +75,23 @@ export interface EditorState {
   reveal?: { page: number; area: Area };
   /** Whether something is being moved or resized. */
   isDragging: boolean;
-  /** Letters that were just typed and that no font has. */
+  /** Words with letters that no font has: what was just typed, or what the selected picture shows. */
+  lettering?: UnwrittenWords;
+  /** Letters that could not be put in place of what was found. */
   missing: readonly string[];
   /** Where the notes of a page are after certain changes: links and markings go where their text goes. */
   notes: Readonly<Record<number, { after: PageEdits | undefined; notes: readonly NoteInfo[] }>>;
   defaults: Defaults;
+}
+
+export interface UnwrittenWords {
+  text: string;
+  /** The letters that no font has. */
+  missing: readonly string[];
+  /** What the text field contained when they were typed. */
+  input?: { next: string; caret: number };
+  /** How long their lines can be, in points. */
+  room: number;
 }
 
 export interface EditorDocument {
@@ -103,6 +116,8 @@ export type ObjectLook = Partial<{ stroke: string | null; fill: string | null; s
 
 const FIRST_FONT = 'arimo-regular';
 const FIRST_SIZE = 12;
+/** Distance of drawn words from the edge of the page, in points. */
+const MARGIN = 24;
 /** Distance between an object and its copy, in points. */
 const COPY_SHIFT = 12;
 /** Notes of these kinds can have any proportions. The drawings of all others would be distorted. */
@@ -316,7 +331,7 @@ export class Editor {
   private go(selected: Item | undefined, typing?: Typing, patch: Partial<EditorState> = {}): void {
     this.step++;
     const { draft } = this.state;
-    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, field: undefined, place: undefined, missing: [], ...patch });
+    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, field: undefined, place: undefined, lettering: undefined, missing: [], ...patch });
   }
 
   setTool(tool: ToolId): void {
@@ -375,26 +390,36 @@ export class Editor {
 
   // --- Typing -----------------------------------------------------------------------
 
-  /** Takes over what the text field contains: its text, and where the caret is. */
-  type(next: string, caret: number): void {
-    const { selected, typing } = this.state;
+  /**
+   * Takes over what the text field contains: its text, and where the caret is.
+   * If no font has some of the new letters, nothing changes until it is clear
+   * whether the words become a picture or are written without these letters.
+   */
+  type(next: string, caret: number, isPartial = false): void {
+    const { selected, typing, lettering } = this.state;
     const current = selected && this.textOf(selected);
-    if (!typing || !current) return;
+    if (!typing || !current || (lettering && !isPartial)) return;
     const result = typeInto(typing.next?.text ?? current, next, caret, typing.next?.style);
+    const old = new Set(current.chars);
     const missing = new Set<string>();
     let position = 0;
     let dropped = 0;
     const chars = result.text.chars.filter((char) => {
       const start = position;
       position += sizeOf(char);
-      if (char.from !== undefined || this.canWrite(selected, result.text.styles[char.style]!, char.text)) return true;
+      if (old.has(char) || this.canWrite(selected, result.text.styles[char.style]!, char.text)) return true;
       missing.add(char.text);
       if (start < result.caret) dropped += sizeOf(char);
       return false;
     });
+    if (missing.size && !isPartial) {
+      const typed = plainText(result.text.chars.filter((char) => !old.has(char)));
+      this.update({ lettering: { text: typed, missing: [...missing], input: { next, caret }, room: this.roomForWords() } });
+      return;
+    }
     const offset = result.caret - dropped;
     const text = isEqual(chars, current.chars) ? current : { ...result.text, chars };
-    this.commitText(selected, text, `typing-${this.step}`, { typing: { anchor: offset, caret: { offset }, ...(text === current && { next: typing.next }) }, missing: [...missing] });
+    this.commitText(selected, text, `typing-${this.step}`, { typing: { anchor: offset, caret: { offset }, ...(text === current && { next: typing.next }) }, lettering: undefined });
   }
 
   private canWrite(item: Item, { font }: StyleInfo, text: string): boolean {
@@ -403,17 +428,72 @@ export class Editor {
     return fonts.writer(font, text) !== undefined;
   }
 
-  private commitText(item: Item, text: StyledText, key: string, patch: Partial<EditorState> = {}): void {
+  private withText(item: Item, { chars, styles }: StyledText): Edits {
     const { edits } = this.state;
     const object = this.object(item) as TextObject | undefined;
-    if (object) {
-      const next = { ...object, chars: text.chars, styles: text.styles };
-      if (text.chars.length) this.commit(withObject(edits, next), key, { draft: undefined, ...patch });
-      else this.commit(withoutObject(edits, item.id), key, { draft: next, ...patch });
+    if (object) return chars.length ? withObject(edits, { ...object, chars, styles }) : withoutObject(edits, item.id);
+    const { align, left, right } = this.changeOf(item)?.edit ?? {};
+    return withBlock(edits, item.page, this.blockOf(item)!, { edit: { chars, styles, align, left, right }, deleted: undefined });
+  }
+
+  private commitText(item: Item, text: StyledText, key: string, patch: Partial<EditorState> = {}): void {
+    const object = this.object(item) as TextObject | undefined;
+    this.commit(this.withText(item, text), key, { ...(object && { draft: text.chars.length ? undefined : { ...object, ...text } }), ...patch });
+  }
+
+  // --- Words as pictures ------------------------------------------------------------
+
+  /** Where a line begins that is typed at the caret, on the displayed page. */
+  private lineStart(): [number, number] {
+    const { selected, typing } = this.state;
+    const { layout, placement, matrix } = this.shown(selected!)!;
+    const { s, line } = layout.caret({ offset: rangeOf(typing!)[0] });
+    return applyMatrix(matrix, s, placement.lines[line]!.t);
+  }
+
+  private roomForWords(): number {
+    const { selected } = this.state;
+    const object = this.object(selected!);
+    const { width } = this.document.page(selected!.page)!;
+    const [x] = this.lineStart();
+    const end = object?.type === 'text' && object.width !== undefined ? object.x + object.width : width - MARGIN;
+    return Math.max(width / 4, end - x);
+  }
+
+  /** Opens the words of a picture, to change them. Returns false if it shows none. */
+  openLettering(item: Item): boolean {
+    const object = this.object(item);
+    if (object?.type !== 'image' || !object.lettering) return false;
+    const { text, room } = object.lettering;
+    this.go(item, undefined, { lettering: { text, missing: [], room: room * placeOf(object, object.lettering).size } });
+    return true;
+  }
+
+  closeLettering(): void {
+    this.update({ lettering: undefined });
+  }
+
+  /** Puts words where they were typed, or in place of those in the selected picture. */
+  addLettering(words: DrawnWords): void {
+    const { selected, edits, lettering } = this.state;
+    const page = selected && this.document.page(selected.page);
+    if (!page || !lettering) return;
+    const { assetId } = words;
+    const object = this.object(selected);
+    this.step++;
+    if (object?.type === 'image') {
+      const area = keepInside(areaAt(placeOf(object, object.lettering!).start, words), page);
+      this.commit(withObject(edits, { ...object, ...area, assetId, lettering: words.lettering }), undefined, { lettering: undefined });
       return;
     }
-    const { align, left, right } = this.changeOf(item)?.edit ?? {};
-    this.commit(withBlock(edits, item.page, this.blockOf(item)!, { edit: { chars: text.chars, styles: text.styles, align, left, right }, deleted: undefined }), key, patch);
+    const current = this.textOf(selected)!;
+    const area = keepInside(areaAt(this.lineStart(), words), page);
+    const picture: ImageObject = { id: newId(), page: selected.page, type: 'image', assetId, lettering: words.lettering, opacity: this.opacity(), ...area };
+    // What was selected makes room for them.
+    const old = new Set(current.chars);
+    const chars = typeInto(current, lettering.input!.next, lettering.input!.caret).text.chars.filter((char) => old.has(char));
+    const rest = chars.length === current.chars.length ? edits : this.withText(selected, { ...current, chars });
+    this.commit(withObject(rest, picture), undefined, { selected: itemOf(picture), typing: undefined, draft: undefined, lettering: undefined, tool: 'edit' });
   }
 
   /** Begins a new text where someone clicked, or in the box that they drew. */
