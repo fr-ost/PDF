@@ -15,9 +15,9 @@
  * Fields, bookmarks and layers of copied pages come along (see carryForm,
  * carryBookmarks and documentParts).
  */
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, degrees, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFRef, PDFStream, degrees, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
-import { isRedrawn } from '../forms/fields';
+import { isRedrawn, textOf } from '../forms/fields';
 import { drawAnswers } from '../forms/fill';
 import { BundledFonts } from '../text/bundledFonts';
 import { FontStore } from '../text/content';
@@ -29,6 +29,7 @@ import { inheritAuthorRestrictions, loadPdf, savePdf, type PdfSource } from './l
 import { emptyPage, repeatPage, setPageOrder } from './pageTree';
 import { destinationResolver, eachBookmark, pruneDocument, type DestinationResolver } from './prune';
 import { carryAttachments, carryLayers, renumberPageLabels, type LabelledPage } from './documentParts';
+import { addressCompleter } from './webAddresses';
 
 export interface PagePlanItem {
   /** Index into the sources array. */
@@ -156,6 +157,7 @@ const K = {
   S: PDFName.of('S'),
   D: PDFName.of('D'),
   GoTo: PDFName.of('GoTo'),
+  URI: PDFName.of('URI'),
 };
 
 /** Form actions name fields of the source form, which stays behind (with the values typed into them). */
@@ -217,6 +219,7 @@ function isolateForCopy(src: PDFDocument, pages: number[]): Isolation {
   }
   const replyTargets = new Map<string, { page: number; index: number }>();
   const resolve = destinationResolver(src);
+  const complete = addressCompleter(src);
   const swap = (dict: PDFDict, key: PDFName, value: PDFObject | undefined): void => {
     const before = dict.get(key);
     if (before === value) return;
@@ -244,6 +247,9 @@ function isolateForCopy(src: PDFDocument, pages: number[]): Isolation {
         const d = nameToArray(resolve, action.lookup(K.D));
         if (d) swap(action, K.D, d);
       }
+      // So does what their addresses may lack.
+      const address = action instanceof PDFDict && action.get(K.S) === K.URI ? textOf(action.lookup(K.URI)) : undefined;
+      if (address !== undefined && complete(address) !== address) swap(action as PDFDict, K.URI, PDFHexString.fromBytes(new TextEncoder().encode(complete(address))));
       for (const arr of destArrays(annot)) {
         if (seenArrays.has(arr)) continue;
         seenArrays.add(arr);

@@ -5,6 +5,7 @@ import { displayToUserMatrix, getPageGeometry, type Box, type PageGeometry } fro
 import type { Shape } from '../engines/layers';
 import { UPRIGHT, rectOf, uprightTurn } from '../engines/overlays';
 import { destinationResolver, type DestinationResolver } from '../engines/prune';
+import { addressCompleter } from '../engines/webAddresses';
 import { UNSEEN, textOf } from '../forms/fields';
 import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../matrix';
 import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup } from '../text/pdfObjects';
@@ -73,11 +74,13 @@ const written = (dict: PDFDict, key: string): string | undefined => textOf(looku
 
 export class NoteReader {
   private readonly resolve: DestinationResolver;
+  private readonly complete: (address: string) => string;
   private pages: Map<PDFObject, number> | undefined;
   private readonly names = new WeakMap<PDFDict, string>();
 
   constructor(private readonly doc: PDFDocument) {
     this.resolve = destinationResolver(doc);
+    this.complete = addressCompleter(doc);
   }
 
   /** The notes of a page that can be seen, from bottom to top. `copies` are parts of a link on further lines, by what they are copies of. */
@@ -125,7 +128,7 @@ export class NoteReader {
     const kind = getName(action, 'S');
     if (kind === 'URI') {
       const url = textOf(lookup(action, 'URI'));
-      return url === undefined ? undefined : { url };
+      return url === undefined ? undefined : { url: this.complete(url) };
     }
     const target = this.resolve(lookup(link, 'Dest') ?? (kind === 'GoTo' ? lookup(action, 'D') : undefined))?.get(0);
     if (!target) return undefined;

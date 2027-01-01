@@ -101,6 +101,8 @@ function useFitToViewport(ref: RefObject<HTMLElement | null>, active: boolean) {
 
 /** What someone should know about the chosen files. */
 function Notices({ tool, files, showResult }: { tool: ToolDefinition; files: FileListApi; showResult: boolean }) {
+  const signed = files.entries.filter((e) => e.signed);
+  const which = files.entries.length === 1 ? 'This PDF is' : signed.length === 1 ? `“${signed[0]!.name}” is` : `${signed.length} of these PDFs are`;
   return (
     <>
       {files.rejections.length > 0 ? (
@@ -121,9 +123,9 @@ function Notices({ tool, files, showResult }: { tool: ToolDefinition; files: Fil
           </ul>
         </Alert>
       ) : null}
-      {!tool.readOnly && files.entries.some((e) => e.signed) && !showResult ? (
-        <Alert tone="warning" className="mt-5" title="This PDF is digitally signed" data-testid="signed-warning">
-          Any change creates a new file, and the existing digital signatures will no longer be valid in it. Your signed original stays untouched.
+      {!tool.readOnly && signed.length > 0 && !showResult ? (
+        <Alert tone="warning" className="mt-5" title={`${which} digitally signed`} data-testid="signed-warning">
+          Any change creates a new file, and the existing digital signatures will no longer be valid in it. Your signed {signed.length > 1 ? 'originals stay' : 'original stays'} untouched.
         </Alert>
       ) : null}
       {files.entries.some((e) => e.large) && !showResult ? (

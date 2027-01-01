@@ -187,7 +187,16 @@ test.describe('file handling and errors', () => {
 test('warns before modifying a digitally signed PDF', async ({ app }) => {
   await openTool(app, 'rotate');
   await addFiles(app, [pdfFile('signed.pdf', await makeSignedFieldPdf())]);
-  await expect(app.getByTestId('signed-warning')).toBeVisible();
+  await expect(app.getByTestId('signed-warning')).toContainText('This PDF is digitally signed');
+});
+
+test('says which of several PDFs are digitally signed', async ({ app }) => {
+  const warning = app.getByTestId('signed-warning');
+  await openTool(app, 'merge');
+  await addFiles(app, [pdfFile('plain.pdf', await makeTextPdf({ pages: 1 })), pdfFile('contract.pdf', await makeSignedFieldPdf())]);
+  await expect(warning).toContainText('“contract.pdf” is digitally signed');
+  await addFiles(app, [pdfFile('offer.pdf', await makeSignedFieldPdf())]);
+  await expect(warning).toContainText('2 of these PDFs are digitally signed');
 });
 
 for (const [what, bytes] of [
