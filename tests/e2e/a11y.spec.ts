@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import { contract, registration } from './editorHelpers';
+import { click, contract, locate, registration, reviewed } from './editorHelpers';
 import { addFiles, expect, openTool, pdfFile, runPrimary, settled, test } from './fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from './fakeAi';
 import { makeImagePdf, makeProsePdf, makeTextPdf } from '../helpers/fixtures';
@@ -217,6 +217,28 @@ test.describe('accessibility', () => {
       await app.getByRole('button', { name: 'More ways to save' }).click();
       await expectAccessible(app, `${theme}: editor with places to sign`);
       await app.keyboard.press('Escape');
+      await goHome(app);
+    });
+  });
+
+  test('notes and links in the PDF editor, light and dark', async ({ app }) => {
+    test.setTimeout(90_000);
+    const file = await reviewed();
+    const bar = app.getByTestId('context-bar');
+    await inEachTheme(app, async (theme) => {
+      await openTool(app, 'edit');
+      await addFiles(app, [pdfFile('reviewed.pdf', file)]);
+      await expect(app.getByTestId('page-note').first()).toBeAttached();
+      await click(app, { x: 430, y: 142 });
+      await bar.getByRole('button', { name: /^Whole comment/ }).click();
+      await expectAccessible(app, `${theme}: editor with a comment`);
+      await app.keyboard.press('Escape');
+      await click(app, await locate(file, 'manual'));
+      await expect(bar.getByRole('button', { name: 'Select this link' })).toBeVisible();
+      await expectAccessible(app, `${theme}: editor with the text of a link`);
+      await bar.getByRole('button', { name: 'Select this link' }).click();
+      await bar.getByLabel('Opens').fill('not an address');
+      await expectAccessible(app, `${theme}: editor with a wrong address`);
       await goHome(app);
     });
   });

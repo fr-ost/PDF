@@ -25,6 +25,8 @@ export function useHotkeys(map: HotkeyMap, enabled = true): void {
       // Fields keep their own keys, including Ctrl/⌘+Z for text undo.
       if (isTyping(e.target)) return;
       const key = e.key.toLowerCase();
+      // An open menu is closed first. The browser does that.
+      if (key === 'escape' && document.querySelector(':popover-open')) return;
       const combo = `${e.shiftKey ? 'shift+' : ''}${mod ? 'mod+' : ''}${e.altKey ? 'alt+' : ''}${key}`;
       const fn = ref.current[combo];
       if (fn) {

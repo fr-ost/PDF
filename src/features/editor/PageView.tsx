@@ -56,10 +56,13 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
         const next = { fields: shown?.fields ?? NO_ANSWERS, isChanged: shown !== undefined };
         setPicture((old) => (old && old.fields === next.fields && old.isChanged === next.isChanged ? old : next));
       },
+      onNotes: (after, notes) => {
+        if (document.page(index)?.text.notes.length) editor.showNotes(index, after, notes);
+      },
     });
     painter.current = own;
     return () => own.close();
-  }, [document, fonts, index, showError]);
+  }, [document, editor, fonts, index, showError]);
 
   const live = useMemo((): Live | undefined => {
     if (selected?.page !== index) return undefined;

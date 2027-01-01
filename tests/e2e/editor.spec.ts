@@ -229,6 +229,17 @@ test.describe('adding to a document', () => {
     await expect(shape).toHaveCount(0);
     await app.keyboard.press('Control+Shift+z');
     await expect(shape).toHaveCount(1);
+    // The frame can be taken hold of, but not while the next one is drawn.
+    const edge = await onPage(app, { x: 360, y: 300 });
+    const pointer = (): Promise<string> => overlayOf(app).evaluate((overlay, { x, y }) => {
+      const { left, top } = overlay.getBoundingClientRect();
+      return getComputedStyle(document.elementFromPoint(left + x, top + y)!).cursor;
+    }, edge);
+    await app.keyboard.press('Escape');
+    expect(await pointer()).toBe('move');
+    await app.getByTestId('tool-draw').click();
+    expect(await pointer()).toBe('crosshair');
+    await app.getByTestId('tool-edit').click();
 
     await runPrimary(app);
     const out = await downloadResult(app);
@@ -258,7 +269,7 @@ test.describe('adding to a document', () => {
     await expect(app.getByRole('textbox', { name: 'Opens' })).toBeFocused();
     // Without an address the link cannot be saved.
     await app.getByTestId('primary-action').click();
-    await expect(app.getByText('This link has no address yet.', { exact: false })).toBeVisible();
+    await expect(app.getByText('This link does not open anything yet.', { exact: false })).toBeVisible();
     await app.getByRole('textbox', { name: 'Opens' }).fill('maria@example.com');
     await runPrimary(app);
     const out = await downloadResult(app);

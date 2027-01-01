@@ -1,11 +1,12 @@
 /**
- * What can be pointed at on a page: its texts and pictures, what was added to
- * it, and the frame, the handles and the caret of what is selected. Turns
- * clicks and drags into commands for the editor.
+ * What can be pointed at on a page: its texts and pictures, the notes of other
+ * apps, what was added to it, and the frame, the handles and the caret of what
+ * is selected. Turns clicks and drags into commands for the editor.
  */
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { pointsToSvgPath, type Area, type EditorObject } from '../../pdf/engines/annotations';
 import { applyMatrix, invertMatrix } from '../../pdf/matrix';
+import { BOUND, type NoteInfo } from '../../pdf/notes/model';
 import { cn } from '../../utils/cn';
 import { isEqual } from '../../utils/isEqual';
 import type { SignaturePlace } from '../../pdf/forms/model';
@@ -13,8 +14,10 @@ import type { PageEdits } from './edits';
 import { FieldLayer } from './FieldLayer';
 import type { ShownAnswers } from './fields';
 import type { Editor, EditorState, Grip, Item, Match, ToolId } from './editor';
+import { Handle, cornerCursor } from './Handle';
 import { markFrom } from './markup';
-import { areaAround, handlesOf, newId } from './objects';
+import { NoteFrame, NoteView } from './NoteView';
+import { areaAround, cornersOfArea, handlesOf, newId } from './objects';
 import { ObjectView, svgMatrix } from './ObjectView';
 import { colorAround } from './pageColor';
 import { cornersOf } from './pictures';
@@ -33,6 +36,8 @@ const PADDING = 5;
 const THRESHOLD = 3;
 /** Pictures that cover this much of the page are its background. */
 const BACKDROP = 0.85;
+/** Notes that cover this much of the page, such as a stamp across it, must not be in the way of what is below them. */
+const WIDE = 0.2;
 /** Sizes of what a click creates, in points. */
 const SHAPE_SIZE: Point = [120, 70];
 const LINE_LENGTH = 100;
@@ -54,8 +59,8 @@ function TextArea({ shown, pad, children, ...rest }: { shown: ShownText; pad: nu
   );
 }
 
-/** The document's own texts and pictures. `edits` and `version` say when they have changed. */
-const PageItems = memo(function PageItems({ editor, index, pad, selected }: { editor: Editor; index: number; pad: number; edits: PageEdits | undefined; version: number; /** Key of what is selected. */ selected: string | undefined }) {
+/** The document's own texts and pictures, and what other apps put above them. `edits`, `notes` and `version` say when they have changed. */
+const PageItems = memo(function PageItems({ editor, index, pad, reach, selected }: { editor: Editor; index: number; pad: number; reach: number; edits: PageEdits | undefined; notes: unknown; version: number; /** Key of what is selected. */ selected: string | undefined }) {
   const page = editor.document.page(index);
   if (!page) return null;
   const items = editor.items(index).filter(({ kind }) => kind !== 'object');
@@ -66,8 +71,14 @@ const PageItems = memo(function PageItems({ editor, index, pad, selected }: { ed
   const pictures = items.filter((item) => item.kind === 'image' && size(item) < BACKDROP * page.width * page.height);
   // Small texts can stand in front of large ones.
   const texts = items.filter(({ kind }) => kind === 'block').map((item) => ({ item, size: size(item) })).sort((a, b) => b.size - a.size);
+  const notes = items.flatMap((item) => (item.kind === 'note' ? { key: itemKey(item), note: editor.note(item)! } : []));
+  const isBelow = ({ note: { kind, box } }: { note: NoteInfo }): boolean => kind === 'link' || box.w * box.h > WIDE * page.width * page.height;
+  const isMarking = (entry: { note: NoteInfo }): boolean => !isBelow(entry) && BOUND.has(entry.note.kind);
+  const show = (entries: typeof notes): ReactNode => entries.map(({ key, note }) => <NoteView key={key} itemKey={key} note={note} reach={reach} isSelected={key === selected} />);
+  // A click on words that are marked or linked is for the words.
   return (
     <>
+      {show(notes.filter(isBelow))}
       {pictures.map((item) => {
         const picture = editor.picture(item)!;
         const key = itemKey(item);
@@ -77,6 +88,7 @@ const PageItems = memo(function PageItems({ editor, index, pad, selected }: { ed
           </g>
         );
       })}
+      {show(notes.filter(isMarking))}
       {texts.map(({ item }) => {
         const shown = editor.shown(item);
         const key = itemKey(item);
@@ -86,6 +98,7 @@ const PageItems = memo(function PageItems({ editor, index, pad, selected }: { ed
           </g>
         ) : null;
       })}
+      {show(notes.filter((entry) => !isBelow(entry) && !isMarking(entry)))}
     </>
   );
 });
@@ -110,18 +123,6 @@ function ObjectArea({ object, shown, pad, reach, isSelected }: { object: EditorO
       return <rect x={object.x} y={object.y} width={object.w} height={object.h} fill="transparent" stroke="transparent" strokeWidth={object.type === 'rect' ? Math.max(object.strokeWidth, reach) : 0} pointerEvents={isHollow ? 'stroke' : 'all'} />;
     }
   }
-}
-
-/** Which way the mouse pointer shows for a corner, seen from the middle. */
-const cornerCursor = ([x, y]: Point, [mx, my]: Point): string => ((x - mx) * (y - my) > 0 ? 'nwse-resize' : 'nesw-resize');
-
-function Handle({ at: [x, y], px, grip, cursor }: { at: Point; px: number; grip: Grip; cursor: string }) {
-  return (
-    <>
-      <circle cx={x} cy={y} r={4.5 * px} className="page-handle" />
-      <circle cx={x} cy={y} r={10 * px} fill="transparent" data-grip={grip} style={{ cursor, touchAction: 'none' }} />
-    </>
-  );
 }
 
 /** Frame and handles of what is selected, all of it a constant size on the screen. */
@@ -158,6 +159,8 @@ function Selection({ editor, item, px }: { editor: Editor; item: Item; px: numbe
       </>
     );
   }
+  const note = editor.note(item);
+  if (note) return <NoteFrame note={note} px={px} />;
   const object = editor.object(item);
   const area = object && editor.bounds(item);
   if (!area) return null;
@@ -271,8 +274,24 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
     };
   };
 
-  const beginMove = (item: Item, at: Point): Omit<Gesture, 'pointer'> => {
-    if (!isEqual(state.selected, item)) editor.select(item);
+  const itemAt = (element: Element | null | undefined): Item | undefined => {
+    const [kind, id] = element?.closest<SVGElement>('[data-item]')?.dataset.item?.split(/:(.*)/) ?? [];
+    return kind && id ? { page: index, kind: kind as Item['kind'], id } : undefined;
+  };
+  /** Another click on a note is for what lies below it. */
+  const goBelow = (item: Item, at: Point, { clientX, clientY }: { clientX: number; clientY: number }): void => {
+    const all = root.current!.ownerDocument.elementsFromPoint(clientX, clientY).filter((element) => root.current!.contains(element)).map(itemAt);
+    const below = all.find((other) => other && !isEqual(other, item));
+    if (!below) return;
+    if (editor.shown(below) && editor.isTypable(below)) editor.startTyping(below, positionIn(below, at));
+    else editor.select(below);
+  };
+
+  const beginMove = (item: Item, at: Point, event: PointerEvent): Omit<Gesture, 'pointer'> => {
+    const isNew = !isEqual(state.selected, item);
+    const isAgain = countClicks(event) === 1 && !isNew;
+    if (isNew) editor.select(item);
+    const press = { clientX: event.clientX, clientY: event.clientY };
     let drag: ((dx: number, dy: number) => void) | undefined;
     return {
       move: ([x, y], { shiftKey }) => {
@@ -282,14 +301,18 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
         const isFlat = Math.abs(dx) >= Math.abs(dy);
         drag(shiftKey && !isFlat ? 0 : dx, shiftKey && isFlat ? 0 : dy);
       },
-      end: () => drag && editor.drop(),
+      end: () => {
+        if (drag) editor.drop();
+        else if (isAgain && item.kind === 'note') goBelow(item, at, press);
+      },
     };
   };
 
   const beginResize = (item: Item, grip: Grip, at: Point): Omit<Gesture, 'pointer'> => {
     const object = editor.object(item);
     const line = object && (object.type === 'line' || object.type === 'arrow') ? object : undefined;
-    const handle = object && handlesOf(object).find(({ id }) => id === grip);
+    const note = editor.note(item);
+    const handle = (note ? cornersOfArea(note.box) : object ? handlesOf(object) : []).find(({ id }) => id === grip);
     const picture = typeof grip === 'number' && editor.picture(item);
     const corner = picture && cornersOf(picture, document.page(index)!.toView, picture.change?.matrix)[grip as 0];
     const from: Point = handle ? [handle.x, handle.y] : corner || at;
@@ -405,15 +428,14 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
   const begin = (event: PointerEvent, at: Point): Omit<Gesture, 'pointer'> | undefined => {
     const target = event.target as Element;
     const grip = target.closest<SVGElement>('[data-grip]')?.dataset.grip;
-    if (grip && own) return grip === 'move' ? beginMove(own, at) : beginResize(own, /^\d$/.test(grip) ? (Number(grip) as 0) : (grip as Grip), at);
+    if (grip && own) return grip === 'move' ? beginMove(own, at, event) : beginResize(own, /^\d$/.test(grip) ? (Number(grip) as 0) : (grip as Grip), at);
     if (!isEditing) return beginObject(at);
-    const [kind, id] = target.closest<SVGElement>('[data-item]')?.dataset.item?.split(/:(.*)/) ?? [];
-    if (!kind || !id) {
+    const item = itemAt(target);
+    if (!item) {
       editor.select(undefined);
       return undefined;
     }
-    const item: Item = { page: index, kind: kind as Item['kind'], id };
-    return editor.shown(item) && editor.isTypable(item) ? beginText(item, at, event) : beginMove(item, at);
+    return editor.shown(item) && editor.isTypable(item) ? beginText(item, at, event) : beginMove(item, at, event);
   };
 
   /** Takes the keyboard from a text or a field. */
@@ -450,8 +472,10 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
   const onKeyDown = (event: KeyboardEvent): void => {
     if (typing || event.ctrlKey || event.metaKey || event.altKey || isInForm(event)) return;
     if (event.key === 'Enter') {
+      const address = root.current!.ownerDocument.querySelector<HTMLInputElement>('[data-link-address]');
       if (!own) editor.selectNext(index, 1);
       else if (editor.shown(own)) editor.startTyping(own, { offset: editor.shown(own)!.layout.length });
+      else if (address) address.focus();
       else return;
     } else if (event.key !== 'Tab' || !own || !editor.selectNext(index, event.shiftKey ? -1 : 1)) return;
     event.preventDefault();
@@ -478,7 +502,7 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
         ref={root}
         tabIndex={0}
         role="group"
-        aria-label={`Page ${index + 1}. Press Enter to go through its texts and pictures.`}
+        aria-label={`Page ${index + 1}. Press Enter to go through what is on it.`}
         data-testid="editor-overlay"
         data-page={index}
         className={cn('page-overlay absolute inset-0 select-none', isEditing ? 'is-editing' : tool === 'text' ? 'cursor-text touch-none' : 'cursor-crosshair touch-none')}
@@ -490,15 +514,13 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
         onPointerCancel={onPointerEnd}
       >
         <svg {...canvasOf(width, height)}>
-          <g pointerEvents={isEditing ? undefined : 'none'}>
-            <PageItems editor={editor} index={index} pad={2 * px} edits={edits.pages[index]} version={version} selected={own && itemKey(own)} />
-          </g>
+          <PageItems editor={editor} index={index} pad={2 * px} reach={12 * px} edits={edits.pages[index]} notes={state.notes[index]} version={version} selected={own && itemKey(own)} />
         </svg>
         {picture ? <FieldLayer session={session} index={index} edits={edits.pages[index]} version={version} active={state.field?.page === index ? state.field : undefined} zoom={zoom} picture={picture} isUsable={isEditing} onLeave={leave} /> : null}
         <SignaturePlaces editor={editor} places={places} wanted={state.place} zoom={zoom} isUsable={isEditing} onSign={onSign} />
         {/* What was added lies on top of the fields. Beside it, they get the pointer. */}
         <svg {...canvasOf(width, height)} pointerEvents="none">
-          <g pointerEvents={isEditing ? 'visiblePainted' : 'none'}>
+          <g pointerEvents="visiblePainted">
             {objects.map((object) => {
               const item: Item = { page: index, kind: 'object', id: object.id };
               return (

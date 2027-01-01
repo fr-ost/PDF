@@ -12,6 +12,7 @@ import { BOUND, type NoteInfo, type NoteKind } from '../../pdf/notes/model';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
 import type { Align, BlockChange, BlockInfo, ImageChange, ImageInfo, StyleInfo } from '../../pdf/text/model';
+import { byId } from '../../utils/byId';
 import { isEqual } from '../../utils/isEqual';
 import { EMPTY_EDITS, withBlock, withField, withImage, withNote, withObject, withoutObject, type Edits, type PageEdits } from './edits';
 import { findAll, type FindOptions } from './findText';
@@ -155,18 +156,18 @@ export class Editor {
   // --- What is there ----------------------------------------------------------------
 
   private blockOf({ page, kind, id }: Item): BlockInfo | undefined {
-    return kind === 'block' ? this.document.page(page)?.text.blocks.find((block) => block.id === id) : undefined;
+    return kind === 'block' ? byId(this.document.page(page)?.text.blocks, id) : undefined;
   }
 
   private imageOf({ page, kind, id }: Item): ImageInfo | undefined {
-    return kind === 'image' ? this.document.page(page)?.text.images.find((image) => image.id === id) : undefined;
+    return kind === 'image' ? byId(this.document.page(page)?.text.images, id) : undefined;
   }
 
   /** The added object that an item stands for. */
   object({ kind, id }: Item): EditorObject | undefined {
     if (kind !== 'object') return undefined;
     const { edits, draft } = this.state;
-    return edits.objects.find((object) => object.id === id) ?? (draft?.id === id ? draft : undefined);
+    return byId(edits.objects, id) ?? (draft?.id === id ? draft : undefined);
   }
 
   /** What was changed of a text of the document. */
@@ -189,13 +190,12 @@ export class Editor {
 
   /** A note, a marking or a link of the document as it is now. Undefined if it is gone. */
   note({ page, kind, id }: Item): NoteInfo | undefined {
-    const isIt = (note: NoteInfo): boolean => note.id === id;
-    const original = kind === 'note' ? this.document.page(page)?.text.notes.find(isIt) : undefined;
+    const original = kind === 'note' ? byId(this.document.page(page)?.text.notes, id) : undefined;
     const edits = this.state.edits.pages[page];
     const { area, url, deleted } = edits?.notes[id] ?? {};
     if (!original || deleted) return undefined;
     const last = this.state.notes[page];
-    const shown = last?.notes.find(isIt);
+    const shown = byId(last?.notes, id);
     // Some go together with their words.
     if (last && !shown && last.after === edits) return undefined;
     const isBack = !area && last?.after?.notes[id]?.area !== undefined;
@@ -506,8 +506,9 @@ export class Editor {
     const { selected, edits, defaults } = this.state;
     const object = selected && this.object(selected);
     if (selected && this.note(selected)?.kind === 'link' && look.url !== undefined) {
-      const original = this.document.page(selected.page)?.text.notes.find(({ id }) => id === selected.id);
-      this.commit(withNote(edits, selected.page, selected.id, { url: look.url === original?.url ? undefined : look.url }), `change-url-${this.step}`);
+      const original = byId(this.document.page(selected.page)?.text.notes, selected.id);
+      // Without an address of its own, a link leads where it led before.
+      this.commit(withNote(edits, selected.page, selected.id, { url: look.url === (original?.url ?? '') ? undefined : look.url }), `change-url-${this.step}`);
     }
     if (!object) return;
     const own = Object.fromEntries(Object.entries(look).filter(([key]) => key in object));

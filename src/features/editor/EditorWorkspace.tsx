@@ -24,8 +24,10 @@ import { loadImageAsset } from '../shared/imageAsset';
 import { ContextBar } from './ContextBar';
 import { BackToPage } from './controls';
 import type { Item, ToolId } from './editor';
+import type { Edits } from './edits';
 import { FindBar, NOTHING_FOUND, type Found } from './FindBar';
 import { useEditorState, useHasChanges, useLatest, useSession } from './hooks';
+import { NOTE_KINDS, gistOf } from './noteKinds';
 import { newId } from './objects';
 import { PageList } from './PageList';
 import { Pages } from './Pages';
@@ -278,14 +280,16 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
 
   const save = (isFinal = false): void => {
     if (isBusy || !(bar.isChanged || isFinal)) return;
-    const unfinished = state.edits.objects.find((object) => object.type === 'link' && !linkTarget(object.url));
+    const unfinished = unfinishedLink(state.edits);
     if (!unfinished) {
       onSave(isFinal);
       return;
     }
-    editor.select({ page: unfinished.page, kind: 'object', id: unfinished.id });
-    stage.goTo(unfinished.page);
-    toast.show('This link has no address yet. Enter one, or delete the link.', 'error');
+    editor.select(unfinished);
+    const area = editor.bounds(unfinished);
+    if (area) stage.show(unfinished.page, area);
+    else stage.goTo(unfinished.page);
+    toast.show('This link does not open anything yet. Enter a web or email address, or delete the link.', 'error');
   };
 
   useEffect(() => {
@@ -430,6 +434,14 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   );
 }
 
+/** A link that would not work in the saved file. */
+function unfinishedLink({ objects, pages }: Edits): Item | undefined {
+  const added = objects.find((object) => object.type === 'link' && !linkTarget(object.url));
+  if (added) return { page: added.page, kind: 'object', id: added.id };
+  return Object.entries(pages).flatMap(([page, { notes }]) =>
+    Object.values(notes).flatMap(({ id, url, deleted }): Item[] => (url === undefined || deleted || linkTarget(url) ? [] : [{ page: Number(page), kind: 'note', id }])))[0];
+}
+
 const NAMES: Partial<Record<EditorObject['type'], string>> = { draw: 'Drawing', rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow', highlight: 'Marking', whiteout: 'Whiteout', mark: 'Mark', link: 'Link', image: 'Added picture', signature: 'Signature' };
 
 /** What a screen reader says when something is selected. */
@@ -438,5 +450,8 @@ function describe(item: Item | undefined, { editor }: Session): string {
   const text = editor.shown(item)?.text.chars.map((char) => char.text).join('');
   if (text !== undefined) return `Text selected: ${text.slice(0, 120)}. Press Enter to edit it.`;
   const object = editor.object(item);
-  return `${(object && NAMES[object.type]) ?? 'Picture'} selected.`;
+  const note = editor.note(item);
+  const gist = note && gistOf(note)?.slice(0, 200);
+  const name = note ? NOTE_KINDS[note.kind].name : ((object && NAMES[object.type]) ?? 'Picture');
+  return `${name} selected${gist ? `: ${gist}` : ''}.${(note?.kind ?? object?.type) === 'link' ? ' Press Enter to change its address.' : ''}`;
 }

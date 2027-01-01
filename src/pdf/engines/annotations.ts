@@ -173,16 +173,27 @@ export function markPath({ mark, x, y, w, h }: Pick<MarkObject, 'mark' | keyof A
   return { path: `M ${at(0.16, 0.5)} A ${0.34 * w} ${0.34 * h} 0 1 0 ${at(0.84, 0.5)} A ${0.34 * w} ${0.34 * h} 0 1 0 ${at(0.16, 0.5)} Z` };
 }
 
-const LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+/** Chrome takes almost anything for the name of a server, even words with spaces between them. */
+const hasServer = ({ hostname }: URL): boolean => /^(\[[\da-f:.]+\]|[\w-]+(\.[\w-]+)*\.?)$/i.test(hostname);
+
+/** The kinds of addresses that links can open, and whether one of them is complete. */
+const OPENABLE: Readonly<Record<string, (url: URL) => boolean>> = {
+  'http:': hasServer,
+  'https:': hasServer,
+  'mailto:': ({ pathname, search }) => pathname.includes('@') || search !== '',
+  'tel:': ({ pathname }) => /\d/.test(pathname),
+};
 
 /** The address a link opens, completed the way someone would mean it. None if it is not one that can be opened safely. */
 export function linkTarget(input: string): string | undefined {
   const text = input.trim();
   if (!text) return undefined;
-  const complete = /^[a-z][a-z\d+.-]*:/i.test(text) ? text : /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(text) ? `mailto:${text}` : `https://${text}`;
+  // What stands before a port is not the kind of an address.
+  const hasKind = /^[a-z][a-z\d+-]*:/i.test(text) && !/^localhost:\d/i.test(text);
+  const complete = hasKind ? text : /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(text) ? `mailto:${text}` : `https://${text}`;
   try {
     const url = new URL(complete);
-    return LINK_SCHEMES.has(url.protocol) ? url.href : undefined;
+    return OPENABLE[url.protocol]?.(url) ? url.href : undefined;
   } catch {
     return undefined;
   }

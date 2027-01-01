@@ -3,7 +3,7 @@
  * it is, so that someone who changes the look of a word can go on typing.
  */
 import { createContext, useContext, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type MouseEvent, type ReactNode, type ToggleEvent } from 'react';
-import { Check, ChevronDown, Minus, Plus, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Info, Minus, Plus, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
 /** Gives the keyboard back to the page, for controls that need it themselves. */
@@ -15,9 +15,9 @@ const BUTTON = 'inline-flex h-8 shrink-0 select-none items-center justify-center
 const REST = 'text-fg-muted hover:bg-surface-3/70 hover:text-fg';
 const ON = 'bg-primary-soft text-primary';
 
-export function BarButton({ icon: Icon, label, shortcut, isOn, isDanger, children, className, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> & {
+export function BarButton({ icon: Icon, label, shortcut, isOn, isDanger, children, className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: LucideIcon;
-  /** Also what the button is called when it shows no text. */
+  /** Also what the button is called when it shows no text. With a text that is not enough, give an `aria-label`, too. */
   label: string;
   shortcut?: string;
   /** For switches: whether it is on. */
@@ -73,6 +73,17 @@ export function PopoverButton({ label, value, face, children, width = 232, class
         {children}
       </div>
     </>
+  );
+}
+
+/** Something to know, in a few words. */
+export function Note({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warning' }) {
+  const Icon = tone === 'info' ? Info : TriangleAlert;
+  return (
+    <p className={cn('flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[12.5px]', tone === 'info' ? 'text-fg-muted' : 'text-warning')}>
+      <Icon size={14} aria-hidden className="shrink-0" />
+      <span>{children}</span>
+    </p>
   );
 }
 
@@ -233,6 +244,37 @@ export function Choices<T extends string>({ label, value, onChange, options }: {
         </button>
       ))}
     </div>
+  );
+}
+
+/** What a link opens. */
+export function AddressField({ value, isWrong, onChange }: { value: string; isWrong: boolean; onChange: (value: string) => void }) {
+  const back = useContext(BackToPage);
+  return (
+    <>
+      <label className="flex shrink-0 items-center gap-2 pl-1.5 text-[13px] font-medium">
+        Opens
+        <input
+          type="text"
+          inputMode="url"
+          data-link-address
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="example.com or name@example.com"
+          value={value}
+          aria-invalid={isWrong || undefined}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            back();
+          }}
+          className="h-8 w-72 rounded-lg border border-line-strong/80 bg-surface px-2.5 text-[13px] font-normal outline-none placeholder:text-fg-subtle focus:border-primary aria-[invalid=true]:border-danger dark:bg-surface-2/60"
+        />
+      </label>
+      {isWrong ? <Note tone="warning">This is not a web or email address.</Note> : null}
+    </>
   );
 }
 

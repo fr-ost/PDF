@@ -168,4 +168,14 @@ describe('notes, markings and links of a document', () => {
       expect(editor.notesHere()).toEqual([]);
     }
   });
+
+  it('answer at once, however many there are', () => {
+    const many = Array.from({ length: 30_000 }, (_, i) => areaNote(`n${i}`, 'rectangle', [i % 600, i % 800, 10, 10]));
+    const full: PageModel = { ...page, text: { ...page.text, notes: many } };
+    editor = new Editor({ pageCount: 1, page: () => full, book, form: { calculations: [], signatures: [] } }, () => clock);
+    editor.showNotes(0, undefined, many);
+    const start = performance.now();
+    expect(editor.items(0)).toHaveLength(many.length + 3);
+    expect(performance.now() - start).toBeLessThan(600);
+  });
 });

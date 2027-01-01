@@ -603,6 +603,10 @@ html.theme-reveal::view-transition-group(*) {
   .page-picture {
     cursor: move;
   }
+  /* With a tool for something new, what is there already must not change the pointer. */
+  .page-overlay:not(.is-editing) [data-item] * {
+    pointer-events: none;
+  }
   .is-editing .page-text {
     stroke: color-mix(in srgb, var(--page-accent) 20%, transparent);
   }
@@ -614,6 +618,44 @@ html.theme-reveal::view-transition-group(*) {
   .is-editing .is-selected :is(.page-text, .page-picture) {
     stroke: transparent;
     fill: transparent;
+  }
+  /* What other apps put above the page. The page itself shows what it looks like. */
+  .page-note {
+    cursor: move;
+  }
+  .page-note.is-bound {
+    cursor: pointer;
+  }
+  .page-note-area {
+    fill: transparent;
+    stroke: transparent;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    transition: stroke 120ms, fill 120ms;
+  }
+  .page-note-line {
+    fill: none;
+    stroke: transparent;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: stroke 120ms;
+  }
+  .is-editing .page-note:not(.is-selected):hover .page-note-area {
+    stroke: var(--page-accent);
+    fill: color-mix(in srgb, var(--page-accent) 5%, transparent);
+  }
+  .is-editing .page-note.is-link:hover .page-note-area {
+    stroke-dasharray: 4 3;
+  }
+  .is-editing .page-note:not(.is-selected):hover .page-note-line {
+    stroke: color-mix(in srgb, var(--page-accent) 22%, transparent);
+  }
+  .page-note-icon {
+    fill: #fcd34d;
+    stroke: #713f12;
+  }
+  .page-note-icon path + path {
+    fill: none;
   }
   .is-selected {
     touch-action: none;

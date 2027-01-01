@@ -1,5 +1,5 @@
 /** The bar below the tools: everything about what is selected or about the chosen tool. */
-import { useMemo, type ReactNode } from 'react';
+import { useMemo } from 'react';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRight, Bold, BringToFront, CalendarDays, Check, Circle, CircleSmall, Copy, FormInput, Highlighter, ImageUp, Info, Italic,
   Minus, PenLine, Signature, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
@@ -10,13 +10,13 @@ import { shownText } from '../../pdf/forms/layout';
 import { BUNDLED_FACES, bundledFace } from '../../pdf/text/bundled';
 import type { Align } from '../../pdf/text/model';
 import { isMac } from '../../app/shell/CommandPalette';
-import { cn } from '../../utils/cn';
-import { BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, OpacityButton, Separator, SizeField, WidthButton } from './controls';
+import { AddressField, BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, Note, OpacityButton, Separator, SizeField, WidthButton } from './controls';
 import type { FieldSpot, Item, ToolId } from './editor';
 import { descriptionOf, missingLetters, unmetExpectation } from './fields';
 import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
 import { useDocument, useEditorState } from './hooks';
 import { withColor, withSize } from './looks';
+import { NoteChips, NoteControls } from './NoteControls';
 import type { Session } from './session';
 import { runsOf } from './shownText';
 import { toggleFace, toggleLine } from './textCommands';
@@ -29,16 +29,6 @@ const ALIGNMENTS: { value: Align; label: string; icon: LucideIcon }[] = [
   { value: 'right', label: 'Align right', icon: AlignRight },
   { value: 'justify', label: 'Justify', icon: AlignJustify },
 ];
-
-function Note({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warning' }) {
-  const Icon = tone === 'info' ? Info : TriangleAlert;
-  return (
-    <p className={cn('flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[12.5px]', tone === 'info' ? 'text-fg-muted' : 'text-warning')}>
-      <Icon size={14} aria-hidden className="shrink-0" />
-      {children}
-    </p>
-  );
-}
 
 const same = <T,>(values: readonly T[]): T | undefined => (values.every((value) => value === values[0]) ? values[0] : undefined);
 
@@ -156,29 +146,8 @@ function ObjectControls({ object, session, item, onRedraw, onShowPlace }: { obje
           <WhiteoutNote />
         </>
       );
-    case 'link': {
-      const isWrong = object.url.trim() !== '' && !linkTarget(object.url);
-      return (
-        <>
-          <label className="flex shrink-0 items-center gap-2 pl-1.5 text-[13px] font-medium">
-            Opens
-            <input
-              type="text"
-              inputMode="url"
-              data-link-address
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="example.com or name@example.com"
-              value={object.url}
-              aria-invalid={isWrong || undefined}
-              onChange={(event) => editor.change({ url: event.target.value })}
-              className="h-8 w-72 rounded-lg border border-line-strong/80 bg-surface px-2.5 text-[13px] font-normal outline-none placeholder:text-fg-subtle focus:border-primary aria-[invalid=true]:border-danger dark:bg-surface-2/60"
-            />
-          </label>
-          {isWrong ? <Note tone="warning">This is not a web or email address.</Note> : null}
-        </>
-      );
-    }
+    case 'link':
+      return <AddressField value={object.url} isWrong={object.url.trim() !== '' && !linkTarget(object.url)} onChange={(url) => editor.change({ url })} />;
     case 'image':
       return opacity;
     case 'signature':
@@ -365,7 +334,8 @@ export function ContextBar({ session, page, onReplace, onDate, onRedraw, onShowP
   const object = selected && editor.object(selected);
   const isText = selected && editor.shown(selected) !== undefined;
   const isPicture = selected && editor.picture(selected) !== undefined;
-  const isThere = isText || isPicture || object;
+  const note = selected && editor.note(selected);
+  const isThere = isText || isPicture || object || note;
   const isDraft = object?.type === 'text' && object.chars.length === 0;
   return (
     <div role="toolbar" aria-label={isThere ? 'Selection' : 'Tool settings'} className="flex h-11 shrink-0 items-center border-b border-line bg-surface-2/50" data-testid="context-bar">
@@ -379,6 +349,8 @@ export function ContextBar({ session, page, onReplace, onDate, onRedraw, onShowP
             </BarButton>
             <OpacityButton value={editor.opacity()} onChange={(value) => editor.setOpacity(value)} />
           </>
+        ) : note ? (
+          <NoteControls editor={editor} item={selected} note={note} />
         ) : object && object.type !== 'text' ? (
           <ObjectControls object={object} session={session} item={selected} onRedraw={onRedraw} onShowPlace={onShowPlace} />
         ) : field ? (
@@ -390,6 +362,7 @@ export function ContextBar({ session, page, onReplace, onDate, onRedraw, onShowP
       {isThere ? (
         <span className="flex shrink-0 items-center gap-0.5 pr-3">
           <Separator />
+          <NoteChips editor={editor} />
           {object && !isDraft ? (
             <>
               <BarButton icon={Copy} label="Duplicate" shortcut={`${MOD}D`} onClick={() => editor.duplicate()} />

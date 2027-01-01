@@ -1,7 +1,9 @@
 /** Documents for the editor and ways to point at what is on their pages. */
 import { expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { FLAG, makeForm, string } from '../helpers/forms';
+import { pagesWithNotes, quadsOf } from '../helpers/notes';
 import { openWithPdfjs } from '../helpers/pdfjs';
+import { textWidth } from '../helpers/typeset';
 import { addFiles, openTool, pdfFile } from './fixtures';
 
 /** A document as Chrome prints it: parts of real fonts, pictures, exact positions. */
@@ -184,4 +186,31 @@ export async function contract(): Promise<Uint8Array> {
     [widget({ T: string('landlord'), FT: 'Sig', Rect: rect(LANDLORD) })],
   ]);
   return doc.save();
+}
+
+const MANUAL = 'Read the manual before you start.';
+export const PAYMENT = 'Payment is due within thirty days.';
+const REVIEWED_SIZE = 16;
+/** The area of some words in one of the lines, whose baseline is at `y`. */
+export const wordsIn = (line: string, words: string, y: number): [number, number, number, number] => {
+  const x = 72 + textWidth(line.slice(0, line.indexOf(words)), REVIEWED_SIZE);
+  return [x, y - 4, x + textWidth(words, REVIEWED_SIZE), y + 13];
+};
+
+/** A page that two people have worked on, and a second one. */
+export async function reviewed(): Promise<Uint8Array> {
+  const doc = await pagesWithNotes(({ note, drawing }) => {
+    const [link, marked] = [wordsIn(MANUAL, 'manual', 700), wordsIn(PAYMENT, 'thirty days', 640)];
+    const comment = note('Text', [420, 640, 440, 660], { T: string('Anna'), Contents: string('Is this still right? I thought that we had agreed on sixty.') });
+    return [[
+      note('Link', link, { Border: [0, 0, 0], A: { S: 'URI', URI: string('https://example.com/manual') } }),
+      note('Highlight', marked, { QuadPoints: quadsOf(marked), C: [1, 0.9, 0.2] }),
+      comment,
+      note('Popup', [450, 560, 590, 660], { Parent: comment }),
+      note('Text', [420, 640, 440, 660], { T: string('Ben'), IRT: comment, Contents: string('Only until May.') }),
+      note('Square', [60, 688, 400, 722], { C: [0.1, 0.5, 0.2], BS: { W: 2 } }),
+      note('Stamp', [380, 400, 480, 450], { AP: { N: drawing('0.8 0.1 0.2 rg 0 0 100 50 re f', 100, 50) } }),
+    ], []];
+  }, { content: `BT /F1 ${REVIEWED_SIZE} Tf 72 700 Td (${MANUAL}) Tj 0 -60 Td (${PAYMENT}) Tj ET` });
+  return doc.save({ useObjectStreams: false });
 }
