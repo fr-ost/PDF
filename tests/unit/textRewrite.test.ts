@@ -57,6 +57,17 @@ describe('replacing text', () => {
     expect(texts(wide)).toContain('Broad words');
   });
 
+  it('leaves lines where they are that begin with spaces', async () => {
+    const title = 'Centred, as it were';
+    const doc = await pageWith(`BT /F1 12 Tf 1 0 0 1 72 700 Tm (    Hello there) Tj 1 0 0 1 ${306 - textWidth(title, 12) / 2 - textWidth('  ', 12)} 500 Tm (  ${title}) Tj ET`);
+    const before = await openPage(doc);
+    const page = await change(doc, ({ infos }) => infos.map((info) => ({ id: info.id, edit: { ...original(info), chars: [...original(info).chars, { text: '!', style: 0 }] } })));
+    expect(texts(page)).toEqual(['Hello there!', `${title}!`]);
+    expect(page.infos[0]!.lines[0]!.s0).toBeCloseTo(before.infos[0]!.lines[0]!.s0, 2);
+    const { s0, s1 } = page.infos[1]!.lines[0]!;
+    expect((s0 + s1) / 2).toBeCloseTo(306, 1);
+  });
+
   it('works in turned, scaled and flipped coordinate systems', async () => {
     const doc = await pageWith(
       'q 1 0 0 -1 0 792 cm BT /F1 1 Tf 12 0 0 -12 50 92 Tm (Flipped page) Tj ET Q BT /F1 10 Tf 0 1 -1 0 300 400 Tm (Going up) Tj ET q 0.5 0 0 0.5 0 0 cm BT /F1 24 Tf 80 Tz 200 1000 Td (Half size) Tj ET Q',

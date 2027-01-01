@@ -72,7 +72,8 @@ export interface TextBlock {
 
 /** The text blocks of a page in drawing order. */
 export function layoutText(content: PageContent, pageBox: Box, shows: readonly TextShow[] = content.shows.filter((show) => !show.hidden)): TextBlock[] {
-  const lines = joinLeadIns(readLines(content, shows));
+  // Spaces before the first letter say nothing that its place does not say as well.
+  const lines = joinLeadIns(readLines(content, shows).map((line) => ({ ...line, chars: line.chars.slice(line.chars.findIndex((char) => !isSpace(char))) })));
   const groups = new Map<string, TextLine[]>();
   for (const line of lines) {
     const key = `${line.frame.angle}|${line.vertical}`;
