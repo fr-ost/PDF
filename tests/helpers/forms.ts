@@ -14,7 +14,7 @@ export interface FormTools {
   /** A place on a page: a field of its own, or one of `parent`. */
   widget: (entries: Entries, parent?: PDFRef) => PDFRef;
   /** A drawing of the given size, for appearances. */
-  drawing: (content: string, width?: number, height?: number) => PDFRef;
+  drawing: (content: string, width?: number, height?: number, resources?: Record<string, unknown>) => PDFRef;
 }
 
 /** Flags of fields. */
@@ -35,7 +35,7 @@ export async function makeForm(pages: (tools: FormTools) => PDFRef[][], acroForm
       context,
       field: add,
       widget: (entries, parent) => add({ Type: 'Annot', Subtype: 'Widget', F: 4, ...entries }, parent),
-      drawing: (content, width = 12, height = 12) => context.register(context.flateStream(content, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, width, height] })),
+      drawing: (content, width = 12, height = 12, Resources) => context.register(context.flateStream(content, { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, width, height], ...(Resources && { Resources }) } as never)),
     };
     return pages(tools).map((Annots) => ({ content: '', extra: { Annots } }));
   });

@@ -52,6 +52,7 @@ const N = {
   AcroForm: PDFName.of('AcroForm'),
   Btn: PDFName.of('Btn'),
   Fields: PDFName.of('Fields'),
+  CO: PDFName.of('CO'),
   Opt: PDFName.of('Opt'),
   StructTreeRoot: PDFName.of('StructTreeRoot'),
   MCR: PDFName.of('MCR'),
@@ -354,7 +355,7 @@ export function keepOptions(field: PDFDict, isKept: readonly boolean[]): void {
   field.set(N.Opt, field.context.obj(options.asArray().filter((_, i) => isKept[i])));
 }
 
-/** Returns the removed fields: the calculation order and buttons may still refer to them. */
+/** Returns the removed fields: buttons may still refer to them. */
 function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pagesRemoved: boolean): Set<string> {
   const removed = new Set<string>();
   const acroForm = doc.catalog.lookup(N.AcroForm);
@@ -394,6 +395,8 @@ function pruneAcroForm(doc: PDFDocument, isGoneRef: (ref: PDFRef) => boolean, pa
   for (let i = fields.size() - 1; i >= 0; i--) {
     if (!pruneNode(fields.get(i), 0)) fields.remove(i);
   }
+  const order = acroForm.lookup(N.CO);
+  if (removed.size && order instanceof PDFArray) acroForm.set(N.CO, ctx.obj(order.asArray().filter((ref) => !(ref instanceof PDFRef && removed.has(refKey(ref))))));
   return removed;
 }
 

@@ -1,5 +1,5 @@
 /** Saves what was done in the editor: answers in forms, changes of the document's own text and pictures, then everything that was added. */
-import { BlendMode, LineCapStyle, PDFString, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
+import { BlendMode, LineCapStyle, PDFName, PDFStream, PDFString, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFDocument, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { fillForm } from '../forms/fill';
 import type { Answers } from '../forms/model';
@@ -12,11 +12,13 @@ import { forgetText, type MarkedPassage } from '../text/structure';
 import { arrowHeadPath, arrowShaftEnd, linkTarget, markPath, markupBox, pointsToSvgPath, signatureToPoints, type DocumentEdits, type EditorObject, type LinkObject, type TextObject } from './annotations';
 import type { ProgressFn } from './assemble';
 import { clamp, parseHexColor, withDisplaySpace } from './drawing';
+import { Flattener, type Layer } from './flatten';
 import { applyMatrix, displayToUserMatrix, getPageGeometry } from './geometry';
+import { shapeOf } from './layers';
 import { loadPdf, savePdf, type PdfSource } from './load';
 
 export async function exportEdits(source: PdfSource, edits: DocumentEdits, files: EngineFiles, progress: ProgressFn = () => undefined): Promise<Uint8Array> {
-  const { objects, assets, pages: changes = {}, usedCodes = {} } = edits;
+  const { objects, assets, pages: changes = {}, usedCodes = {}, isFinal = false } = edits;
   const { doc } = await loadPdf(source);
   const pages = doc.getPages();
   const bundled = new BundledFonts(files.loadFontFile);
@@ -32,7 +34,8 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
   const changed = Object.entries(changes).filter(([, { blocks, images }]) => blocks?.length || images?.length);
   const byPage = new Map<number, EditorObject[]>();
   for (const object of objects) if (pages[object.page]) byPage.set(object.page, [...(byPage.get(object.page) ?? []), object]);
-  const steps = changed.length + byPage.size;
+  const shown = isFinal ? pages.keys() : byPage.keys();
+  const steps = changed.length + (isFinal ? pages.length : byPage.size);
   let done = 0;
 
   const fonts = new FontStore(files.loadCMap, usedCodes);
@@ -44,12 +47,16 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
     progress(++done / steps);
   }
   forgetText(doc, passages);
-  for (const [index, list] of byPage) {
+  const flattener = new Flattener(doc, fonts, bundled, isFinal);
+  const layerOf = (object: EditorObject): Layer => ({ shape: shapeOf(object, (text) => painter.size(text)), isOpaque: isOpaque(object, doc, pictures) });
+  for (const index of shown) {
+    const list = byPage.get(index) ?? [];
     for (const object of list) {
       if (object.type === 'image') await embed(object.assetId);
       if (object.type === 'text') await painter.prepare(object);
     }
-    withDisplaySpace(pages[index]!, (g) => {
+    await flattener.settle(index, list.filter(({ type }) => type !== 'link').map(layerOf));
+    if (list.length) withDisplaySpace(pages[index]!, (g) => {
       for (const object of list) {
         if (object.type === 'text') painter.draw(pages[index]!, object, object.x, g.height - object.y, clamp(object.opacity, 0.05, 1));
         else drawObjectOnPage(pages[index]!, g.height, object, pictures);
@@ -57,8 +64,17 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
     });
     progress(++done / steps);
   }
+  flattener.finish();
   bundled.finish(doc);
   return savePdf(doc);
+}
+
+/** Whether nothing can be seen through something that was added. */
+function isOpaque(object: EditorObject, doc: PDFDocument, pictures: ReadonlyMap<string, PDFRef>): boolean {
+  if (object.opacity < 0.95) return false;
+  if (object.type !== 'image') return object.type === 'whiteout' || ((object.type === 'rect' || object.type === 'ellipse') && object.fill !== null);
+  const picture = doc.context.lookup(pictures.get(object.assetId));
+  return picture instanceof PDFStream && !picture.dict.has(PDFName.of('SMask'));
 }
 
 function drawObjectOnPage(

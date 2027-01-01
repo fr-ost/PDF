@@ -109,6 +109,8 @@ export interface DocumentEdits {
   pages?: Record<number, PageChanges>;
   /** What the editing session found out about the document's fonts, see EditSession.usedCodes. */
   usedCodes?: Record<string, number[]>;
+  /** Fields and notes become part of their pages, so that nobody can change them any more. */
+  isFinal?: boolean;
 }
 
 /** Smooth SVG path through points using quadratic curves between midpoints. */

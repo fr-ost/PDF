@@ -55,6 +55,8 @@ export async function renderPage(bytes: Uint8Array, pageNumber = 1, scale = 1) {
   return {
     width: canvas.width,
     height: canvas.height,
+    /** Red, green, blue and opacity of all pixels. */
+    data,
     pixel(x: number, y: number): [number, number, number] {
       const px = Math.min(canvas.width - 1, Math.max(0, Math.round(x * scale)));
       const py = Math.min(canvas.height - 1, Math.max(0, Math.round(y * scale)));
