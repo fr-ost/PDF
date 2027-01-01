@@ -11,26 +11,14 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { addFiles, openTool, pdfFile, settled } from '../e2e/fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from '../e2e/fakeAi';
 import { makeImagePdf, makeProsePdf } from '../helpers/fixtures';
+import { proposal, workInEditor } from './samples';
 
 const DIST = resolve(import.meta.dirname, '../../dist');
 const RAW = resolve(import.meta.dirname, '../../store-assets/source/raw');
 const out = (name: string) => join(RAW, `${name}.png`);
-
-async function reportPdf() {
-  const doc = await PDFDocument.create();
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  for (let p = 0; p < 3; p++) {
-    const page = doc.addPage([595, 842]);
-    page.drawText(`Quarterly Report — Section ${p + 1}`, { x: 60, y: 770, size: 22, font: bold });
-    for (let i = 0; i < 28; i++) page.drawText(`Line ${i + 1}: Revenue grew steadily across all regions with strong customer retention.`, { x: 60, y: 720 - i * 22, size: 11, font });
-  }
-  return doc.save();
-}
 
 async function launch(): Promise<{ context: BrowserContext; id: string; dir: string }> {
   const dir = mkdtempSync(join(tmpdir(), 'unique-pdf-store-'));
@@ -118,43 +106,25 @@ test('raw captures', async () => {
     await still(app, 'summary-light');
     await home(app);
 
-    await openTool(app, 'edit');
-    await addFiles(app, [pdfFile('report.pdf', await reportPdf())]);
-    const overlay = app.getByTestId('editor-overlay');
-    await expect(overlay).toBeVisible();
-    await app.waitForTimeout(600);
-    const b = (await overlay.boundingBox())!;
-    await app.getByTestId('tool-highlight').click();
-    await app.mouse.move(b.x + b.width * 0.09, b.y + b.height * 0.165);
-    await app.mouse.down();
-    await app.mouse.move(b.x + b.width * 0.6, b.y + b.height * 0.185, { steps: 4 });
-    await app.mouse.up();
-    await app.getByTestId('tool-text').click();
-    await app.mouse.click(b.x + b.width * 0.55, b.y + b.height * 0.05);
-    await app.getByTestId('text-editor').fill('Reviewed — approved');
-    await app.getByTestId('text-editor').blur();
-    await app.getByTestId('tool-ellipse').click();
-    await app.mouse.move(b.x + b.width * 0.6, b.y + b.height * 0.4);
-    await app.mouse.down();
-    await app.mouse.move(b.x + b.width * 0.85, b.y + b.height * 0.48, { steps: 4 });
-    await app.mouse.up();
+    await workInEditor(app, context);
     await still(app, 'editor-light');
     await home(app);
 
     await openTool(app, 'redact');
-    await addFiles(app, [pdfFile('report.pdf', await reportPdf())]);
+    await addFiles(app, [pdfFile('proposal.pdf', await proposal(context))]);
     await expect(app.getByTestId('redact-overlay')).toBeVisible();
-    await app.getByLabel('Find text to redact').fill('Revenue');
+    await app.getByLabel('Find text to redact').fill('Lumen Coffee');
     await app.getByRole('button', { name: 'Search', exact: true }).click();
     await app.getByRole('button', { name: 'Mark all' }).click();
     await still(app, 'redact-light');
     await home(app);
 
     await openTool(app, 'organize');
-    await addFiles(app, [pdfFile('a.pdf', await reportPdf()), pdfFile('b.pdf', await makeImagePdf())]);
+    await addFiles(app, [pdfFile('proposal.pdf', await proposal(context)), pdfFile('photos.pdf', await makeImagePdf())]);
     await expect(app.getByTestId('page-card')).toHaveCount(5);
     await app.getByTestId('page-card').nth(1).click();
     await app.getByTestId('page-card').nth(3).click();
+    await app.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
     await still(app, 'organize-light');
     await home(app);
 

@@ -49,8 +49,9 @@ table.
 ## 3. Privacy practices tab
 
 Paste the answers in `listing/privacy-practices.md` (single purpose, `storage` justification, no
-remote code, no data collected, the three certifications). For the **privacy policy URL**, host
-`listing/privacy-policy.html` (made from `PRIVACY.md`) at a public address and paste its URL.
+remote code, “User activity” for the opt-in usage stats, the three certifications). The **privacy
+policy URL** is https://pdf.uniquelabs.org/privacy (`listing/privacy-policy.html` is a copy to host
+elsewhere).
 
 ## 4. Pre-submission checklist
 

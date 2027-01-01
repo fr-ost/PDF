@@ -43,7 +43,8 @@ All must pass. Never skip, disable or weaken a test to make a change pass — fi
 
 ## Architecture rules
 
-1. **Local only.** No network requests, remote code, analytics or third-party services. The CSP
+1. **Local only.** No network requests besides the opt-in usage stats, no remote code and no
+   third-party services. Nothing about a document may ever be part of the stats. The CSP
    and the build validator enforce this; do not loosen them.
 2. **pdf-lib stays in the worker.** UI code must not import `src/pdf/engines/*` (except
    `annotations.ts` types and `imageFormats.ts`). Put shared constants and math in pure modules

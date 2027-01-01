@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeTextPdf } from '../helpers/fixtures';
-import { renderPage } from '../helpers/pdfjs';
+import { renderPage, textByFont } from '../helpers/pdfjs';
 import { REPORT, click, differences, drag, locate, onPage, openInEditor, overlayOf, print, readPages, remember, withPicture } from './editorHelpers';
 import type { Page } from '@playwright/test';
 import { downloadResult, expect, expectNoErrors, openTool, runPrimary, test } from './fixtures';
@@ -81,6 +81,24 @@ test.describe('changing the text of a document', () => {
     let red = 0;
     for (let y = 50; y < 110; y += 0.5) for (let x = 60; x < 400; x += 0.5) if (page.pixel(x, y)[0] > 180 && page.pixel(x, y)[1] < 80) red++;
     expect(red).toBeGreaterThan(500);
+    expectNoErrors(errors);
+  });
+
+  test('one click is enough to give a text another look', async ({ app, errors, extContext }) => {
+    const bytes = await print(extContext, REPORT);
+    await openInEditor(app, bytes);
+    await click(app, await locate(bytes, 'Contact'));
+    await expect(app.getByTestId('caret')).toBeAttached();
+    await app.getByRole('textbox', { name: 'Font size in points' }).fill('24');
+    await app.keyboard.press('Enter');
+    await app.getByRole('combobox', { name: 'Font' }).selectOption({ label: 'Cousine (like Courier New)' });
+    // Shortcuts are for what is typed next.
+    await app.keyboard.press('Control+End');
+    await app.keyboard.press('Control+b');
+    await app.keyboard.type(' Jr.');
+    await runPrimary(app);
+    const out = await downloadResult(app);
+    expect(await textByFont(out.bytes)).toMatchObject({ 'Cousine 24': 'Contact: Maria Lindqvist ', 'Cousine-Bold 24': 'Jr.' });
     expectNoErrors(errors);
   });
 

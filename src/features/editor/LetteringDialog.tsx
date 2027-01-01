@@ -105,7 +105,7 @@ export function LetteringDialog({ words, look, onClose, onLeaveOut, onUse }: {
           />
           <div className="flex flex-wrap items-center gap-1.5">
             <FontSelect value={font} groups={[{ label: 'Kind of font', options: FONTS }]} onChange={(value) => change({ font: value as FontFamily })} />
-            <SizeField value={size} onChange={(value) => change({ size: value })} />
+            <SizeField value={size} onChange={(next) => change({ size: next(size) })} />
             <BarButton icon={Bold} label="Bold" isOn={bold} onClick={() => change({ bold: !bold })} />
             <BarButton icon={Italic} label="Italic" isOn={italic} onClick={() => change({ italic: !italic })} />
             <ColorButton label="Text colour" value={color} glyph={<span className="text-[13px] font-semibold leading-none">A</span>} onChange={(value) => value && change({ color: value })} />

@@ -2,6 +2,7 @@
 title: How to Sign a PDF in Chrome in Under a Minute
 description: Draw your signature once and place it on any PDF without printing, scanning or uploading. A quick guide to signing PDFs in Chrome.
 date: 2026-11-08
+updated: 2027-01-01
 tag: Edit
 ---
 Printing a document just to sign it, then scanning it back in, is a ritual most of us would happily skip. With a PDF editor in your browser you can sign a document in under a minute and send it straight back.
@@ -16,9 +17,13 @@ Printing a document just to sign it, then scanning it back in, is a ritual most 
 
 The signature is stored as crisp vector lines, so it looks sharp at any zoom level and when printed.
 
+## Forms that show where to sign
+
+Some forms and contracts have signature fields. Unique PDF marks them on the page and takes you to the first one. Click it, and your signature goes right where it belongs, in the right size. With several places to sign, **Show where to sign** leads from one to the next.
+
 ## Adding a date, initials or a note
 
-Signing often comes with a date or initials. The full **Edit PDF** tool lets you add text anywhere on the page, along with highlights, shapes, arrows and images, with undo and redo. Use it to fill in the date next to your signature or initial each page.
+Signing often comes with a date or initials. You do not need another tool for that: the bar above the page also has text, today's date, check marks and everything else from the [editor](/blog/edit-a-pdf-in-chrome-free), and you can fill in the fields of a form while you are there.
 
 ## Is a drawn signature legally valid?
 

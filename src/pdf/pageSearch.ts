@@ -103,6 +103,25 @@ function partOfItem(item: TextItemLike, start: number, end: number, run: TextGeo
   return [0, 1];
 }
 
+/**
+ * How far to cover the line before and after a word. Letters can reach beyond
+ * their own width, for example in italics. The words beside it stay free.
+ */
+function room(word: TextGeometry, drawn: DrawnLetters[]): [before: number, after: number] {
+  let [before, after] = [0.35 * word.fontSize, 0.35 * word.fontSize];
+  for (const letter of drawn) {
+    const [along, across] = distance(word, letter);
+    if (!letter.text || Math.abs(across) > 0.5 * word.fontSize) continue;
+    const isBefore = along < 0;
+    const gap = isBefore ? -along - letter.width : along - word.width;
+    // Without a space between them, it is safer to cover what comes next as well.
+    if (gap < 0.15 * word.fontSize) continue;
+    if (isBefore) before = Math.min(before, 0.8 * gap);
+    else after = Math.min(after, 0.8 * gap);
+  }
+  return [before, after];
+}
+
 /** Areas that cover a match: one, or several if it goes over more than one line. */
 function matchAreas({ items, viewportTransform, ...joined }: JoinedText, match: TextMatch, drawn: DrawnLetters[]): Area[] {
   // Characters of each item that belong to the match.
@@ -117,9 +136,15 @@ function matchAreas({ items, viewportTransform, ...joined }: JoinedText, match: 
     const item = items[index]!;
     const run = textItemGeometry(item, viewportTransform);
     const g = textItemGeometry(item, viewportTransform, ...partOfItem(item, start, end, run, drawn));
-    // Letters can reach beyond their own width, for example in italics.
-    const [padX, padY] = direction(g).map((part) => g.fontSize * (0.08 + 0.27 * Math.abs(part))) as [number, number];
-    let [x0, y0, x1, y1] = [g.bbox[0] - padX, g.bbox[1] - padY, g.bbox[2] + padX, g.bbox[3] + padY];
+    const edge = 0.08 * g.fontSize;
+    const [before, after] = room(g, drawn).map((length) => length - edge) as [number, number];
+    const [ux, uy] = direction(g);
+    let [x0, y0, x1, y1] = [
+      g.bbox[0] - edge - Math.max(ux * before, -ux * after),
+      g.bbox[1] - edge - Math.max(uy * before, -uy * after),
+      g.bbox[2] + edge + Math.max(ux * after, -ux * before),
+      g.bbox[3] + edge + Math.max(uy * after, -uy * before),
+    ];
     if (previous && Math.abs(distance(previous, g)[1]) < 0.5 * g.fontSize) {
       const { x, y, w, h } = areas.pop()!;
       [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x + w), Math.max(y1, y + h)];
@@ -171,8 +196,10 @@ export async function findOnPage(page: PDFPageProxy, ops: Operators, finders: Te
   const notes = annotations.map((a) => {
     const [x0, y0] = viewport.convertToViewportPoint(a.rect[0], a.rect[1]) as [number, number];
     const [x1, y1] = viewport.convertToViewportPoint(a.rect[2], a.rect[3]) as [number, number];
+    const own = glyphs.filter(({ annotationId }) => annotationId === a.id);
     return {
-      shown: joinItems(glyphs.filter(({ annotationId }) => annotationId === a.id), DISPLAY_SPACE),
+      shown: joinItems(own, DISPLAY_SPACE),
+      letters: own.map(drawnLetters),
       hidden: annotationTexts(a),
       area: { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) },
     };
@@ -180,9 +207,9 @@ export async function findOnPage(page: PDFPageProxy, ops: Operators, finders: Te
 
   return finders.map((find) => [
     ...find(text.text).map((match) => matchAreas(text, match, drawn)),
-    ...notes.flatMap(({ shown, hidden, area }) => {
-      const matches = find(shown.text).map((match) => matchAreas(shown, match, []));
-      return matches.length === 0 && hidden.some((value) => find(value).length > 0) ? [[area]] : matches;
+    ...notes.flatMap((note) => {
+      const matches = find(note.shown.text).map((match) => matchAreas(note.shown, match, note.letters));
+      return matches.length === 0 && note.hidden.some((value) => find(value).length > 0) ? [[note.area]] : matches;
     }),
   ]);
 }

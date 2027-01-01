@@ -1,4 +1,5 @@
 /** Text helpers for AI features (pure, no browser APIs beyond Intl). */
+import { findDividers, isTight } from '../pdf/text/wordBreaks';
 
 /** Minimal shape of a PDF.js text item. */
 export interface TextItemish {
@@ -17,28 +18,24 @@ export function pageTextFromItems(items: TextItemish[]): string {
   return out;
 }
 
-/** Chinese and Japanese characters (Korean puts spaces between words, so Hangul is not included). */
-const UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
-
 /**
- * Normalises extracted PDF text for language models: re-joins words
- * hyphenated across lines, turns soft line breaks into spaces and keeps
- * paragraph breaks after sentence-ending punctuation.
+ * Normalises extracted PDF text for language models: puts divided words
+ * together again, turns soft line breaks into spaces where there should be one,
+ * and keeps paragraph breaks after sentence-ending punctuation.
  */
 export function cleanExtractedText(text: string): string {
-  return text
-    .replace(/\r\n?/g, '\n')
-    .replace(/\u00ad/g, '')
-    .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')
-    .replace(/[ \t\f\v]*\n[\s]*/g, (m: string, offset: number, whole: string) => {
-      const prev = whole.slice(Math.max(0, offset - 1), offset);
-      if (/[.!?:;。！？]/.test(prev)) return '\n';
-      // Chinese and Japanese lines wrap without spaces between words.
-      const next = whole.charAt(offset + m.length);
-      return UNSPACED.test(prev) && UNSPACED.test(next) ? '' : ' ';
+  const lines = text.trim().split(/\s*\n\s*/);
+  const goesOn = lines.map((line, i) => i + 1 < lines.length && isTight(line, lines[i + 1]!));
+  const [isDivider] = findDividers([lines.map((line, i) => ({ text: line, isTight: goesOn[i]! }))]);
+  return lines
+    .map((line, i) => {
+      if (isDivider![i]) return line.slice(0, -1);
+      if (/[。！？]$/.test(line) || (/[.!?:;]$/.test(line) && !goesOn[i])) return `${line}\n`;
+      return goesOn[i] ? line : `${line} `;
     })
+    .join('')
+    .replace(/\u00ad/g, '')
     .replace(/[ \t\f\v\u00a0]{2,}/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 

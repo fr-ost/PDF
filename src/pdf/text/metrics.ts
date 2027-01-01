@@ -86,6 +86,6 @@ export class PageFonts {
       const width = this.book.width(font, text);
       if (width !== undefined) return width;
     }
-    return 0.5 * [...text].length;
+    return undefined;
   };
 }

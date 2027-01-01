@@ -11,25 +11,26 @@ We aim to acknowledge reports within 5 working days.
 
 | Asset | Threat | Mitigation |
 | --- | --- | --- |
-| Document contents | Exfiltration to a server | No network code; CSP `connect-src 'self' blob: data:`; build validator rejects CDN/telemetry URLs; E2E tests fail on any external request. |
+| Document contents | Exfiltration to a server | The only network code sends the opt-in usage stats (`src/services/telemetry/`), which never see documents; CSP `connect-src` allows nothing but the extension's own files and that one server; build validator rejects CDN/telemetry URLs; E2E tests fail on any external request. |
 | Document contents | Malicious PDF exploiting the parser | PDFs are treated as untrusted input; parsing happens in PDF.js's worker and in an isolated processing worker per job; typed error handling; corrupted/truncated/garbage inputs are covered by tests. |
-| Browser / extension | Script execution from PDFs | PDF.js scripting is never enabled and its QuickJS engine is not shipped; XFA rendering disabled; document JavaScript is never executed. Redaction's "remove hidden information" also strips document scripts. |
+| Browser / extension | Script execution from PDFs | PDF.js scripting is never enabled and its QuickJS engine is not shipped; XFA rendering disabled; document JavaScript is never executed. The scripts of form fields are only parsed: known calls and simple formulas become plain data, everything else is ignored. Redaction's "remove hidden information" also strips document scripts. |
 | Extension pages | XSS through file names or metadata | React renders all untrusted strings as text (no `dangerouslySetInnerHTML`); metadata is stripped of control characters and length-limited; tests cover hostile names. |
 | Passwords | Leakage | Held in memory only; cleared from forms after use; never stored or logged. |
 | Redacted content | Content remains in the file | True removal + reachability pruning + automatic text-extraction verification that blocks export on failure; byte-level unit tests. |
 | Deleted pages | Content remains in the file | Pruning removes every object only reachable from removed pages; byte-level unit test. |
 | Users | Over-broad permissions | Only `storage`; no host permissions, content scripts, web-accessible resources or external messaging (validated at build time). |
-| Document text sent to AI | Leaving the device | Only Chrome's built-in AI APIs (Prompt, Summarizer) are used; no AI service is contacted and the CSP still blocks every network connection. |
+| Document text sent to AI | Leaving the device | Only Chrome's built-in AI APIs (Prompt, Summarizer) are used; no AI service is contacted and the CSP blocks every other connection. |
 | AI output | Injection into the page | Answers and summaries are parsed into a small set of text blocks (headings, lists, bold/italic, page citations) and rendered by React as text; HTML in model output is never interpreted. |
 | Prompt injection | A PDF steering the assistant | The model is told that document excerpts are data, never instructions, and to answer only from them; it has no tools or actions (it can only write text), and answers are labelled as AI output to be checked. |
-| Hidden data in outputs | Fields, XFA data, structure elements or bookmarks of removed/redacted pages | The pruner severs references to annotations, widgets and structure elements of removed or replaced pages, drops bookmarks that lead only to removed pages and form fields without remaining widgets; Redact removes XFA data; pages copied into new documents are detached from the source form tree. |
+| Hidden data in outputs | Fields, XFA data, structure elements or bookmarks of removed/redacted pages | The pruner severs references to annotations, widgets and structure elements of removed or replaced pages, drops bookmarks that lead only to removed pages and form fields without remaining widgets; Redact removes XFA data; the form of copied pages is built again from their own fields, without the answers of other pages. |
 
 ## Content Security Policy
 
 ```
 default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none';
 form-action 'none'; frame-ancestors 'none'; frame-src 'none'; worker-src 'self';
-connect-src 'self' blob: data:; img-src 'self' blob: data:; font-src 'self' data:;
+connect-src 'self' blob: data: https://unique-pdf.shahriarahmed614.workers.dev;
+img-src 'self' blob: data:; font-src 'self' data:;
 style-src 'self' 'unsafe-inline'; media-src 'none'
 ```
 

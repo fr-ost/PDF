@@ -10,7 +10,8 @@ Unique PDF has three layers of automated tests. All fixtures are **synthetic** �
 npm test
 ```
 
-Unit and component tests (Vitest, Node + jsdom). About 5 seconds.
+Unit and component tests (Vitest, Node + jsdom). About 30 seconds. Some of them read files of the
+build (`public/vendor`), so run `npm run build` once in a fresh checkout.
 
 ```bash
 npm run build
@@ -22,7 +23,11 @@ npm run test:e2e
 
 End-to-end tests (Playwright) load the production build from `dist/` as an unpacked extension in
 Chromium and drive the real UI. Outputs are captured from real downloads and verified in Node with
-PDF.js. About 90 seconds with two workers.
+PDF.js. Several minutes. A single file or test runs faster:
+
+```bash
+npx playwright test editor forms --trace off
+```
 
 Other checks run as part of a release:
 
@@ -36,18 +41,19 @@ npm run typecheck
 
 `npm run build` also runs `scripts/validate-build.mjs` (manifest, permission, CSP and bundle audit).
 
-## Latest results (v1.3.0, executed 2026-11-10)
+## Latest results (v1.4.0, executed 2027-01-01)
 
 | Suite | Result |
 | --- | --- |
 | ESLint | 0 errors, 0 warnings |
 | TypeScript (strict) | 0 errors |
-| Unit + component (Vitest) | **190 passed** in 18 files (includes the tracker Worker against SQLite) |
-| End-to-end (Playwright, Chromium with extension) | **81 passed** in 13 files |
+| Unit + component (Vitest) | **1,501 passed** in 97 files (includes the tracker Worker against SQLite) |
+| End-to-end (Playwright, Chromium with extension) | **233 passed** in 26 files |
 | Accessibility (axe-core, WCAG 2.2 AA + best practices) | 0 violations on every audited page and state, light and dark |
 | Build validation | Passed (permissions `["storage"]`, no host permissions, strict CSP with the opt-in tracker as the only remote host, no eval/remote code/source maps/fixtures) |
 | `npm audit` (all dependencies) | 0 vulnerabilities |
-| Packaged ZIP | Extracted, loaded in Chromium and exercised successfully |
+| Text editor on real files | Random edits on 1,547 PDFs from open-source test suites and the web, read again afterwards: no letter outside the edited text moved, changed or disappeared (the files are not part of this repository) |
+| Packaged ZIP | Same files as the tested build. Extracted and loaded in Chromium: a word replaced in a published paper, a tax form filled in, both checked with another PDF library |
 
 ## Unit tests (`tests/unit/`)
 
@@ -59,10 +65,22 @@ npm run typecheck
 | `compress.test.ts` | Downsampling to target DPI with text preserved, level ordering, low level leaves 300-DPI images alone, Flate images with PNG predictors, metadata removal, duplicate stream merging, text-only documents unharmed, predictor and graphic-detection helpers. |
 | `security.test.ts` | AES-256 protection verified with PDF.js (password required, plaintext absent from bytes), permissions, Unicode passwords, validation; unlock with right/wrong/missing passwords; **pypdf-made RC4-40, RC4-128, AES-128, AES-256 files decrypted with user and owner passwords**; owner-only files; encrypted inputs in other tools. |
 | `metadata.test.ts` | Reading, updating, clearing fields, XMP regeneration with escaping and PDF/A id preserved, full removal, hostile metadata (control characters, length, HTML), validation. |
-| `drawingTools.test.ts` | Display↔user space matrices for all rotations, watermark anchors/tiling/origins, text watermarks on selected pages (pixel-verified), rotated pages, image watermark behind content, page number formats and custom starts, editor export on rotated pages (pixel-verified), image overlays, SVG paths, WinAnsi helpers. |
-| `redact.test.ts` | End-to-end redaction like the app (PDF.js render → boxes → engine): redacted text not extractable, other text searchable, other pages untouched, metadata removed; **decoded byte-level scan proving the secret is absent from every stream**; rotated pages; options; whole-word/case search. |
+| `drawingTools.test.ts`, `stampText.test.ts`, `stampedPages.test.ts` | Display↔user space matrices for all rotations, watermark anchors/tiling/origins, text watermarks on selected pages (pixel-verified), rotated pages, image watermark behind content, page number formats and custom starts; letters in the included fonts and letters that are drawn as a picture; pages that share objects, leave their drawing state behind, are measured in larger units or are very large. |
+| `redact.test.ts` | Text in every script stays searchable on redacted pages; end-to-end redaction like the app (PDF.js render → boxes → engine): redacted text not extractable, other text searchable, other pages untouched, metadata removed; **decoded byte-level scan proving the secret is absent from every stream**; rotated pages; options; whole-word/case search. |
 | `robustness.test.ts` | Empty, HTML and PNG files named .pdf, junk after a header, truncated files, document JavaScript not carried over, unusual page sizes (up to 14 400 pt), 400-page documents, error serialisation, ZIP names and path sanitising. |
-| `uiLogic.test.ts` | Router parsing (incl. unsafe ids), tool registry ids, safe file names, formatting, multi-select drag math, editor move/resize/aspect lock/clamping, signature normalisation, password strength, shared layout math. |
+| `uiLogic.test.ts` | Router parsing (incl. unsafe ids), tool registry ids, safe file names, formatting, multi-select drag math, signature normalisation, password strength, shared layout math. |
+| `textLexer`, `textContent`, `textPdfFont`, `textFontPrograms`, `textCMap`, `textEncodings`, `textColor`, `textImages` | Reading a page: drawing instructions (lenient like PDF.js), the place of every letter, graphics state, forms, clipping; fonts of every kind, damaged and hostile ones included; character maps, colour spaces, pictures with their crop and masks. |
+| `textLayout`, `textReflow`, `wordBreaks`, `textRewrite`, `textSession`, `notesFollowText` | Lines, paragraphs, columns, tables that are none, underlines; wrapping edited text while what did not change stays in place; where lines end in scripts without spaces, and which hyphens only divide a word; **writing changes into the page's own instructions** (other operators byte for byte, shared objects copied first, accents with their letters, fonts subset and embedded once); previews; links and markings that go along with their text. |
+| `editorCommands`, `editorState`, `editorTyping`, `editorText`, `editorCaret`, `editorDocument`, `editorDrawing`, `editorPainter`, `editorObjects`, `editorMarkup`, `editorPageColor`, `lettering` | The editor without its screen: selecting, typing, formatting, caret and selection, undo, find and replace, adding and moving things, the picture of a page while it changes, words in scripts that no font has. |
+| `editorExport`, `editorLayers`, `editorForms`, `editorSigning`, `editorNotes`, `editorTextBox`, `linkTarget` | What is saved: added text, shapes, marks and links; things added over fields and notes, final copies; answers and totals on the page; signatures in the places of a form; notes, text boxes and link addresses. |
+| `formFields`, `formFill`, `formLayout`, `formFormats`, `formFormula`, `formScripts`, `formTotals`, `documentForm` | Reading and filling in every kind of field with the form's own look, numbers, money, dates and digits, formulas, **scripts that try to do harm (never run)**, totals in a saved form, places for signatures. |
+| `notes`, `noteChanges`, `textBoxes`, `textBoxChanges` | Comments, stamps, markings, links and text boxes of other apps: listing them with their answers, deleting, moving, resizing, typing into text boxes. |
+| `carriedForms`, `carriedBookmarks`, `carriedAttachments`, `newDocuments`, `webAddresses`, `organizeBase`, `pageMapping`, `deletePages`, `blankPages`, `pageWorkspace` | What goes along with pages into merged, split, extracted and organized files: fields, bookmarks, attached files, hidden layers, web addresses, page labels; damaged page trees; copies, blank pages and undo. |
+| `redactLeftovers`, `hiddenInformation`, `fileSearch`, `pageSearch`, `textSearch`, `redactionReport` | Nothing of a redacted page stays behind through shared lists; every place for hidden information; finding a word in all its spellings on a page and in everything a file stores; what the report says. |
+| `compressPictures`, `embedImage`, `renderPage` | Resolution of pictures as pages draw them, gray scans, colour profiles, very large pages. |
+| `damagedInputs`, `encryptedInputs`, `unicodePassword`, `unreadableObjects`, `savingTime` | Files cut off at the end, without a version or with small syntax errors; files that other apps encrypted; passwords in older character sets; saving time grows with the size of a file, not with its square. |
+| `aiAnswers`, `usageSender`, `tracker`, `trackerNumbers`, `usageStats`, `workerConnection` | Questions about the whole document, citations, summarizer errors; reports that are lost or late; the tracker Worker against SQLite; workers that stay open. |
+| `fileList`, `fileNames`, `extractStaleSelection`, `metadataFields` | Adding files in batches, names of saved files, ranges and selection in sync, editing only the chosen metadata fields. |
 | `components.test.tsx` | Page range field validation, keyboard-operable radio group, switch semantics, hostile file names rendered as text, alert roles; page grid cards update when their badge changes and keep their buttons outside the selectable card surface. |
 | `ai.test.ts` | Summarizer wrapper against a fake API: single pass with streaming (delta and cumulative chunks, and no streaming), map-reduce for long documents within the input quota (with per-part context), every instance destroyed, cancellation, error mapping, availability states; text clean-up (Chinese/Japanese lines joined without spaces, Korean with), chunking, extractive summary and the safe Markdown parser (bold next to CJK text). |
 | `chat.test.ts` | Document chat: term normalisation, sentence-aligned passages per page, BM25 ranking, whole-document vs. search vs. overview context within a budget, history trimming, prompt layout, Chinese/Japanese passages sized to fit the context, page-citation parsing (formats, ranges, invalid pages, look-alikes such as “(P1)”, Spanish and Japanese forms), suggestions per document type (month names only next to a day or year), and the Prompt API wrapper against a fake `LanguageModel` (cloned sessions destroyed, delta/cumulative/non-streaming, context window with current and older member names, follow-up retrieval, cancellation, error mapping, availability, non-AI search). |
@@ -82,9 +100,19 @@ a request leaves the extension** (anything other than `chrome-extension:`, `blob
 | `ai.spec.ts` | AI Summary with a deterministic stand-in for Chrome's on-device model: options passed to the model (style, length, language, focus), streamed result rendered as a semantic list, copy as plain text, Markdown download, history; one-time model download with progress; long documents split into parts and combined; labelled non-AI Quick summary when the model is unavailable; missing API with a page range; scanned PDFs without text. |
 | `chat.spec.ts` | Chat with PDF against a stand-in for Chrome's Prompt API: streamed answer with page citations, clicking a citation highlights the page in the rail, the prompt contains the question and page-labelled excerpts, follow-ups carry the conversation, copy (plain text with page references), Markdown export, new chat; suggested questions, Stop (button and Escape), Regenerate; one-time setup with progress; long documents send only the most relevant passages within the context window; non-AI search mode with highlighted matches; scanned PDFs; a reply language the device lacks falls back while the picker keeps focus; citation preview dialog on phones (page image shown at full size). |
 | `ux.spec.ts` | Password field focused when the prompt opens (type and Enter), file dropped outside a drop zone doesn't replace the app, Back after confirming “Leave” returns to the right page, number fields can be cleared and retyped, widening the window closes the phone menu without leaving the page inert, floating action bar on phones. |
-| `organize.spec.ts` | Merge with reordering, split every page → ZIP contents, custom ranges with validation, extract by range, rotate selection, reverse order, **keyboard drag-and-drop with screen-reader announcements**, mouse drag-and-drop, delete with confirmation, multi-file organize with delete and rotate. |
+| `editor.spec.ts` | Replacing a word **in the file itself** while nothing else on the page moves, paragraphs that wrap while they are written, size/bold/colour/font of some letters or of a whole text, letters that the document's font lacks, moving and deleting texts, find and replace, everything with the keyboard alone, pictures moved, replaced, deleted, pasted and dropped, shapes, markings, links, signatures, the question before another document is opened, saving after the original was moved. |
+| `forms.spec.ts` | Filling in a form with mouse and keyboard, read-only fields, answers that stay in place, undo that leads back to the field, totals and formats, letters that can't be drawn, merged forms. |
+| `signing.spec.ts` | Signing a contract where it asks for it, drawing a signature again, final copies. |
+| `notes.spec.ts` | Comments with answers, stamps, links and their addresses, markings that stay on their words, text boxes of other apps, all with the keyboard as well. |
+| `lettering.spec.ts` | Words in a script that no font has: drawn where they are typed, changed later, left out or given up. |
+| `redact.spec.ts` | Exact boxes, names in fields and notes, unreadable pages, pages that share pictures, what the report says after the whole file was searched. |
+| `results.spec.ts` | The question before a result is lost, files saved one by one or as a ZIP, the native Save dialog cancelled or failing. |
+| `keyboard.spec.ts` | Space, arrows, Tab and Enter in every kind of control, and where the focus goes when its button disappears. |
+| `pictures.spec.ts` | Animated, interlaced and turned PNG images. |
+| `ai-chat-recovery`, `ai-summary-recovery`, `usageStats`, `usage-stats-recovery`, `dashboard` | What happens when the model, a page or the server fails; stats only after opting in; the tracker's dashboard. |
+| `organize.spec.ts` | Merge with reordering, split every page → ZIP contents, custom ranges with validation, extract by range, rotate selection, reverse order, **keyboard drag-and-drop with screen-reader announcements**, mouse drag-and-drop, delete with confirmation, multi-file organize with delete, rotate, copies, blank pages and undo, bookmarks for each file. |
 | `convert.spec.ts` | Compress (size reduced, text kept, stats shown), maximum compression rasterises with warning, images → PDF with EXIF JPEG + PNG + WebP and page size, rejection of non-images, PDF → PNG ZIP with pixel dimensions, single JPEG, **cancelling a long job**. |
-| `edit.spec.ts` | Editor text + rectangle + undo/redo with pixel check, unsupported characters block saving, sign with the signature pad (ink verified), watermark on selected pages, page numbers skipping the first page. |
+| `edit.spec.ts` | Watermark on selected pages and page numbers that skip the first page, both with letters of any language. |
 | `security.spec.ts` | Protect (mismatch validation, PDF.js needs the password, fields cleared), unlock with wrong then right password, owner password for restriction-only files, encrypted input in another tool, **redaction by search + manual box with verification and metadata removal**, metadata edit and removal. |
 | `errors.spec.ts` | Fake/empty/damaged PDFs, drag-and-drop onto the drop zone, onto a tool card and onto the home screen (images → Images to PDF, PDF → tool chooser), digital-signature warning shown and not shown. |
 | `large.spec.ts` | 300-page document (lazy thumbnails, responsive frames, full processing) and a ~30 MB image-heavy PDF split. |

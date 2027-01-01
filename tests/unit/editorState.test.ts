@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_EDITS, changesOf, hasChanges, isSameBelow, withBlock, withImage, withObject, withoutObject } from '@/features/editor/edits';
 import { findAll } from '@/features/editor/findText';
-import { familiesOf, isBold, isItalic, withFace, withFamily } from '@/features/editor/fontChoice';
+import { familiesOf, isBold, isItalic, standInNote, withFace, withFamily } from '@/features/editor/fontChoice';
 import { emptyHistory, record, redo, undo } from '@/features/editor/history';
 import { original } from '../helpers/editing';
 import type { EditorObject } from '@/pdf/engines/annotations';
@@ -162,6 +162,14 @@ describe('fonts', () => {
     expect(withFamily(look({ font: 'unique-sans-bolditalic' }), fonts, 'ab', arimo!)).toEqual({ font: 'arimo-bolditalic', heavy: undefined, slant: 0 });
     const fancy = familiesOf([font('F3', { family: 'Fancy' })])[0]!;
     expect(withFamily(look({ font: 'unique-sans-bold' }), fonts, 'ab', fancy)).toEqual({ font: 'F3', heavy: true, slant: 0 });
+  });
+
+  it('say why letters come from another one', () => {
+    const fonts = page(font('F1'), font('F2', { family: 'Loma' }, 'กข'));
+    expect(standInNote(fonts, 'F1', 'unique-sans-regular')).toBe('This PDF contains only the letters of Calibri that it needed so far. The missing ones are written in Unique Sans, the closest font that comes with Unique PDF.');
+    // Someone chose a font for Thai words that does not have such letters.
+    expect(standInNote(fonts, 'arimo-regular', 'F2')).toBe('Arimo doesn’t have all of these letters. The missing ones are written in Loma, a font of this PDF.');
+    expect(standInNote(fonts, 'arimo-regular', 'unique-sans-regular')).toBe('Arimo doesn’t have all of these letters. The missing ones are written in Unique Sans, the closest font that comes with Unique PDF.');
   });
 
   it('are listed by family', () => {

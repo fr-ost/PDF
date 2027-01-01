@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PDFContext } from '@cantoo/pdf-lib';
 import { layoutText, type TextBlock } from '@/pdf/text/layout';
-import { drawnFont, helvetica, rawPdf } from '../helpers/rawPdf';
+import { drawnFont, helvetica, rawPdf, subsetFont } from '../helpers/rawPdf';
 import { readContent } from '../helpers/textEngine';
 import { LOREM, textWidth, typeset } from '../helpers/typeset';
 
@@ -34,6 +34,26 @@ describe('lines', () => {
       expect(texts(blocks)).toEqual(['Hello big world', 'Hello big world']);
       expect(blocks[0]!.styles[0]!.size).toBeCloseTo(10, 0);
     }
+  });
+
+  it('does not take two unknown letters for one that is printed twice', async () => {
+    const doc = await rawPdf(async (c) => {
+      const { ref, encode } = await subsetFont(c, 'AB', { toUnicode: false });
+      const line = (first: string, second: string): string => `${encode(first)} Tj 1 0 Td ${encode(second)} Tj`;
+      return [{ content: `BT /S 20 Tf 50 700 Td ${line('A', 'B')} 0 -200 Td ${line('A', 'A')} ET`, resources: { Font: { S: ref } } }];
+    });
+    const blocks = layoutText(await readContent(doc), [0, 0, 612, 792]);
+    expect(blocks.flatMap((block) => block.lines[0]!.chars.map((char) => char.glyphs.length))).toEqual([1, 1, 2]);
+  });
+
+  it('finds marks that are drawn on their own and have no width', async () => {
+    const doc = await rawPdf(async (c) => {
+      const { ref, encode } = await subsetFont(c, 'xab\u0301', { widths: { '\u0301': 0 } });
+      return [{ content: `0 0 612 792 re W n BT /S 10 Tf 50 700 Td ${encode('x')} Tj 5 0 Td ${encode('\u0301')} Tj ${encode('ab')} Tj ET`, resources: { Font: { S: ref } } }];
+    });
+    const page = await readContent(doc);
+    expect(page.shows.map((show) => [show.glyphs[0]!.width > 0, show.hidden])).toEqual([[true, undefined], [false, undefined], [true, undefined]]);
+    expect(texts(layoutText(page, [0, 0, 612, 792]))).toEqual(['x\u0301ab']);
   });
 
   it('does not take wide letter spacing for spaces', async () => {

@@ -155,6 +155,66 @@ describe('letters with accents that are drawn on their own', () => {
   });
 });
 
+describe('letters whose mark is in another font', () => {
+  // Chrome divides large fonts, so Thai letters and the marks above them come from two.
+  const thai = (): Promise<PDFDocument> =>
+    rawPdf(async (c) => {
+      const letters = await subsetFont(c, 'ab ', { name: 'Letters', reads: { a: '\u0e1b', b: '\u0e19' } });
+      const marks = await subsetFont(c, '\u0301', { name: 'Marks', reads: { '\u0301': '\u0e47' }, widths: { '\u0301': 0 } });
+      const word = `/L 12 Tf ${letters.encode('a')} Tj /M 12 Tf ${marks.encode('\u0301')} Tj /L 12 Tf ${letters.encode('b ')} Tj`;
+      return [{ content: `BT 50 700 Td ${word} ${word} ET`, resources: { Font: { L: letters.ref, M: marks.ref } } }];
+    });
+  const TEXT = '\u0e1b\u0e47\u0e19 \u0e1b\u0e47\u0e19';
+  const drawn = (page: OpenPage): unknown[] =>
+    glyphs(page).filter((g) => g.text !== ' ').map((g) => [g.text, g.show.state.font!.font.baseName, Math.round(g.show.size * 10) / 10, g.show.state.fill.css, Math.round((g.x - 50) * 10) / 10]);
+
+  it('are one character', async () => {
+    const page = await openPage(await thai());
+    expect(texts(page)).toEqual([TEXT]);
+    expect(page.infos[0]!.chars.map((char) => char.text)).toEqual(['\u0e1b\u0e47', '\u0e19', ' ', '\u0e1b\u0e47', '\u0e19', ' ']);
+  });
+
+  it.each([
+    ['colour', { color: '#c81e5a' }, 1],
+    ['size', { size: 24 }, 2],
+    ['font, which has no such letters,', { font: 'arimo-regular', color: '#c81e5a', size: 18 }, 1.5],
+  ] as const)('keep it when they get another %s', async (_, look, grow) => {
+    const doc = await thai();
+    const before = drawn(await openPage(doc)) as [string, string, number, string, number][];
+    const after = await change(doc, ({ infos: [info] }) => [{ id: info!.id, edit: restyle(original(info!), TEXT, look) }]);
+    expect(texts(after)).toEqual([TEXT]);
+    expect(drawn(after)).toEqual(before.map(([text, font, size, css, x]) => [text, font, size * grow, 'color' in look ? look.color : css, expect.closeTo(x * grow, 0)]));
+  });
+});
+
+describe('text that runs down the page', () => {
+  const mixed = (content: (down: string) => string): Promise<PDFDocument> =>
+    rawPdf(async (c) => {
+      const { ref, encode } = await subsetFont(c, 'Down', { vertical: true });
+      return [{ content: `BT /F1 12 Tf 50 700 Td ${content(encode('Down'))} ET`, resources: { Font: { F1: helvetica(c), V: ref } } }];
+    });
+
+  it.each(['Across', 'Down', 'behind', 'Next'])('shares a line with other text, and only "%s" moves', async (text) => {
+    const doc = await mixed((down) => `(Across) Tj /V 12 Tf ${down} Tj /F1 12 Tf (behind) Tj 0 -90 Td (Next) Tj`);
+    const before = await openPage(doc);
+    expect(texts(before).sort()).toEqual(['Across', 'Down', 'Next', 'behind']);
+    const after = await change(doc, ({ infos }) => [{ id: infos.find((info) => plain(info.chars) === text)!.id, dx: 10, dy: 5 }]);
+    for (const other of ['Across', 'Down', 'behind', 'Next']) {
+      const [x, y] = positionOf(before, other);
+      expect([other, ...positionOf(after, other)]).toEqual([other, ...(other === text ? [x + 10, y + 5] : [x, y]).map((v) => expect.closeTo(v, 1))]);
+    }
+  });
+
+  it('can be raised', async () => {
+    const doc = await mixed((down) => `/V 12 Tf ${down} Tj 30 0 Td 6 Ts ${down} Tj`);
+    const before = await openPage(doc);
+    const [plainOne, raised] = before.content.shows.map((show) => show.glyphs[0]!) as [ShownGlyph, ShownGlyph];
+    expect(raised.y - plainOne.y).toBeCloseTo(6, 2);
+    const after = await change(doc, ({ infos }) => infos.map(({ id }) => ({ id, dx: 10 })));
+    expect(after.content.shows.map((show) => [show.glyphs[0]!.x, show.glyphs[0]!.y].map((v) => Math.round(v * 10) / 10))).toEqual([plainOne, raised].map(({ x, y }) => [x + 10, y].map((v) => Math.round(v * 10) / 10)));
+  });
+});
+
 describe('the instructions', () => {
   it('are as short as if the text had been like this from the start', async () => {
     const doc = await pageWith('BT /F1 12 Tf 50 700 Td (Hello) Tj ET');

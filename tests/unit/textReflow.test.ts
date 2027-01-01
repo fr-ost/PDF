@@ -54,6 +54,14 @@ describe('typing into a paragraph', () => {
     expect(rows(edit, run(block, edit))).toEqual(expected(LOREM.replace('while seven wizards watch from the hill and ', '')));
   });
 
+  it('pulls words up when the first ones are removed', async () => {
+    const { block } = await paragraph(LOREM);
+    const edit = replace(original(block), 'The quick brown fox jumps', 'The fox');
+    expect(rows(edit, run(block, edit))).toEqual(expected(LOREM.replace('The quick brown fox jumps', 'The fox')));
+    const shorter = replace(original(block), 'The quick brown ', '');
+    expect(rows(shorter, run(block, shorter))).toEqual(expected(LOREM.replace('The quick brown ', '')));
+  });
+
   it('adds lines below with the same spacing', async () => {
     const { block, lines } = await paragraph(LOREM);
     const edit = replace(original(block), 'wooden box', 'wooden box that nobody ever opened again, not even on the longest night of the year,');
@@ -101,6 +109,13 @@ describe('typing into a paragraph', () => {
     expect(placement.lines[at]!.s0).toBeCloseTo(50);
   });
 
+  it('wraps the rest of a line again after Enter', async () => {
+    const { block } = await paragraph(LOREM);
+    const edit = original(block);
+    edit.chars[LOREM.indexOf(' watch')] = { text: '\n', style: 0 };
+    expect(rowsOf(edit, block)).toEqual([...expected(LOREM.slice(0, LOREM.indexOf(' watch'))), ...expected(LOREM.slice(LOREM.indexOf('watch')))]);
+  });
+
   it('breaks a word that is wider than the column', async () => {
     const { block } = await paragraph(LOREM);
     const word = 'x'.repeat(90);
@@ -108,6 +123,21 @@ describe('typing into a paragraph', () => {
     const placement = run(block, edit);
     for (const line of placement.lines) expect(line.s1).toBeLessThanOrEqual(270.5);
     expect(rows(edit, placement).join('').replace(/[^x]/g, '').length).toBeGreaterThanOrEqual(90);
+  });
+
+  it('breaks Thai lines between words, which have no spaces between them', async () => {
+    const words = ['ภาษา', 'ไทย', 'เป็น', 'ภาษา', 'ที่', 'มี', 'ระดับ', 'เสียง', 'ของ', 'คำ', 'แน่นอน', 'และ', 'เป็น', 'ภาษา', 'ราชการ', 'ของ', 'ประเทศ', 'ไทย'];
+    const widthOf = (text: string): number => [...text].filter((c) => !/\p{M}/u.test(c)).length * 6;
+    const wrapped = (list: string[]): string[] => list.reduce<string[]>((rows, word) => (widthOf(rows.at(-1)! + word) <= 90 ? [...rows.slice(0, -1), rows.at(-1)! + word] : [...rows, word]), ['']);
+    const lines = wrapped(words);
+    const { styles } = await blockOf('BT /F1 10 Tf 50 700 Td (x) Tj ET');
+    const block: BlockInfo = {
+      id: 't', cos: 1, sin: 0, align: 'left', left: 50, right: 140, open: false, leading: 15, styles, space: 0.27, editable: true,
+      chars: lines.flatMap((line) => [...line].map((text, i) => ({ text, s: 50 + widthOf([...line].slice(0, i).join('')), width: widthOf(text), style: 0 }))),
+      lines: lines.map((line, i) => ({ t: 700 - i * 15, s0: 50, s1: 50 + widthOf(line), from: lines.slice(0, i).join('').length, to: lines.slice(0, i + 1).join('').length, end: i < lines.length - 1 ? 'hyphen' : 'break' })),
+    };
+    const edit = replace(original(block), 'เป็นภาษาที่', '');
+    expect(rowsOf(edit, block)).toEqual(wrapped([...words.slice(0, 2), ...words.slice(5)]));
   });
 
   it('drops the hyphen when a divided word is joined again', async () => {

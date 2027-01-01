@@ -2,6 +2,7 @@
 title: How to Delete, Reorder and Rotate PDF Pages
 description: Remove blank pages, fix the page order and turn sideways scans the right way, all in Chrome. Free, private and quick.
 date: 2026-11-09
+updated: 2027-01-01
 tag: Organize
 ---
 Scanned documents rarely come out perfect. There is a blank page in the middle, two pages are in the wrong order and one is upside down. Fixing all three takes a minute with Unique PDF, and you never have to upload the file.
@@ -37,10 +38,11 @@ When a document needs several fixes, or you want to combine pages from more than
 
 - drag pages into any order, across files,
 - rotate single pages or a selection,
+- copy a page, or add a blank one,
 - delete the pages you do not need, and
 - extract a selection as its own PDF.
 
-Then save one new document.
+Every step can be undone with Ctrl+Z. Then save one new document.
 
 ## Bookmarks and forms stay intact
 

@@ -80,9 +80,9 @@ export async function home({ tools, faq, posts }) {
   const shots = [
     ['chat', 'Chat with PDF', '02-ai-chat', 'Ask questions and click page references to check every answer.'],
     ['summary', 'AI Summary', '03-ai-summary', 'Key points, a TL;DR, a teaser or a headline in seconds.'],
-    ['editor', 'Edit & sign', '04-editor', 'Add text, highlights, shapes, images and your signature.'],
+    ['editor', 'Edit & sign', '04-editor', 'Change the text on the page, fill in forms and add your signature.'],
     ['redact', 'Redact', '05-redact', 'Search and remove sensitive text for good, with automatic verification.'],
-    ['organize', 'Organize', '06-organize', 'Reorder, rotate and delete pages from several PDFs in one workspace.'],
+    ['organize', 'Organize', '06-organize', 'Reorder, rotate, copy and delete pages from several PDFs in one workspace.'],
     ['compress', 'Compress', '09-compress-result-dark', 'Make large PDFs smaller while text stays sharp and searchable.'],
   ];
   const body = `<main id="main">
@@ -91,7 +91,7 @@ export async function home({ tools, faq, posts }) {
     <div>
       <a class="pill reveal" href="#unique-ai"><b>New</b> Unique AI — chat with any PDF ${await icon('arrow-right', 15)}</a>
       <h1>The free PDF editor with <span class="grad">AI chat</span>. Private by design.</h1>
-      <p class="lead">Chat with any PDF and get answers with page references, summarize long reports in seconds, and merge, compress, edit, sign and protect documents — all inside Chrome. Your files are never uploaded.</p>
+      <p class="lead">Chat with any PDF and get answers with page references, summarize long reports in seconds, change the text of a document, and merge, compress, sign and protect files — all inside Chrome. Your files are never uploaded.</p>
       <div class="hero-cta reveal" style="--d:.15s">${installButton('btn btn-primary btn-lg')}<a class="btn btn-secondary btn-lg" href="#tools">See all 20 tools</a></div>
       <div class="trust reveal" style="--d:.2s"><span>${check} Free forever</span><span>${check} No sign-up</span><span>${check} Nothing uploaded</span><span>${check} Works offline</span></div>
     </div>
@@ -185,7 +185,7 @@ export async function home({ tools, faq, posts }) {
         </div>
       </div>
     </div>
-    <div class="table-wrap compare reveal" style="margin-top:32px">
+    <div class="table-wrap compare reveal" tabindex="0" role="region" aria-label="Comparison" style="margin-top:32px">
       <table>
         <caption class="sr-only">Unique PDF compared with typical online PDF websites</caption>
         <thead><tr><th scope="col">Feature</th><th scope="col">Unique PDF</th><th scope="col">Typical online PDF sites</th></tr></thead>
@@ -195,6 +195,7 @@ export async function home({ tools, faq, posts }) {
           <tr><td>Daily task limits</td><td>${yes('None')}</td><td>${await no('Common')}</td></tr>
           <tr><td>Watermarks on free results</td><td>${yes('Never')}</td><td>${await no('Common')}</td></tr>
           <tr><td>Works offline</td><td>${yes('Yes')}</td><td>${await no('No')}</td></tr>
+          <tr><td>Changing text that is already in the PDF</td><td>${yes('Included, free')}</td><td>${await no('Often paid')}</td></tr>
           <tr><td>AI chat with page references</td><td>${yes('Included, free')}</td><td>${await no('Often paid')}</td></tr>
         </tbody>
       </table>
@@ -311,7 +312,7 @@ ${pageHero([['Home', '/'], ['Features', '/features']], `${await icon('layers', 1
   return {
     path: '/features',
     title: 'Features — 20 Free PDF Tools and AI Chat | Unique PDF',
-    description: 'Chat with PDFs, AI summaries, merge, split, organize, compress, convert, edit, sign, watermark, protect and redact. See every Unique PDF feature.',
+    description: 'Edit the text of a PDF, fill in forms, chat with documents, merge, split, compress, convert, sign, protect and redact. See every Unique PDF feature.',
     body,
     jsonLd: [breadcrumbLd([['Home', '/'], ['Features', '/features']])],
   };
@@ -354,12 +355,13 @@ ${pageHero([['Home', '/'], ['Blog', '/blog']], `${await icon('file-text', 16)} B
 export async function blogPost(post, posts) {
   const others = posts.filter((p) => p.slug !== post.slug);
   const related = [...others.filter((p) => p.tag === post.tag), ...others.filter((p) => p.tag !== post.tag)].slice(0, 3);
-  const date = new Date(`${post.date}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const day = (value) => new Date(`${value}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  const date = post.updated ? `Updated <time datetime="${post.updated}">${day(post.updated)}</time>` : `<time datetime="${post.date}">${day(post.date)}</time>`;
   const path = `/blog/${post.slug}`;
   const body = `<main id="main">
 ${pageHero([['Home', '/'], ['Blog', '/blog'], [post.title, path]], esc(post.tag), esc(post.title), esc(post.description))}
 <div class="container">
-  <div class="author" style="margin-top:0"><img src="/images/shahriar-ahmed.webp" width="44" height="44" alt="" loading="lazy"><span><b>${SITE.developer.name}</b>Developer of Unique PDF · <time datetime="${post.date}">${date}</time> · ${post.minutes} min read</span></div>
+  <div class="author" style="margin-top:0"><img src="/images/shahriar-ahmed.webp" width="44" height="44" alt="" loading="lazy"><span><b>${SITE.developer.name}</b>Developer of Unique PDF · ${date} · ${post.minutes} min read</span></div>
   <div class="article" style="margin-top:40px">
     <article class="prose">${post.html}
       <div class="card article-cta"><div><h2>Try Unique PDF free</h2><p class="muted" style="margin-top:6px">20 PDF tools and Unique AI in Chrome. Nothing is ever uploaded.</p></div>${installButton('btn btn-primary')}</div>
@@ -382,7 +384,7 @@ ${pageHero([['Home', '/'], ['Blog', '/blog'], [post.title, path]], esc(post.tag)
         headline: post.title,
         description: post.description,
         datePublished: post.date,
-        dateModified: post.date,
+        dateModified: post.updated ?? post.date,
         author,
         publisher: pub,
         image: abs('/images/og.jpg'),

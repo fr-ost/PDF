@@ -278,20 +278,23 @@ export function AddressField({ value, isWrong, onChange }: { value: string; isWr
   );
 }
 
-export function SizeField({ value, onChange }: { /** Undefined: several sizes. */ value: number | undefined; onChange: (value: number) => void }) {
+export function SizeField({ value, onChange }: {
+  /** Undefined: several sizes. */
+  value: number | undefined;
+  /** Gets what happens to a size, because there can be several. */
+  onChange: (change: (size: number) => number) => void;
+}) {
   const back = useContext(BackToPage);
   /** What someone is typing, which may not be a size yet. */
   const [draft, setDraft] = useState<string>();
-  const set = (size: number): void => onChange(Math.min(400, Math.max(1, Math.round(size * 10) / 10)));
+  const round = (size: number): number => Math.round(size * 10) / 10;
+  const set = (change: (size: number) => number): void => onChange((size) => Math.min(400, Math.max(1, round(change(round(size))))));
   const finish = (): void => {
     const size = parseFloat((draft ?? '').replace(',', '.'));
-    if (Number.isFinite(size) && size > 0) set(size);
+    if (Number.isFinite(size) && size > 0) set(() => size);
     setDraft(undefined);
   };
-  const step = (direction: 1 | -1): void => {
-    const now = value ?? 12;
-    set(direction > 0 ? Math.floor(now + 1) : Math.ceil(now - 1));
-  };
+  const step = (direction: 1 | -1): void => set((size) => (direction > 0 ? Math.floor(size + 1) : Math.ceil(size - 1)));
   const stepButton = 'grid h-8 w-6 place-items-center text-fg-muted transition-colors hover:text-fg';
   return (
     <div className="flex h-8 shrink-0 items-center rounded-lg border border-line-strong/80 bg-surface dark:bg-surface-2/60" role="group" aria-label="Font size">
@@ -301,7 +304,7 @@ export function SizeField({ value, onChange }: { /** Undefined: several sizes. *
       <input
         aria-label="Font size in points"
         inputMode="decimal"
-        value={draft ?? (value === undefined ? '' : String(Math.round(value * 10) / 10))}
+        value={draft ?? (value === undefined ? '' : String(round(value)))}
         placeholder="–"
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => setDraft(event.target.value)}

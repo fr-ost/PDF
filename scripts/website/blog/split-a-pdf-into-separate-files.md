@@ -2,6 +2,7 @@
 title: How to Split a PDF Into Separate Files (Free, Offline)
 description: Split a PDF into single pages, page ranges, equal parts or new files at the pages you choose. A step-by-step guide for Chrome.
 date: 2026-11-09
+updated: 2027-01-01
 tag: Organize
 ---
 A scanner produces one long PDF of everything you fed it. A client sends a single file with ten invoices inside. A textbook PDF has the one chapter you actually need. Splitting turns one document into exactly the files you want.
@@ -32,7 +33,7 @@ If you want one new file with just a few pages, use **Extract pages** instead: s
 
 ## Links and private data
 
-Links between pages that end up in the same part keep working, and links to pages that went into other parts are removed instead of pointing nowhere. Each part only contains its own pages: form data and hidden content from other pages are not carried along.
+Links between pages that end up in the same part keep working, and links to pages that went into other parts are removed instead of pointing nowhere. Bookmarks and form fields stay with their pages. Each part only contains its own pages: answers and hidden content from other pages are not carried along.
 
 ## Private and unlimited
 

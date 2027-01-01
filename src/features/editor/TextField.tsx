@@ -101,9 +101,9 @@ export const TextField = forwardRef<HTMLTextAreaElement, TextFieldProps>(functio
     const commands: Record<string, () => void> = {
       z: () => (event.shiftKey ? editor.redo() : editor.undo()),
       y: () => editor.redo(),
-      b: () => toggleFace(editor, 'bold'),
-      i: () => toggleFace(editor, 'italic'),
-      u: () => toggleLine(editor, 'underline'),
+      b: () => toggleFace(editor, 'bold', true),
+      i: () => toggleFace(editor, 'italic', true),
+      u: () => toggleLine(editor, 'underline', true),
     };
     if (key === 'tab' && !editor.selectNext(item.page, event.shiftKey ? -1 : 1)) return;
     // Escape closes an open menu first. The browser does that.

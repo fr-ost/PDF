@@ -68,7 +68,7 @@ export async function header(path) {
 <a class="skip" href="#main">Skip to content</a>
 <header class="header">
   <div class="container">
-    <a class="logo" href="/" aria-label="Unique PDF home"><img src="/images/app-icon.webp" width="34" height="34" alt=""><span>Unique PDF<small>by Unique Labs</small></span></a>
+    <a class="logo" href="/"><img src="/images/app-icon.webp" width="34" height="34" alt=""><span>Unique PDF <small>by Unique Labs</small></span></a>
     <nav class="nav" aria-label="Main">${links}</nav>
     <div class="header-actions">
       <button class="icon-btn theme-toggle" type="button" aria-label="Switch between light and dark theme">${await icon('sun', 18, 2, 'sun')}${await icon('moon', 18, 2, 'moon')}</button>
@@ -86,7 +86,7 @@ export async function footer() {
   <div class="container">
     <div class="footer-grid">
       <div class="footer-brand">
-        <a class="logo" href="/"><img src="/images/app-icon.webp" width="34" height="34" alt="" loading="lazy"><span>Unique PDF<small>by Unique Labs</small></span></a>
+        <a class="logo" href="/"><img src="/images/app-icon.webp" width="34" height="34" alt="" loading="lazy"><span>Unique PDF <small>by Unique Labs</small></span></a>
         <p>Free PDF tools with Unique AI. Chat with any PDF, summarize, edit, merge, compress, sign and protect — your files never leave your device.</p>
         <div class="dev-credit"><img src="/images/shahriar-ahmed.webp" width="32" height="32" alt="" loading="lazy"><span>Developed by <a href="${SITE.developer.url}" target="_blank" rel="noopener">${SITE.developer.name}</a></span></div>
       </div>

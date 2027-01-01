@@ -14,6 +14,7 @@ await loadIcons();
 
 // Crop regions of the 1440×900 captures (CSS px): the app without its sidebar.
 const CONTENT = [280, 112, 1160, 788];
+const EDITOR = [264, 0, 1176, 900]; // its tools go up to the edge of the window
 const CHAT_PANEL = [600, 124, 812, 748];
 
 const screenshot = ({ kicker, title, sub, capture, region = CONTENT, dark = false }) =>
@@ -109,9 +110,10 @@ const ASSETS = {
     html: () =>
       screenshot({
         kicker: ['pen-line', 'Edit &amp; sign'],
-        title: 'Edit and <span class="grad">sign</span> PDFs',
-        sub: 'Add text, highlights, shapes, images and your signature — then save a new PDF.',
+        title: 'Edit the text <span class="grad">in your PDF</span>',
+        sub: 'Click a sentence and type. Add pictures, highlights and your signature, and fill in forms.',
         capture: 'editor-light',
+        region: EDITOR,
       }),
   },
   'screenshot-5-private': {
@@ -234,7 +236,7 @@ const ASSETS = {
            <div style="display:inline-block">${brand(64)}</div>
            <h1 class="h" style="font-size:80px;margin-top:40px">Edit, sign &amp; redact<br><span class="grad">privately</span></h1>
          </div>
-         ${shot('editor-light', [280, 112, 1160, 788], { left: 110, top: 520, width: 980 })}`,
+         ${shot('editor-light', EDITOR, { left: 110, top: 520, width: 980 })}`,
       ),
   },
   'google-ads/ad-portrait-1-popup': {

@@ -2,6 +2,7 @@
 title: "How to Redact a PDF Properly: Why Black Boxes Are Not Enough"
 description: Drawing a black rectangle over text does not remove it. Learn how real PDF redaction works and how to redact names, numbers and areas safely.
 date: 2026-11-08
+updated: 2027-01-01
 tag: Security
 ---
 Every so often a "redacted" document makes the news because the hidden text could simply be copied out from under the black boxes. The problem is almost always the same: someone covered the text instead of removing it.
@@ -21,7 +22,7 @@ Real redaction removes the information from the file itself, so there is nothing
 
 ## How Unique PDF redacts
 
-When you redact with Unique PDF, the pages you marked are rebuilt without the sensitive content: the areas you selected become solid boxes, and the original text, images and drawings underneath are removed from the file. Then Unique PDF **checks the result**, looking for the redacted words in the new file, and tells you if anything survived.
+When you redact with Unique PDF, the pages you marked are rebuilt without the sensitive content: the areas you selected become solid boxes, and the original text, images and drawings underneath are removed from the file. Then Unique PDF **checks the result**: it looks for the redacted words in the whole new file, including form fields, notes and bookmarks, and tells you where any are left.
 
 Two options give you control over the rest of the page:
 
@@ -32,7 +33,7 @@ Two options give you control over the rest of the page:
 
 1. **Open Redact PDF** from the Unique PDF quick menu or the Security section.
 2. **Add your document.**
-3. **Find what to remove.** Type a name, number or word in the search box and click Search, then Mark all, or mark matches one by one. Use Match case and Whole words for precise results.
+3. **Find what to remove.** Type a name, number or word in the search box and click Search, then Mark all, or mark matches one by one. Use Match case and Whole words for precise results. The search also finds words in form fields, comments and links.
 4. **Draw boxes by hand** for anything search cannot find, such as a signature, a photo or a stamp.
 5. **Review.** Page through the document and check every marked area.
 6. **Click Redact** and confirm. Unique PDF builds the new file and verifies it.

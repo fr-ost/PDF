@@ -3,6 +3,89 @@
 All notable changes to Unique PDF are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses semantic versioning.
 
+## [1.4.0] — 2027-01-01
+
+### Added
+
+- **Edit the text that is already in a PDF.** Click a text and type. The letters are changed in the
+  page itself, not covered by a new layer. Paragraphs wrap again while you write, and new letters
+  come from the document's own font where it has them, otherwise from the closest of five included
+  font families. Font, size, bold, italic, underline, strikethrough, colour, alignment and width can
+  be changed, and texts can be moved and deleted. Lines end where the writing allows it, also in
+  Chinese, Japanese, Thai, Lao, Burmese and Khmer, and hyphens come and go with the line ends.
+- **Edit the pictures of a PDF**: move, resize, replace or delete them. They keep their crop,
+  transparency and place in the order of the page.
+- **Find and replace** in the whole document, with “Match case” and “Whole words”.
+- **Fill in forms**: text, paragraphs, cells, check boxes, radio buttons, menus and lists. Totals
+  are worked out, and numbers, money, percentages, dates, times and phone numbers are formatted the
+  way the form wants them. Scripts of the form are understood where they are the usual ones, and
+  never run.
+- **Sign where a form asks for it**: signature fields are buttons on the page, and “Show where to
+  sign” leads from one to the next. A signature can be drawn again later.
+- **Final copies**: “More ways to save” makes a copy in which the form with its answers, stamps,
+  drawings and markings are part of the pages.
+- **Comments, stamps, markings and links of other apps** can be read, moved, resized and deleted in
+  the editor, and links get another address. Text boxes that were added in other apps are edited
+  like any other text. Links and markings follow their text when it moves.
+- More to add in the editor: links, whiteout, check marks, crosses, dots, today's date, and pictures
+  that are pasted or dropped. Highlight, underline and strikethrough follow the lines of the text.
+- **Text in any script.** Added text, watermarks and page numbers use the included fonts for Latin,
+  Greek, Cyrillic and Vietnamese letters. Words in other scripts, such as Bengali, Arabic, Hindi or
+  Chinese, are drawn with the fonts of the computer and added as a picture. Redacted pages stay
+  searchable in every script.
+- **Organize pages**: copy pages and add blank ones. Everything there, in Reorder and in Rotate can
+  be undone and redone, Ctrl+A selects all pages and Delete removes the selected ones.
+- **Merge, Split, Extract and Organize keep bookmarks, form fields and attached files.** Merge can
+  add a bookmark for each file. Fields of different files never become one.
+- Tools for one file show which one is open, next to “Open another PDF”.
+- Unlock lists what a PDF does not allow.
+
+### Changed
+
+- The editor is new: all pages in one scrolling view with a page list, zoom and a toolbar, a bar
+  with the settings of what is selected, and undo that leads back to what it changes. Everything
+  works from the keyboard.
+- Redact looks for the marked words in the whole new file (fields, notes, bookmarks, title, layers,
+  link addresses) and says where they are left. “Verified” appears only if they are nowhere. “Remove
+  hidden information” also removes embedded invoices, templates, signature certificates, scripts of
+  fields and other places that can repeat what was covered.
+- A finished result is not given up without a question until all of its files are saved.
+- Running jobs and errors stay in view on narrow windows, and the keyboard focus moves to what took
+  the place of a button that is gone.
+- Files made from a protected PDF open without a password; a line above the main button says so.
+- The warning about digital signatures appears only where one will be lost, and names the file.
+
+### Fixed
+
+- Opening files: incomplete downloads, files without a version number, files that Acrobat encrypted
+  with a short key, passwords with letters such as “ł” or “€”, malformed or repeated pages, wrong
+  page counts, damaged strings and references.
+- Protect refuses characters in a password that PDF apps read in different ways.
+- Extract, Split and Merge: hidden layers stay hidden, answers of forms stay visible, page labels
+  follow their pages, and web addresses that were only complete together with the document still
+  work. Delete pages also removes the answers on deleted pages.
+- Redact: pictures, letterheads and form fields of a redacted page no longer stay in the file
+  through lists that pages share. The search covers the whole word in every script, leaves the words
+  beside it alone, and finds words with typographic quotes, accents, hyphens at the end of a line or
+  widely spaced letters.
+- Compress keeps the promised resolution on cropped, scaled and very large pages, compresses gray
+  scans, and handles pages of several metres.
+- Images to PDF: colour profiles of phones and Macs are kept; animated, interlaced and turned PNG
+  images and images only a few pixels high are read correctly.
+- Watermarks and page numbers are in the right place and size on large sheets and on pages that
+  leave their own settings behind, and no longer make files with many pages much larger. The
+  greyed-out positions of a repeated watermark no longer get the keyboard.
+- Organize: deleted pages stay deleted when another PDF is added, and page cards say which file they
+  come from. Split gives every file a name of its own.
+- Edit metadata: dates can be typed, and only the edited fields are changed.
+- Chat with PDF and AI Summary: questions about the whole document use an even overview of it, one
+  unreadable page no longer blocks the others, and answers survive when Chrome replaces the model.
+  Numbers, web addresses and words that go on in the next line are read in one piece.
+- Usage stats: reports whose answer is lost are no longer counted twice, and turning the stats off
+  no longer waits for the server.
+- Double-clicking a main button no longer presses what appears in its place, and Download saves a
+  file once.
+
 ## [1.3.0] — 2026-11-10
 
 ### Added

@@ -20,7 +20,7 @@ import {
 import { describeBlock, imageId, sourcesOf, visibleBox } from './describe';
 import { layoutText, lineWidthOf, type StyledChar, type TextBlock } from './layout';
 import { DictToken, NameToken, type ContentOp } from './lexer';
-import { isSpace, type Frame } from './lines';
+import { isSpace, type Frame, type TextChar } from './lines';
 import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type DecorationInfo, type ImageChange, type PageChanges, type StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
 import { getDict, getNumber, getNumbers, name, rawText } from './pdfObjects';
@@ -350,7 +350,7 @@ class Pen {
     const [px, py] = run.frame.toPage(first.s, first.t);
     const [x, y] = applyMatrix(back, px + run.dx, py + run.dy);
     // The origin of the string is not that of the glyph when text is raised or runs downwards.
-    const [ox, oy] = vertical ? [-size / 2, -0.88 * size] : [0, rise];
+    const [ox, oy] = vertical ? [-size / 2, rise - 0.88 * size] : [0, rise];
     this.out.push(`${[...matrix, x - ox * matrix[0] - oy * matrix[2], y - ox * matrix[1] - oy * matrix[3]].map(num).join(' ')} Tm`);
 
     const unit = size * scale;
@@ -365,6 +365,13 @@ class Pen {
     }
     this.out.push(...strings.finish());
     if (scale === 1 && !vertical && Math.abs(this.host.scale) < 1e-6) this.out.push(`${num(this.host.scale * 100)} Tz`);
+  }
+
+  /** Moves at right angles to the text. Strings do that only in a font for the other direction. */
+  moveAcross(distance: number, font: WritableFont, size: number): void {
+    this.setFont(font, size);
+    const unit = font.vertical ? size : size * this.host.scale;
+    if (Math.abs(unit) > 1e-6) this.out.push(`[${num((-distance * 1000) / unit)}] TJ`);
   }
 
   /** Puts the state back to what the instructions after this expect. */
@@ -475,7 +482,7 @@ export class SheetRewriter {
     return plan;
   }
 
-  private drop(char: StyledChar): void {
+  private drop(char: TextChar): void {
     for (const glyph of char.glyphs) this.plan(glyph.show).dropped.add(glyph.index);
   }
 
@@ -487,6 +494,7 @@ export class SheetRewriter {
     const sources = sourcesOf(block);
     const letters = sources.flat().filter((char) => char !== undefined);
     const isShown = !change.deleted && !change.isLifted;
+    for (const filler of block.fillers ?? []) this.drop(filler);
     if (!isShown) {
       for (const char of letters) {
         this.drop(char);
@@ -506,9 +514,9 @@ export class SheetRewriter {
       // All spaces are as wide as the ordinary one.
       if (/^\s+$/u.test(text)) await this.typesetter.prepare(font, ' ');
     }
-    const measure = (id: string, text: string): number => {
+    const measure = (id: string, text: string): number | undefined => {
       const style = styles.find(({ info: { font } }) => font === id);
-      return (style && this.typesetter.width(style.font, text)) ?? 0.5 * [...text].length;
+      return style && this.typesetter.width(style.font, text);
     };
     const placement = reflow(info, edit, measure, this.box);
     onPlaced?.(placement);
@@ -802,9 +810,11 @@ export class SheetRewriter {
     const unit = vertical ? state.size : state.size * state.scale;
     const out: string[] = show.prefix ? [show.prefix] : [];
     const strings = new StringBuilder(unit, font.kind !== 'composite', 0.0005);
-    // How far the string starts behind the start of its line.
-    const [ax, ay] = vertical ? [tlm[2], tlm[3]] : [tlm[0], tlm[1]];
-    const offset = ((tm[4] - tlm[4]) * ax + (tm[5] - tlm[5]) * ay) / (ax * ax + ay * ay || 1);
+    // Where the string starts, seen from the start of its line.
+    const back = invertMatrix(tlm);
+    const start = back ? applyMatrix(back, tm[4], tm[5]) : [0, 0];
+    const [offset, across] = vertical ? [start[1]!, start[0]!] : [start[0]!, start[1]!];
+    const turned = Math.abs(across) < 1e-3 ? undefined : this.lastOfOtherDirection(show);
     const pen = new Pen(this, this.writer(show.unit), state);
     const inserts = [...plan.inserts].sort((a, b) => a.index - b.index);
     let next = 0;
@@ -812,8 +822,10 @@ export class SheetRewriter {
       if (inserts[next]?.index !== index) return;
       out.push(...strings.finish());
       while (inserts[next]?.index === index) pen.draw(inserts[next++]!.run);
+      pen.out.push(`${tlm.map(num).join(' ')} Tm`);
+      if (turned) pen.moveAcross(across, turned.font!.font, turned.size);
       pen.restore();
-      out.push(...pen.out.splice(0), `${tlm.map(num).join(' ')} Tm`);
+      out.push(...pen.out.splice(0));
       strings.startAt(-offset);
     };
     for (const glyph of glyphs) {
@@ -826,6 +838,12 @@ export class SheetRewriter {
     strings.moveTo(show.advance);
     out.push(...strings.finish());
     return out.join(' ');
+  }
+
+  /** The last string before this one that runs across it, or down if this one does not. */
+  private lastOfOtherDirection(show: TextShow): State | undefined {
+    const isOther = ({ unit, order, state }: TextShow): boolean => unit === show.unit && order < show.order && state.font!.font.vertical !== show.state.font!.font.vertical && state.size !== 0;
+    return this.content.shows.findLast(isOther)?.state;
   }
 
   private eraseRules(): void {
@@ -977,17 +995,21 @@ class BlockWriter {
       if (source) target.drop(source);
       const lineIndex = this.lineOf[i]!;
 
-      if (source && (isOriginal || style.info.font === this.info.styles[source.style]!.font)) {
-        // The same glyphs, somewhere else or in another look.
+      const text = isDivider ? '-' : char.text;
+      const found = this.typesetter.get(style.font, text);
+      if (source && (isOriginal || style.info.font === this.info.styles[source.style]!.font || (!found && !/^\s+$/u.test(text)))) {
+        // The same glyphs, somewhere else or in another look. They stay as well when no other font has the letter.
         const head = source.glyphs[0]!;
         const copies = new Set(source.copies);
         const [s0, t0] = frame.toLine(head.x, head.y);
         const grow = isOriginal ? 1 : style.info.size / this.info.styles[source.style]!.size;
         const lookOfGlyph = (glyph: ShownGlyph): Look | undefined => {
-          if (isOriginal) return target.look(glyph.show);
-          if (glyph === head) return style.look;
-          if (copies.has(glyph)) return (style.copies.find((copy) => copy.show === glyph.show) ?? style.copies[0])?.look;
-          return restyled(target.look(glyph.show), this.info.styles[source.style]!, style.info, style.font);
+          const own = target.look(glyph.show);
+          if (isOriginal) return own;
+          const look = glyph === head ? style.look : copies.has(glyph) ? (style.copies.find((copy) => copy.show === glyph.show) ?? style.copies[0])?.look : undefined;
+          // Marks can come from another font than their letter.
+          if (look?.font === own.font) return look;
+          return copies.has(glyph) ? look && makeLook({ ...look, font: own.font }) : restyled(own, this.info.styles[source.style]!, style.info, own.font);
         };
         const itemOf = (glyph: ShownGlyph): Item | undefined => {
           const [gs, gt] = frame.toLine(glyph.x, glyph.y);
@@ -1005,21 +1027,11 @@ class BlockWriter {
         continue;
       }
 
-      const text = isDivider ? '-' : char.text;
-      const found = this.typesetter.get(style.font, text);
-      let { look } = style;
-      let glyphs: DrawnGlyph[];
-      if (found) {
-        glyphs = found.glyphs;
-        if (found.font !== style.font) look = makeLook({ ...look, font: found.font });
-      } else if (source && !/^\s+$/u.test(text)) {
-        // No font has it, so the original glyph stays.
-        glyphs = [this.glyphOf(source.glyphs[0]!)];
-        look = target.look(source.glyphs[0]!.show);
-      } else continue; // a gap does as well as a space
+      if (!found) continue; // a gap does as well as a space
+      const look = found.font === style.font ? style.look : makeLook({ ...style.look, font: found.font });
       const slot = source ? { show: source.glyphs[0]!.show, index: source.glyphs[0]!.index } : undefined;
       let at = s;
-      for (const glyph of glyphs) {
+      for (const glyph of found.glyphs) {
         const width = glyph.width * style.info.size * style.info.stretch;
         main.add({ look, glyph, s: at, t, end: at + width, line: lineIndex, slot }, first);
         style.copies.forEach((copy, k) =>

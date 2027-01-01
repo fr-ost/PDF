@@ -51,6 +51,11 @@ describe('text helpers', () => {
     const raw = pageTextFromItems([{ str: 'This is an exam-', hasEOL: true }, { str: 'ple of a line', hasEOL: true }, { str: 'that wraps.', hasEOL: true }, { str: 'New paragraph.' }, { hasEOL: true }]);
     expect(cleanExtractedText(raw)).toBe('This is an example of a line that wraps.\nNew paragraph.');
   });
+  it('keeps the hyphens that belong to words', () => {
+    expect(cleanExtractedText('This well-\nknown text is about the state-of-the-\nart and about cost-\nsaving ideas.')).toBe('This well-known text is about the state-of-the-art and about cost-saving ideas.');
+    expect(cleanExtractedText('There are short-\nand long-term plans, and a trans-\nlation of the trans-\nlated ones.')).toBe('There are short- and long-term plans, and a translation of the translated ones.');
+    expect(cleanExtractedText('The commit-\n\ntee met.')).toBe('The committee met.');
+  });
   it('counts words and splits sentences across languages', () => {
     expect(countWords('Hello, wonderful world!')).toBe(3);
     expect(splitSentences('One. Two? Three!')).toEqual(['One.', 'Two?', 'Three!']);

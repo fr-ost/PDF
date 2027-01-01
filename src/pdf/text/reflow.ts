@@ -8,9 +8,12 @@
  */
 import type { Box } from '../engines/geometry';
 import type { Align, BlockEdit, BlockInfo, LineEnd, StyleInfo } from './model';
+import { breaksBetween, endsOfWords, spreadsBetween } from './wordBreaks';
 
-/** Width of a text in ems when it is set in the given font. */
-export type Measure = (font: string, text: string) => number;
+/** Width of a text in ems when it is set in the given font, or undefined if no font has all of its letters. */
+export type Measure = (font: string, text: string) => number | undefined;
+/** Assumed for letters that no font has. */
+export const UNKNOWN_WIDTH = 0.5;
 
 export interface PlacedLine {
   /** The line's characters: from, up to but not including `to`. */
@@ -34,9 +37,6 @@ const SPACE = /^\s+$/;
 const isSpace = (text: string): boolean => SPACE.test(text);
 export const SOFT_HYPHEN = '\u00ad';
 const LIST_MARK = /^\s*(?:[•◦▪▫■□●○‣⁃∙·\uf0b7\uf0a7]|[–—*-]\s|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]\s)/;
-const WIDE = /^[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/;
-const NOT_FIRST = /^[、。，．！？：；）」』】》〉・ー々!),.:;?\]}]/;
-const NOT_LAST = /^[（「『【《〈([{]/;
 
 export function reflow(block: BlockInfo, edit: BlockEdit, measure: Measure, page: Box): Placement {
   return new Reflow(block, edit, measure, page).run();
@@ -59,6 +59,8 @@ class Reflow {
   /** The line each original character was on, and whether spaces of that line were stretched. */
   private readonly lineOf: number[] = [];
   private readonly baseSize: number;
+  /** Where words end that have no space behind them. */
+  private readonly wordEnds: ReadonlySet<number>;
   private readonly s: number[];
   private readonly lines: PlacedLine[] = [];
 
@@ -80,6 +82,7 @@ class Reflow {
       for (let k = line.from; k < line.to; k++) this.lineOf[k] = i;
     });
     this.baseSize = mainSize(block);
+    this.wordEnds = endsOfWords(chars.map(({ text }) => text));
     this.kept = chars.map((char) => char.from !== undefined && block.chars[char.from]!.style === char.style && block.chars[char.from]!.text === char.text);
     this.width = chars.map((_, i) => this.naturalWidth(i));
     this.advance = chars.map((_, i) => this.naturalAdvance(i));
@@ -128,9 +131,14 @@ class Reflow {
       const own = this.kept[i] && this.stretched(from!) === undefined ? this.block.chars[from! + 1] : undefined;
       if (own && this.lineOf[from! + 1] === this.lineOf[from!]) return own.s - this.block.chars[from!]!.s;
       const { font: main } = this.block.styles[0]!;
-      return (font === main || this.kept[i] ? this.block.space : this.measure(font, ' ')) * size;
+      return (font === main || this.kept[i] ? this.block.space : (this.measure(font, ' ') ?? UNKNOWN_WIDTH)) * size;
     }
-    return this.kept[i] ? this.block.chars[from!]!.width : this.measure(font, text) * size * stretch;
+    const own = from === undefined ? undefined : this.block.chars[from]!;
+    const before = own && this.block.styles[own.style]!;
+    const width = before?.font === font && own!.text === text ? undefined : this.measure(font, text);
+    // The same glyphs are drawn again in the same font, and also when no other font has the letter.
+    if (width === undefined && own?.text === text) return own.width * (size / before!.size) * (stretch / before!.stretch);
+    return (width ?? UNKNOWN_WIDTH * [...text].length) * size * stretch;
   }
 
   /** The original line of a character, if the spaces of that line were stretched to fill it. */
@@ -152,7 +160,7 @@ class Reflow {
   private hyphenWidth(i: number): number {
     const { from } = this.edit.chars[i]!;
     const { font, size, stretch } = this.style(i);
-    return this.kept[i] ? this.block.chars[from!]!.width : this.measure(font, '-') * size * stretch;
+    return this.kept[i] ? this.block.chars[from!]!.width : (this.measure(font, '-') ?? UNKNOWN_WIDTH) * size * stretch;
   }
 
   // --- Line breaks ------------------------------------------------------------------
@@ -171,7 +179,7 @@ class Reflow {
     if (isSpace(text)) return text !== '\u00a0' || this.wasBreak(i);
     if (text === SOFT_HYPHEN || this.wasBreak(i)) return true;
     if (/[-\u2010\u2013\u2014]$/.test(text)) return i > 0 && /[\p{L}\p{N}]$/u.test(this.edit.chars[i - 1]!.text) && /^\p{L}/u.test(next);
-    return (WIDE.test(text) || WIDE.test(next)) && !NOT_FIRST.test(next) && !NOT_LAST.test(text);
+    return breaksBetween(text, next) || this.wordEnds.has(i);
   }
 
   /** End of the text up to and including character `i`, without spaces at the end. */
@@ -228,7 +236,9 @@ class Reflow {
     const { chars } = this.edit;
     let end = last + 2;
     while (end < this.count && chars[end - 1]!.text !== '\n' && !this.canBreak(end - 1)) end++;
-    let isChanged = start > 0 && !this.wasBreak(start - 1) && chars[start - 1]!.text !== '\n';
+    // A line that does not start where an original one did has changed as well.
+    const first = chars[start]?.from;
+    let isChanged = first === undefined || this.block.lines[this.lineOf[first]!]!.from !== first;
     for (let i = start; i < end; i++) if (!this.kept[i] || (i > start && chars[i]!.from !== chars[i - 1]!.from! + 1)) isChanged = true;
     return isChanged && this.extent(start, end).natural <= room;
   }
@@ -330,16 +340,18 @@ class Reflow {
     let s = this.lineStart(start, isFirst);
     if (this.align === 'center') s = (this.left + this.right - natural) / 2;
     if (this.align === 'right') s = this.right - natural;
+    const isGap = (i: number): boolean => i < last && (isSpace(chars[i]!.text) || spreadsBetween(chars[i]!.text, chars[i + 1]!.text));
     let gaps = 0;
-    for (let i = start; i < last; i++) if (isSpace(chars[i]!.text)) gaps++;
+    for (let i = start; i < last; i++) if (isGap(i)) gaps++;
     const extra = this.align === 'justify' && !isLast && gaps > 0 ? (this.right - s - natural) / gaps : 0;
     const s0 = s;
     let s1 = s;
     for (let i = start; i < end; i++) {
       this.s[i] = s;
-      if (i <= last && isSpace(chars[i]!.text)) this.width[i] = this.width[i]! + extra;
+      const isStretched = i <= last && isSpace(chars[i]!.text);
+      if (isStretched) this.width[i] = this.width[i]! + extra;
       if (i > last) this.width[i] = chars[i]!.text === '\n' ? 0 : this.width[i]!;
-      s += i <= last && isSpace(chars[i]!.text) ? this.width[i]! : i === last ? this.width[i]! : this.advance[i]!;
+      s += isStretched || i === last ? this.width[i]! : this.advance[i]! + (isGap(i) ? extra : 0);
       if (i === last) s1 = s;
     }
     const wrapsInWord = last >= start && last === end - 1 && !isLast;

@@ -436,7 +436,7 @@ class Interpreter {
     const box = 'glyphs' in item ? showBox(item) : boxOfMatrix(item.matrix);
     if (!box) return undefined;
     const { clip } = item.state;
-    if (clip && (Math.min(clip.box[2], box[2]) <= Math.max(clip.box[0], box[0]) || Math.min(clip.box[3], box[3]) <= Math.max(clip.box[1], box[1]))) return 'clipped';
+    if (clip && (isApart(clip.box, box, 0) || isApart(clip.box, box, 1))) return 'clipped';
     if (this.covers.some((cover) => cover.order > item.order && contains(cover.box, box, 1))) return 'covered';
     return undefined;
   }
@@ -730,7 +730,7 @@ class Interpreter {
       const direction = vertical ? upward : horizontal;
       // Vertical glyphs hang below their origin, centred on the line.
       const side = vertical ? -size / 2 : 0;
-      const up = vertical ? position - 0.88 * size : state.rise;
+      const up = (vertical ? position - 0.88 * size : 0) + state.rise;
       const along = vertical ? side : position;
       show.glyphs.push({
         show,
@@ -986,6 +986,12 @@ export function intersect(a: Box | undefined, b: Box): Box {
   const x0 = Math.max(a[0], b[0]);
   const y0 = Math.max(a[1], b[1]);
   return [x0, y0, Math.max(x0, Math.min(a[2], b[2])), Math.max(y0, Math.min(a[3], b[3]))];
+}
+
+/** Whether two boxes have nothing in common along an axis. A mark that has no width of its own can still be inside. */
+function isApart(a: Box, b: Box, axis: 0 | 1): boolean {
+  const common = Math.min(a[axis + 2]!, b[axis + 2]!) - Math.max(a[axis]!, b[axis]!);
+  return common < 0 || (common === 0 && b[axis]! < b[axis + 2]!);
 }
 
 export const contains = (outer: Box, inner: Box, tolerance = 0): boolean =>

@@ -71,4 +71,11 @@ export function withFamily(style: StyleInfo, fonts: PageFonts, sample: string, f
   return looks.find(isExact) ?? looks[0] ?? { font: family.faces[0]!.id, heavy: undefined, slant: 0 };
 }
 
+/** Why some letters of a text are in another font than the chosen one. */
+export function standInNote({ book }: PageFonts, chosenId: string, usedId: string): string {
+  const [chosen, used] = [book.get(chosenId)!, book.get(usedId)!];
+  const reason = chosen.bundled ? `${chosen.family} doesn’t have all of these letters.` : `This PDF contains only the letters of ${chosen.family} that it needed so far.`;
+  return `${reason} The missing ones are written in ${used.family}, ${used.bundled ? 'the closest font that comes with Unique PDF' : 'a font of this PDF'}.`;
+}
+
 const canWrite = ({ book }: PageFonts, font: FontInfo, sample: string): boolean => [...new Set(sample)].every((letter) => !letter.trim() || book.width(font, letter) !== undefined);

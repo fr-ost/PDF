@@ -9,7 +9,7 @@
 
 <a href="#04-materials"><img alt="Chrome extension, Manifest V3" src="https://img.shields.io/badge/Chrome_Extension-MV3-9E1B32?style=flat-square&amp;labelColor=3E4C59&amp;logo=googlechrome&amp;logoColor=F6F1E7"/></a>
 <a href="#05-installation"><img alt="Requires Chrome 122 or later" src="https://img.shields.io/badge/Chrome-122%2B-3E4C59?style=flat-square&amp;labelColor=9E1B32&amp;logo=googlechrome&amp;logoColor=F6F1E7"/></a>
-<a href="CHANGELOG.md"><img alt="Version 1.3.0" src="https://img.shields.io/badge/version-1.3.0-9E1B32?style=flat-square&amp;labelColor=3E4C59"/></a>
+<a href="CHANGELOG.md"><img alt="Version 1.4.0" src="https://img.shields.io/badge/version-1.4.0-9E1B32?style=flat-square&amp;labelColor=3E4C59"/></a>
 <img alt="Files stay on the device" src="https://img.shields.io/badge/privacy-local--first-3E4C59?style=flat-square&amp;labelColor=9E1B32"/>
 <img alt="TypeScript, strict" src="https://img.shields.io/badge/TypeScript-strict-9E1B32?style=flat-square&amp;labelColor=3E4C59&amp;logo=typescript&amp;logoColor=F6F1E7"/>
 <img alt="React 19" src="https://img.shields.io/badge/React-19-3E4C59?style=flat-square&amp;labelColor=9E1B32&amp;logo=react&amp;logoColor=F6F1E7"/>
@@ -58,7 +58,7 @@
 
 ## 01. Prospectus
 
-Unique PDF is a Chrome extension (Manifest V3) that brings **20 PDF tools** into a full-tab application, including **Unique AI** by Unique Labs: **chat with any PDF** (answers link to the pages they come from) and **AI Summary**.
+Unique PDF is a Chrome extension (Manifest V3) that brings **20 PDF tools** into a full-tab application. The **editor** changes the text and pictures that are already in a PDF, fills in and signs forms, and adds your own text, drawings and links. **Unique AI** by Unique Labs lets you **chat with any PDF** (answers link to the pages they come from) and writes an **AI Summary**.
 
 Every file is processed in your browser. Nothing is uploaded. There is no account, no quota, no watermark and no ads. Anonymous usage stats are optional and off unless you turn them on. It keeps working offline once installed.
 
@@ -70,10 +70,10 @@ The precise behaviour of every tool is in [FEATURES.md](FEATURES.md).
 
 | No. | Desk | Tools |
 | --- | --- | --- |
-| I | **Organize** | Merge · Split (every page, ranges, equal parts, at selected pages) · Organize workspace (multi-file reorder/rotate/delete) · Rotate · Reorder · Delete pages · Extract pages |
+| I | **Organize** | Merge (keeps bookmarks, form fields and attached files) · Split (every page, ranges, equal parts, at selected pages) · Organize workspace (reorder, rotate, copy and delete pages of several files, add blank ones, undo) · Rotate · Reorder · Delete pages · Extract pages |
 | II | **Convert** | Compress (image optimisation, deduplication, clean-up; optional page rasterisation) · Images → PDF (JPEG, PNG, WebP, GIF, BMP, AVIF) · PDF → images (PNG/JPEG, 72–600 DPI, ZIP) |
-| III | **Edit** | Editor (text, freehand, highlights, rectangles, ellipses, lines, arrows, images, undo/redo, zoom) · Sign (drawn vector signatures) · Watermark (text or image, opacity, rotation, position, tiling, behind content) · Page numbers |
-| IV | **Security** | Protect (AES-256) · Unlock (with the real password only) · Redact (true removal + automatic verification) · Metadata (view, edit, remove; XMP kept in sync) |
+| III | **Edit** | Editor: change the text and pictures of the document itself, find and replace, fill in forms with their totals, read and remove comments, edit links, add text, pictures, drawings, highlights, shapes, whiteout, check marks and links; undo everything; save a final copy · Sign (drawn vector signatures, also in the signature fields of a form) · Watermark (text or image, opacity, rotation, position, tiling, behind content) · Page numbers |
+| IV | **Security** | Protect (AES-256) · Unlock (with the real password only) · Redact (true removal, and a check of the whole new file for the marked words) · Metadata (view, edit, remove; XMP kept in sync) |
 | V | **Unique AI** | Chat with PDF — ask anything; answers stream in with clickable page citations, sources and a page rail; follow-up questions, suggested questions, stop/regenerate, copy, export. AI Summary — key points, TL;DR, teaser or headline; long documents are summarised in parts. Where the AI model isn't available: labelled non-AI search and key-sentence summaries |
 
 Also included:
@@ -113,7 +113,7 @@ Also included:
       <br/><sub>Fig. 3 — AI Summary</sub>
     </td>
     <td width="50%">
-      <img alt="PDF editor with text and drawing tools" src="store-assets/screenshots/04-editor.png" />
+      <img alt="PDF editor with a text of the document selected" src="store-assets/screenshots/04-editor.png" />
       <br/><sub>Fig. 4 — Editor</sub>
     </td>
   </tr>
@@ -136,7 +136,7 @@ Requirements for development: **Node.js 22.13+** and **npm 10+**.
 
 ## 05. Installation
 
-**Option A — prebuilt package (no tools needed).** `npm run package` writes a store ZIP to `release/unique-pdf-<version>.zip` (this version: `release/unique-pdf-1.3.0.zip`). The `release/` directory is not committed. If you already have that ZIP, extract it to a folder you will keep (for example `Documents/unique-pdf`), then follow steps 2–5 and select that folder.
+**Option A — prebuilt package (no tools needed).** `npm run package` writes a store ZIP to `release/unique-pdf-<version>.zip` (this version: [`release/unique-pdf-1.4.0.zip`](release/unique-pdf-1.4.0.zip)). Extract it to a folder you will keep (for example `Documents/unique-pdf`), then follow steps 2–5 and select that folder.
 
 **Option B — build it yourself.** Run `npm install` and `npm run build`. The extension is written to `dist/`.
 
@@ -295,14 +295,14 @@ Full policy: [PRIVACY.md](PRIVACY.md). Security model: [SECURITY.md](SECURITY.md
 
 ## 13. Known limitations
 
-1. **Existing text is not editable.** The editor adds content on top of pages. Added text, watermarks and page numbers use the 14 standard PDF fonts, which cover Western European characters (WinAnsi). Other scripts are detected and blocked with a clear message.
-2. **Merge, split and extract** create new documents: bookmarks and interactive form fields of the sources are not carried over. Rotate, reorder, delete and organize keep them.
-3. **Redacted pages become images** (other pages are untouched). Text outside the boxes can stay searchable via an invisible layer, but characters outside WinAnsi are not reproduced there.
+1. **Editing text:** right-to-left and vertical text can be moved, recoloured, resized and deleted, but its letters can't be changed. The text of a scan is part of a picture, so it can only be covered and written over. If a PDF contains only some letters of its font, missing ones are written in the closest included font.
+2. **Other scripts:** the included fonts cover Latin, Greek, Cyrillic and Vietnamese. Added words, watermarks and page numbers in other scripts are drawn with the fonts of the computer and added as a picture, which can't be searched or copied.
+3. **Redacted pages become images** (other pages are untouched). Text outside the boxes can stay searchable via an invisible layer.
 4. **Compression** optimises 8-bit RGB/Gray JPEG and Flate images. CMYK, indexed, JPEG 2000, JBIG2 and CCITT images are left untouched. Text-only PDFs usually shrink little.
 5. **Encryption:** output uses AES-256. Inputs using RC4 (40/128-bit), AES-128 or AES-256 standard security can be opened with their password. Certificate-based encryption is not supported.
 6. **Digital signatures** in input files are invalidated by any change (a warning is shown).
 7. **Size:** files up to 1 GB are accepted. The practical limit depends on available memory. Very large or image-heavy documents can be slow.
-8. XFA forms are not rendered, and PDF/A conformance is not guaranteed after editing.
+8. **Forms:** scripts are never run. Totals and formats that forms usually have are understood; fields with other scripts can be filled in by hand. XFA forms are not supported, merged files keep the answers but not the calculations, and PDF/A conformance is not guaranteed after editing.
 9. **Unique AI** needs desktop Chrome 138+ with enough disk space (about 22 GB free) and a capable GPU or 16 GB RAM, because it runs on Chrome's built-in AI. Elsewhere, chat works as a labelled non-AI passage search and AI Summary offers a key-sentence summary. Scanned PDFs without a text layer can't be read yet (no OCR). Answers come only from the document and can contain mistakes. Long documents are searched for the most relevant passages, so a question about something mentioned only in passing may miss it.
 10. **Restricted files:** files that open without a password but carry author restrictions keep those restrictions after editing. Only Unlock (with the owner password) removes them.
 
@@ -328,9 +328,9 @@ The configured site address is [pdf.uniquelabs.org](https://pdf.uniquelabs.org).
 
 ## 16. Roadmap
 
-Shipped in Unique AI: AI Summary (1.1.0) and Chat with PDF (1.2.0), with long-document support and labelled non-AI fallbacks.
+Shipped in Unique AI: AI Summary (1.1.0) and Chat with PDF (1.2.0), with long-document support and labelled non-AI fallbacks. Shipped in the editor (1.4.0): changing the text and pictures of the document itself, find and replace, forms with totals and signature fields, comments and links.
 
-Not in the product yet, and kept out of the interface until they can be delivered locally and with honest claims: chat across several PDFs, translation, OCR and searchable scans, bookmarks, form filling, Unicode text beyond WinAnsi, batch processing, PDF comparison, and cryptographic digital signatures. Office conversion is not planned for the extension where a layout or rendering engine would be required. Cloud AI is not planned.
+Not in the product yet, and kept out of the interface until they can be delivered locally and with honest claims: chat across several PDFs, translation, OCR and searchable scans, a bookmark editor, creating form fields, batch processing, PDF comparison, and cryptographic digital signatures. Office conversion is not planned for the extension where a layout or rendering engine would be required. Cloud AI is not planned.
 
 Feasibility, libraries and constraints: [ROADMAP.md](ROADMAP.md).
 

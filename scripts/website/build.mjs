@@ -140,11 +140,15 @@ for (const p of list) {
 
 // ---- SEO and hosting files ----------------------------------------------------------
 const today = new Date().toISOString().slice(0, 10);
+const lastChange = (path) => {
+  const post = posts.find((x) => path.endsWith(x.slug));
+  return post?.updated ?? post?.date ?? today;
+};
 const indexable = list.filter((p) => !p.noindex);
 write(
   'sitemap.xml',
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${indexable
-    .map((p) => `  <url><loc>${SITE.url}${p.path === '/' ? '/' : p.path}</loc><lastmod>${p.type === 'article' ? posts.find((x) => p.path.endsWith(x.slug))?.date ?? today : today}</lastmod><priority>${p.path === '/' ? '1.0' : p.path.startsWith('/blog/') ? '0.7' : '0.8'}</priority></url>`)
+    .map((p) => `  <url><loc>${SITE.url}${p.path === '/' ? '/' : p.path}</loc><lastmod>${p.type === 'article' ? lastChange(p.path) : today}</lastmod><priority>${p.path === '/' ? '1.0' : p.path.startsWith('/blog/') ? '0.7' : '0.8'}</priority></url>`)
     .join('\n')}\n</urlset>\n`,
 );
 write('robots.txt', `User-agent: *\nAllow: /\n\nSitemap: ${SITE.url}/sitemap.xml\n`);

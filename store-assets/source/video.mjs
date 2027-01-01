@@ -98,8 +98,8 @@ const SCENES = [
     vars: { '--zoom': 0.08, '--ox': '55%', '--oy': '30%' },
     html: () =>
       scene(`
-        ${title(['pen-line', 'Edit &amp; sign'], 'Edit and <span class="grad">sign</span>', 'Text, highlights, shapes, images and your signature.')}
-        <div class="cam camin">${shot('editor-light', [280, 112, 1160, 788], { left: 840, top: 150, width: 1240 })}</div>`),
+        ${title(['pen-line', 'Edit &amp; sign'], 'Edit the<br><span class="grad">real text</span>', 'Click a sentence and type. Add pictures, highlights and your signature.')}
+        <div class="cam camin">${shot('editor-light', [264, 0, 1176, 900], { left: 840, top: 130, width: 1240 })}</div>`),
   },
   {
     name: 'redact',

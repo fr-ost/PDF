@@ -46,7 +46,9 @@ export function markdown(md) {
       while (i < lines.length && lines[i].startsWith('|')) rows.push(lines[i++]);
       const cells = (row) => row.slice(1, row.endsWith('|') ? -1 : undefined).split('|').map((c) => c.trim());
       const [head, , ...body] = rows;
-      out.push(`<div class="table-wrap"><table><thead><tr>${cells(head).map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      // On phones a wide table scrolls sideways, which the keyboard can do only if it has the focus.
+      const label = cells(head).join(', ').replace(/[`*"]/g, '');
+      out.push(`<div class="table-wrap" tabindex="0" role="region" aria-label="Table: ${label}"><table><thead><tr>${cells(head).map((c) => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
       continue;
     }
     if (/^>\s?/.test(line)) {

@@ -4,7 +4,7 @@
  * and written in the same way.
  */
 import type { AddedText, BlockInfo } from './model';
-import { reflow, type Measure, type Placement } from './reflow';
+import { UNKNOWN_WIDTH, reflow, type Measure, type Placement } from './reflow';
 
 /** Distance of the baselines, in ems. */
 export const LINE_SPACING = 1.2;
@@ -33,7 +33,7 @@ export function layoutAdded(text: AddedText, { measure, extent }: TextMetrics): 
   const first = styles[0]!;
   const block: BlockInfo = {
     id: '', cos: 1, sin: 0, align, left: 0, right: width ?? ENDLESS, open: false, leading: first.size * LINE_SPACING,
-    lines: [{ t: 0, s0: 0, s1: 0, from: 0, to: 0, end: 'break' }], chars: [], styles: [first], space: measure(first.font, ' '), editable: true,
+    lines: [{ t: 0, s0: 0, s1: 0, from: 0, to: 0, end: 'break' }], chars: [], styles: [first], space: measure(first.font, ' ') ?? UNKNOWN_WIDTH, editable: true,
   };
   const place = (as: BlockInfo): Placement => reflow(as, { chars, styles }, measure, [0, 0, 0, 0]);
   const longest = (placement: Placement): number => Math.max(...placement.lines.map((line) => line.s1));

@@ -7,6 +7,8 @@ let helvetica: PDFFont;
 beforeAll(async () => {
   helvetica = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
 });
+/** How far the area goes on into a space beside the word. */
+const INTO_SPACE = 0.8 * 2.78;
 /** Without kerning. */
 const width = (text: string, size: number) => [...text].reduce((sum, letter) => sum + helvetica.widthOfTextAtSize(letter, size), 0);
 
@@ -73,6 +75,23 @@ describe('the area of a word that is found', () => {
     ]) await expectCovered(pdf(content), 'Smith', left, right);
   });
 
+  it('ends before the words beside it', async () => {
+    const [left, right, gap] = [40 + width('made for ', 10), 40 + width('made for Smith', 10), width(' ', 10)];
+    for (const [content, rotate] of [
+      ['BT /F1 10 Tf 40 100 Td (made for Smith last week) Tj ET', 0],
+      ['BT /F1 10 Tf 40 100 Td (made for) Tj /F2 10 Tf ( ) Tj /F1 10 Tf (Smith) Tj ( last week) Tj ET', 0],
+      ['BT /F1 10 Tf 40 100 Td (made for Smith last week) Tj ET', 180],
+    ] as const) {
+      const [[area] = []] = await findInPdf(pdf(content, {}, `/Rotate ${rotate}`), 'Smith');
+      const [start, end] = rotate === 180 ? [600 - area!.x - area!.w, 600 - area!.x] : [area!.x, area!.x + area!.w];
+      // Slanted letters need some room on both sides.
+      expect(start).toBeGreaterThan(left - gap);
+      expect(start).toBeLessThan(left - 0.15 * 10);
+      expect(end).toBeLessThan(right + gap);
+      expect(end).toBeGreaterThan(right + 0.15 * 10);
+    }
+  });
+
   it('is exact in a form that is scaled and moved', async () => {
     const left = 20 + width(BEFORE, 10);
     const form = stream(`BT /F1 5 Tf 0 10 Td ${LINE} ET`, '/Type /XObject /Subtype /Form /BBox [0 0 600 200] /Matrix [2 0 0 2 10 0] /Resources 5 0 R');
@@ -96,7 +115,7 @@ describe('the area of a word that is found', () => {
     const [[area] = []] = await findInPdf(pdf(`BT /F1 10 Tf 40 100 Td ${LINE} ET`, {}, '/Rotate 90'), 'Smith');
     expect(area!.x).toBeLessThan(98);
     expect(area!.x + area!.w).toBeGreaterThan(108);
-    expect(area!.y).toBeCloseTo(40 + width(BEFORE, 10) - 3.5, 0);
+    expect(area!.y).toBeCloseTo(40 + width(BEFORE, 10) - INTO_SPACE, 0);
     expect(area!.y + area!.h).toBeCloseTo(40 + width(`${BEFORE}Smith`, 10) + 3.5, 0);
   });
 
@@ -173,8 +192,8 @@ describe('finding a word in annotations', () => {
       const matches = await findInPdf(withAnnotation(annotation, appearance('Seen by John Smith today')), 'John Smith');
       expect(matches.map((areas) => areas.length)).toEqual([1]);
       const { x, y, w, h } = matches[0]![0]!;
-      expect(x).toBeCloseTo(left - 3.5, 0);
-      expect(x + w).toBeCloseTo(left + width('John Smith', 10) + 3.5, 0);
+      expect(x).toBeCloseTo(left - INTO_SPACE, 0);
+      expect(x + w).toBeCloseTo(left + width('John Smith', 10) + INTO_SPACE, 0);
       expect(y).toBeGreaterThan(60);
       expect(y + h).toBeLessThan(80);
     }

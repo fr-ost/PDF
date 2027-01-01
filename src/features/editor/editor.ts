@@ -536,14 +536,20 @@ export class Editor {
 
   // --- Looks ------------------------------------------------------------------------
 
-  /** The looks of the selected letters, of the whole selected text, or of what is typed next. */
-  looks(): StyleInfo[] {
+  /** The letters that a look is for: the selected ones, or the whole text. While `isTyping`, the caret is enough. */
+  private reach(text: StyledText, isTyping: boolean): [from: number, to: number] {
+    const { typing } = this.state;
+    const range = typing && rangeOf(typing);
+    return range && (isTyping || range[0] !== range[1]) ? range : [0, lengthOf(text.chars)];
+  }
+
+  /** The looks of the selected letters. If there are none, those of the whole text, or while `isTyping` of what is typed next. */
+  looks(isTyping = false): StyleInfo[] {
     const { selected, typing } = this.state;
     const text = selected && this.textOf(selected);
     if (!text) return [];
     if (typing?.next) return [typing.next.text.styles[typing.next.style]!];
-    const [from, to] = typing ? rangeOf(typing) : [0, lengthOf(text.chars)];
-    return stylesIn(text, from, to).map((style) => text.styles[style]!);
+    return stylesIn(text, ...this.reach(text, isTyping)).map((style) => text.styles[style]!);
   }
 
   /** The letters that a look is for, to find a font that has them. */
@@ -562,11 +568,16 @@ export class Editor {
     return (selected?.kind === 'block' && this.document.page(selected.page)?.fonts) || this.ownFonts;
   }
 
-  format(look: (style: StyleInfo) => Look): void {
+  /**
+   * Changes the looks that `looks` returns. Whoever clicks on a text and chooses
+   * a size wants to see the text change, and whoever presses Ctrl+B in the
+   * middle of a sentence wants to go on in bold.
+   */
+  format(look: (style: StyleInfo) => Look, isTyping = false): void {
     const { selected, typing } = this.state;
     const text = selected && this.textOf(selected);
     if (!text) return;
-    const [from, to] = typing ? rangeOf(typing) : [0, lengthOf(text.chars)];
+    const [from, to] = this.reach(text, isTyping || typing?.next !== undefined);
     const key = `format-${this.step}`;
     if (text.chars.length === 0) {
       const [first, ...others] = text.styles as [StyleInfo, ...StyleInfo[]];

@@ -2,6 +2,7 @@
 title: How to Add a Watermark to a PDF
 description: Stamp "Confidential", "Draft" or your logo across PDF pages with full control over transparency, angle and position. Free in Chrome.
 date: 2026-11-09
+updated: 2027-01-01
 tag: Edit
 ---
 A watermark tells everyone at a glance what a document is: a draft, a confidential copy, a sample, or a file that belongs to your company. Unique PDF adds text or image watermarks in your browser, with a live preview so you can see the result before you save.
@@ -11,7 +12,7 @@ A watermark tells everyone at a glance what a document is: a draft, a confidenti
 1. **Open Watermark** from the Unique PDF quick menu or the Edit section.
 2. **Add your PDF.** A preview of the first page appears.
 3. **Choose text or an image.**
-   - For **text**, type the words, such as CONFIDENTIAL or DRAFT, and choose the size and colour.
+   - For **text**, type the words, such as CONFIDENTIAL or DRAFT, in any language, and choose the size and colour.
    - For an **image**, pick your logo or stamp.
 4. **Adjust the look**: transparency, angle and position. Turn on tiling to repeat the watermark across the whole page.
 5. **Choose where it goes**: in front of the content, or behind it so text stays easy to read.

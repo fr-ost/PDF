@@ -1,4 +1,4 @@
-Unique PDF is a free PDF editor for Chrome that works entirely in your browser. Chat with your documents using Unique AI, get a clear summary of a long report in seconds, and handle everyday PDF jobs in one place: combine files, split them apart, shrink large documents, add your signature, protect files with a password and permanently black out private information. Your files are never uploaded, there is no account to create, and nothing is added to your documents.
+Unique PDF is a free PDF editor for Chrome that works entirely in your browser. Change the text that is already in a document, fill in forms and add your signature. Chat with your documents using Unique AI, or get a clear summary of a long report in seconds. Everyday jobs are all in one place: combine files, split them apart, shrink large documents, protect files with a password and permanently black out private information. Your files are never uploaded, there is no account to create, and nothing is added to your documents.
 
 WHY PEOPLE CHOOSE UNIQUE PDF
 
@@ -20,14 +20,24 @@ AI SUMMARY IN SECONDS
 
 Turn a long report, paper or manual into something you can read in a minute. Choose the style you need: key points, a short overview, a teaser or a one-line headline. Pick a length, choose the language, and optionally tell Unique AI what matters to you, for example deadlines, costs or risks. You can summarize the whole document or only some pages, then copy the result or save it.
 
+CHANGE THE TEXT THAT IS ALREADY THERE
+
+Click a sentence and type. Your words replace the old ones in the document itself instead of sitting on top of them, so they can be searched, selected and copied like the rest. Paragraphs wrap onto new lines while you write, and everything you did not touch stays exactly where it was. New letters use the document's own font whenever it has them, and the closest matching font when it does not.
+
+You can change the font, size, color and alignment, move or delete texts, and find and replace a word in the whole document. Pictures can be moved, resized, replaced or removed. Undo takes back every step.
+
+FILL IN AND SIGN FORMS
+
+Click a field and type, tick boxes and choose from lists, right on the page. Many forms work out totals, and you see them while you type. Places for a signature are marked, so one click puts your signature where it belongs. Save a form that can still be changed later, or a final copy that shows your answers as part of the page.
+
 TOOLS FOR EVERYDAY PDF WORK
 
 Unique PDF brings 20 tools together in one tab, grouped so you can find what you need quickly.
 
 Organize your pages
-• Merge several files into one and arrange them in the order you want.
+• Merge several files into one and arrange them in the order you want. Bookmarks and form answers come along.
 • Split a document into single pages, custom ranges, equal parts or new files that start at the pages you pick. Several results download together as one archive.
-• Organize pages from several documents in one workspace: drag pages into a new order, rotate them, delete the ones you do not need and save a single new file.
+• Organize pages from several documents in one workspace: drag pages into a new order, rotate or copy them, add blank ones, delete the ones you do not need and save a single new file.
 • Rotate, reorder, delete or extract pages with dedicated tools when you only need one quick change.
 
 Convert and compress
@@ -36,7 +46,9 @@ Convert and compress
 • Save the pages of a document as images at the resolution you need.
 
 Edit and sign
-• Add text, freehand drawings, highlights, shapes, arrows and pictures, with undo and redo.
+• Change, move or delete the text and pictures on a page.
+• Add your own text, freehand drawings, highlights, shapes, arrows, links and pictures.
+• Read the comments that other people left, and move or delete notes, stamps and links.
 • Sign documents by drawing your signature once and placing it on any page.
 • Add a watermark made of text or an image, with control over transparency, angle, position and repetition.
 • Number your pages in several styles, choose where the numbers appear and which number to start from.
@@ -44,7 +56,7 @@ Edit and sign
 Protect and clean up
 • Protect a document with strong password encryption and decide whether others may print, copy or change it.
 • Remove a password from a document when you know the password.
-• Redact sensitive information for good. Search for names, numbers or any word, or draw boxes over areas by hand. The covered content is removed from the file, not just hidden, and Unique PDF checks the result for you.
+• Redact sensitive information for good. Search for names, numbers or any word, or draw boxes over areas by hand. The covered content is removed from the file, not just hidden, and Unique PDF checks the whole result for you.
 • View, edit or remove document details such as title, author and subject.
 
 WHO IT IS FOR
@@ -65,6 +77,18 @@ HOW TO USE UNIQUE PDF
 3. Choose a tool, then drag your files onto the page or click Choose files.
 4. Adjust the options on the right. A preview shows what you will get wherever it helps.
 5. Click the main button, then download the new file. Your original file is never changed.
+
+How to edit a PDF
+1. Open Edit PDF and add your document.
+2. Click the text you want to change and type. Drag a text or a picture to move it.
+3. Use the tools above the page to add text, pictures, highlights, shapes or links.
+4. Click Save PDF to download the changed copy.
+
+How to fill in a form
+1. Open Edit PDF and add the form.
+2. Click a field and type. Press Tab to go to the next one.
+3. Click a marked signature field to sign.
+4. Click Save PDF, or open More ways to save and choose the final copy.
 
 Tip: drop files anywhere on the home screen and Unique PDF suggests the tools that fit, or drop them straight onto a tool card. Press Ctrl+K (Cmd+K on Mac) to search for any tool by name.
 
@@ -117,7 +141,16 @@ Can Unique AI make mistakes?
 Yes, like any AI. That is why every answer shows its page references. Please check important details against the document.
 
 Can I change the existing text in a PDF?
-The editor adds new content on top of the page, such as text, drawings, shapes and images. It does not rewrite text that is already in the document. To replace a word, you can cover it with a white rectangle and type the new text on top.
+Yes. Open Edit PDF, click the text and type. Unique PDF changes the words in the document itself, and the rest of the page stays in place. Scanned pages are pictures, so their words cannot be edited, but you can cover them and write on top. Arabic, Hebrew and vertical text can be moved, recolored or deleted, but not retyped.
+
+Will new words look like the rest of the page?
+In most documents, yes. Unique PDF writes with the document's own font whenever that font contains the letters you type. If one is missing, it uses the closest matching font and tells you.
+
+Can I fill in forms?
+Yes. Fields are filled in right on the page, and your answers keep the look that the form gives them. Forms made with the older XFA technology are not supported.
+
+Which languages can I write in?
+Any language your computer can show. Most languages written with Latin, Greek or Cyrillic letters have matching fonts. Words in other scripts, such as Arabic or Chinese, are added as a sharp picture, so they cannot be searched or copied in the finished file.
 
 Can I open password-protected PDFs?
 Yes, when you know the password. Unique PDF asks for it and then lets you use the document in any tool. It never tries to guess or bypass passwords.
@@ -126,7 +159,7 @@ Is redaction permanent?
 Yes. Redacted areas are removed from the file rather than covered with a black box, so they cannot be copied, searched or recovered. Unique PDF also removes hidden information such as document details, and checks the result after redacting.
 
 Does Unique PDF work with scanned documents?
-You can merge, split, compress, sign and protect scanned documents like any other. Chat and summaries need selectable text, so they cannot read pages that are only scanned pictures yet. Text recognition is on our roadmap.
+You can merge, split, compress, sign and protect scanned documents like any other, and add your own text. Chat, summaries and changing words need real text, so they do not work on pages that are only scanned pictures yet. Text recognition is on our roadmap.
 
 Will compressing a file reduce its quality?
 Compression mainly makes large images inside the file smaller, while text and line drawings stay sharp. You can choose a gentler level to keep more image detail. The strongest setting turns pages into images for the smallest possible file and tells you clearly before you use it.
@@ -153,7 +186,7 @@ Is there a file size limit?
 Unique PDF sets no limit of its own. Very large documents depend on your computer's memory, and documents with hundreds of pages are handled comfortably.
 
 Are there keyboard shortcuts?
-Yes. Alt+Shift+P opens Unique PDF in a tab, Alt+Shift+U opens the quick menu, and Ctrl+K (Cmd+K on Mac) searches for any tool. You can change the extension shortcuts in Chrome's settings.
+Yes. Alt+Shift+P opens Unique PDF in a tab, Alt+Shift+U opens the quick menu, and Ctrl+K (Cmd+K on Mac) searches for any tool. In the editor, every tool has a key of its own, and everything can be done without a mouse. You can change the extension shortcuts in Chrome's settings.
 
 Does it support dark mode?
 Yes. Choose light, dark or match your system, from the sidebar, the toolbar popup or Settings.

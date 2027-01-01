@@ -84,6 +84,9 @@ export function median(values: number[]): number {
 
 const end = (char: TextChar): number => char.s + char.width;
 
+/** Of letters that the file does not explain, only the glyphs can tell. */
+const isSameLetter = (a: TextChar, b: TextChar): boolean => a.text === b.text && (a.text !== '\ufffd' || a.glyphs[0]!.code === b.glyphs[0]!.code);
+
 /** Pieces of one direction, collected in drawing order. */
 class Direction {
   readonly chunks: Chunk[] = [];
@@ -141,7 +144,7 @@ class Direction {
       for (let k = -1; k <= 1; k++) {
         for (const other of this.cells.get(cellKey(char.s + i * CELL, char.t + k * CELL)) ?? []) {
           if (
-            other.text === char.text && Math.abs(other.s - char.s) < near && Math.abs(other.t - char.t) < near &&
+            isSameLetter(other, char) && Math.abs(other.s - char.s) < near && Math.abs(other.t - char.t) < near &&
             Math.abs(other.size - char.size) < near && other.glyphs[0]!.show !== char.glyphs[0]!.show
           ) {
             const [below, above] = [other.glyphs[0]!, char.glyphs[0]!];

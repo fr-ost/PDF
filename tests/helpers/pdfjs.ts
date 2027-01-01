@@ -19,6 +19,23 @@ export async function openWithPdfjs(bytes: Uint8Array, password?: string) {
   }).promise;
 }
 
+/** The text of a page by font and size, such as { 'Arimo-Bold 24': 'Title' }. */
+export async function textByFont(bytes: Uint8Array, pageNumber = 1): Promise<Record<string, string>> {
+  const document = await pdfjs.getDocument({ data: bytes.slice(), fontExtraProperties: true, verbosity: 0 }).promise;
+  const page = await document.getPage(pageNumber);
+  // Fonts are known as soon as the page was read as a whole.
+  await page.getOperatorList();
+  const texts: Record<string, string> = {};
+  for (const item of (await page.getTextContent()).items) {
+    if (!('str' in item) || !item.str) continue;
+    const { name } = page.commonObjs.get(item.fontName) as { name: string };
+    const key = `${name.replace(/^[A-Z]{6}\+/, '')} ${Math.round((item.transform as number[])[3]!)}`;
+    texts[key] = (texts[key] ?? '') + item.str;
+  }
+  await document.loadingTask.destroy();
+  return texts;
+}
+
 export async function extractText(bytes: Uint8Array, password?: string): Promise<string[]> {
   const doc = await openWithPdfjs(bytes, password);
   const out: string[] = [];

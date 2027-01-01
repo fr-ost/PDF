@@ -4,6 +4,7 @@ import { isRightToLeft, type AnswerFont } from '../../pdf/forms/layout';
 import type { Answers, FieldLook, FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
 import { applyMatrix, type Matrix } from '../../pdf/matrix';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
+import { UNKNOWN_WIDTH } from '../../pdf/text/reflow';
 import { isEqual } from '../../utils/isEqual';
 
 /** A field on the displayed page, in points. */
@@ -78,7 +79,7 @@ function fontsOf(book: FontBook, { font, own }: FieldLook): { id: string; fonts:
 export function answerFont(book: FontBook, look: FieldLook): AnswerFont {
   const { id, fonts } = fontsOf(book, look);
   const { ascent = 0.9, descent = -0.2 } = book.get(look.font) ?? {};
-  return { width: (text) => [...text].reduce((sum, letter) => sum + fonts.measure(id, letter), 0), ascent, descent };
+  return { width: (text) => [...text].reduce((sum, letter) => sum + (fonts.measure(id, letter) ?? UNKNOWN_WIDTH), 0), ascent, descent };
 }
 
 /** The letters of a text that will be in the form, but not in its picture. */

@@ -10,13 +10,13 @@
     "platforms": [
       "Google Chrome (Manifest V3, version 122+; Unique AI needs desktop Chrome 138+)"
     ],
-    "version": "1.2.0",
+    "version": "1.4.0",
     "price": "Free",
     "positioning": "Free PDF tools with Unique AI — chat with any PDF and get instant summaries — without subscriptions, watermarks or file uploads."
   },
   "descriptions": {
     "short": "Chat with PDFs & get AI summaries. Edit, merge, split, compress, convert JPG to PDF, sign, protect & redact. Free, nothing uploaded.",
-    "long": "Unique PDF is a free PDF toolkit for Chrome with Unique AI by Unique Labs. Chat with any PDF and get answers with page references you can click, or turn a long report into its key points in seconds. Merge and split documents, reorder, rotate and delete pages, compress large files, turn images into PDFs and PDFs into images, add text, drawings, signatures, watermarks and page numbers, protect files with AES-256 passwords, remove passwords you know, edit metadata, and permanently redact sensitive information with automatic verification. Your files are never uploaded: everything happens in your browser, it works offline, and there are no accounts, quotas, subscriptions, watermarks or ads."
+    "long": "Unique PDF is a free PDF toolkit for Chrome with Unique AI by Unique Labs. Chat with any PDF and get answers with page references you can click, or turn a long report into its key points in seconds. Change the text and pictures that are already in a document, fill in and sign forms, merge and split documents, reorder, rotate, copy and delete pages, compress large files, turn images into PDFs and PDFs into images, add drawings, highlights, links, watermarks and page numbers, protect files with AES-256 passwords, remove passwords you know, edit metadata, and permanently redact sensitive information with automatic verification. Your files are never uploaded: everything happens in your browser, it works offline, and there are no accounts, quotas, subscriptions, watermarks or ads."
   },
   "coreFeatures": [
     {
@@ -29,7 +29,7 @@
     },
     {
       "name": "Merge PDF",
-      "summary": "Combine PDFs in any order."
+      "summary": "Combine PDFs in any order; bookmarks and form fields come along."
     },
     {
       "name": "Split PDF",
@@ -37,7 +37,7 @@
     },
     {
       "name": "Organize pages",
-      "summary": "Reorder, rotate and delete pages from several PDFs in one workspace."
+      "summary": "Reorder, rotate, copy and delete pages from several PDFs in one workspace, and add blank pages."
     },
     {
       "name": "Rotate, reorder, delete and extract pages",
@@ -57,15 +57,19 @@
     },
     {
       "name": "Edit PDF",
-      "summary": "Add text, freehand drawings, highlights, shapes, arrows and images with undo/redo."
+      "summary": "Change, move and delete the text and pictures that are already in a PDF, with find and replace; add text, drawings, highlights, shapes, links and images; undo/redo."
+    },
+    {
+      "name": "Fill in forms",
+      "summary": "Type into fields on the page, with totals and formats; signature fields; an optional final copy that can no longer be changed."
     },
     {
       "name": "Sign PDF",
-      "summary": "Draw a signature and place it anywhere (visual signature)."
+      "summary": "Draw a signature and place it anywhere or in the signature fields of a form (visual signature)."
     },
     {
       "name": "Watermark",
-      "summary": "Text or image watermarks with opacity, rotation, position and tiling."
+      "summary": "Text (in any language) or image watermarks with opacity, rotation, position and tiling."
     },
     {
       "name": "Page numbers",
@@ -81,7 +85,7 @@
     },
     {
       "name": "Redact PDF",
-      "summary": "Permanently remove text and areas, with verification."
+      "summary": "Permanently remove text and areas, with a check of the whole new file."
     },
     {
       "name": "Edit metadata",
@@ -111,9 +115,9 @@
       "No uploads, servers or cloud storage",
       "Unique AI runs on the AI built into Chrome: document text, questions and answers are never sent to Unique Labs or any server",
       "No account or sign-in",
-      "No analytics, telemetry or advertising",
+      "No advertising and no third-party analytics; anonymous usage stats only if the user turns them on",
       "One permission: local storage for settings",
-      "Network access blocked by the extension's security policy",
+      "Network access limited by the extension's security policy to the optional usage-stats server",
       "Works offline after installation"
     ]
   },
@@ -129,6 +133,8 @@
     "pdf to jpg",
     "jpg to pdf",
     "edit pdf",
+    "edit text in pdf",
+    "fill pdf form",
     "sign pdf",
     "redact pdf",
     "password protect pdf",
@@ -144,9 +150,9 @@
     "$comment": "Describe differences factually; do not name or disparage specific competitors, and do not claim to be the best.",
     "versusOnlineConverters": "Many online PDF services upload documents to their servers for processing. Unique PDF processes files locally, so documents are never transmitted.",
     "versusFreemiumTools": "Freemium tools often limit daily tasks, file sizes or add watermarks unless you subscribe. Unique PDF's tools have no quotas, watermarks or paid tiers.",
-    "versusDesktopSuites": "Full desktop PDF suites offer more advanced features (such as editing existing text or OCR) but require installation and often a licence. Unique PDF covers everyday tasks instantly in the browser at no cost.",
+    "versusDesktopSuites": "Full desktop PDF suites offer more advanced features (such as text recognition or certificate-based signatures) but require installation and often a licence. Unique PDF covers everyday tasks instantly in the browser at no cost.",
     "honestLimitations": [
-      "Does not edit text that already exists in a PDF (adds content on top).",
+      "Right-to-left and vertical text that is already in a PDF can be moved, recoloured or deleted, but not retyped; the words of scanned pages are pictures and can't be edited.",
       "No OCR or Office document conversion yet.",
       "Visual signatures only; no certificate-based digital signing yet.",
       "Unique AI needs desktop Chrome 138+ with enough disk space and memory for Chrome's built-in AI model; elsewhere a non-AI passage search and key-sentence summary are offered. Answers come only from the document's text (no OCR yet)."
@@ -159,7 +165,7 @@
     },
     {
       "q": "Are my files uploaded?",
-      "a": "No. Files are processed on your device inside the browser. The extension's security policy blocks network connections."
+      "a": "No. Files are processed on your device inside the browser. The extension's security policy blocks connections to anything except the optional usage-stats server, which never receives document data."
     },
     {
       "q": "What is Unique AI?",
@@ -179,11 +185,15 @@
     },
     {
       "q": "Can I edit existing text in a PDF?",
-      "a": "Not yet. You can add text, drawings, shapes, images and signatures on top of pages, or cover text with a white rectangle and type over it."
+      "a": "Yes. Click the text in Edit PDF and type. The words are changed in the file itself, paragraphs wrap again, and the rest of the page stays in place. Words on scanned pages are pictures and can't be edited."
+    },
+    {
+      "q": "Can I fill in PDF forms?",
+      "a": "Yes. Fields are filled in right on the page, with totals and formats where the form has them. You can save a form that stays editable or a final copy. XFA forms are not supported."
     },
     {
       "q": "Is redaction secure?",
-      "a": "Yes. Redacted pages are rebuilt without the original content, and the result is checked automatically to confirm no text remains in the redacted areas."
+      "a": "Yes. Redacted pages are rebuilt without the original content. Then the whole new file is searched for the marked words, and the report says where any are left, for example on a page that was not marked."
     },
     {
       "q": "Can it remove a password I forgot?",
@@ -199,7 +209,7 @@
     },
     {
       "q": "Which languages can I type in the editor?",
-      "a": "Added text uses the standard PDF fonts, which support Western European characters. Support for more scripts is on the roadmap."
+      "a": "Any your computer can show. Latin, Greek and Cyrillic letters are written with included fonts or the document's own. Words in other scripts are drawn with the fonts of your computer and added as a picture, which can't be searched or copied."
     }
   ]
 }

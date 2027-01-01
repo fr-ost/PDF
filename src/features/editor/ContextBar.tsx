@@ -13,13 +13,13 @@ import { isMac } from '../../app/shell/CommandPalette';
 import { AddressField, BarButton, Choices, ColorButton, FontSelect, HIGHLIGHTS, Hint, Note, OpacityButton, Separator, SizeField, WidthButton } from './controls';
 import type { FieldSpot, Item, ToolId } from './editor';
 import { descriptionOf, missingLetters, unmetExpectation } from './fields';
-import { familiesOf, isBold, isItalic, withFamily } from './fontChoice';
+import { familiesOf, isBold, isItalic, standInNote, withFamily } from './fontChoice';
 import { useDocument, useEditorState } from './hooks';
-import { withColor, withSize } from './looks';
+import { withColor } from './looks';
 import { NoteChips, NoteControls, Words } from './NoteControls';
 import type { Session } from './session';
 import { runsOf } from './shownText';
-import { toggleFace, toggleLine } from './textCommands';
+import { changeSize, sizesOf, toggleFace, toggleLine } from './textCommands';
 
 const MOD = isMac ? '⌘' : 'Ctrl+';
 
@@ -47,11 +47,10 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
   }, [fonts]);
   const chosen = same(looks.map(({ font }) => families.all.find(({ family }) => family.faces.some(({ id }) => id === font))?.value)) ?? '';
   const pageColors = useMemo(() => [...new Set(page?.text.blocks.flatMap(({ styles }) => styles.map(({ color }) => color.toLowerCase())))].slice(0, 7), [page]);
-  const size = same(looks.map((look) => Math.round(look.size * 10) / 10));
+  const size = same(sizesOf(looks).map((value) => Math.round(value * 10) / 10));
 
   // Letters that the font of the document does not have come from another one.
   const standIn = useMemo(() => runsOf(shown).find((run) => run.font !== undefined && run.font !== run.style.font), [shown]);
-  const familyOf = (id: string | undefined): string | undefined => (id === undefined ? undefined : fonts.book.get(id)?.family);
 
   return (
     <>
@@ -65,7 +64,7 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
           if (family) editor.format((style) => withFamily(style, fonts, sample, family));
         }}
       />
-      <SizeField value={size} onChange={(next) => editor.format((style) => withSize(style, next))} />
+      <SizeField value={size} onChange={(change) => changeSize(editor, change)} />
       <Separator />
       <BarButton icon={Bold} label="Bold" shortcut={`${MOD}B`} isOn={looks.every((look) => isBold(look, fonts))} disabled={!isTypable} onClick={() => toggleFace(editor, 'bold')} />
       <BarButton icon={Italic} label="Italic" shortcut={`${MOD}I`} isOn={looks.every((look) => isItalic(look, fonts))} disabled={!isTypable} onClick={() => toggleFace(editor, 'italic')} />
@@ -83,8 +82,8 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
           Right-to-left and vertical text can be moved, recoloured, resized or deleted, but its letters can’t be changed here.
         </Hint>
       ) : standIn ? (
-        <Hint icon={Info} label={`Some letters in ${familyOf(standIn.font)}`}>
-          This PDF contains only the letters of {familyOf(standIn.style.font)} that it needed so far. The missing ones are written in {familyOf(standIn.font)}, the closest font that comes with Unique PDF.
+        <Hint icon={Info} label={`Some letters in ${fonts.book.get(standIn.font!)!.family}`}>
+          {standInNote(fonts, standIn.style.font, standIn.font!)}
         </Hint>
       ) : null}
       {box ? <Words note={{ author: box.note.author, replies: box.note.replies }} /> : null}

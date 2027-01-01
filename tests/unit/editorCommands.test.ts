@@ -4,6 +4,7 @@ import { Editor, type Item } from '@/features/editor/editor';
 import { changesOf } from '@/features/editor/edits';
 import { withColor, withLine, withSize } from '@/features/editor/looks';
 import type { PageModel } from '@/features/editor/shownText';
+import { changeSize, sizesOf } from '@/features/editor/textCommands';
 import { plainText } from '@/features/editor/typing';
 import type { EditorObject, ImageObject, TextObject } from '@/pdf/engines/annotations';
 import { FontBook } from '@/pdf/text/metrics';
@@ -275,9 +276,30 @@ describe('formatting', () => {
     expect(editor.looks().map(({ size }) => size)).toEqual([20]);
   });
 
-  it('applies to what is typed next when nothing is selected', () => {
+  it('applies to the whole text when there is only a caret', () => {
     editor.startTyping(block('b1'), { offset: 5 });
+    editor.format((style) => withSize(style, 20));
     editor.format((style) => withColor(style, '#ff0000'));
+    const looks = (): unknown[] => editor.shown(block('b1'))!.text.chars.map((char) => editor.shown(block('b1'))!.text.styles[char.style]);
+    expect(looks()).toEqual(Array(11).fill(expect.objectContaining({ size: 20, color: '#ff0000' })));
+    expect(caret()).toEqual([5, 5]);
+    editor.type('Hello, world', 6);
+    expect(looks()).toEqual(Array(12).fill(expect.objectContaining({ size: 20, color: '#ff0000' })));
+  });
+
+  it('shows the looks of the whole text then', () => {
+    editor.startTyping(block('b1'), { offset: 0 });
+    editor.setCaret(0, { offset: 5 });
+    editor.format((style) => withColor(style, '#ff0000'));
+    editor.setCaret(2, { offset: 2 });
+    expect(editor.looks().map(({ color }) => color)).toEqual(['#ff0000', '#000000']);
+    expect(editor.looks(true).map(({ color }) => color)).toEqual(['#ff0000']);
+  });
+
+  it('applies to what is typed next when a shortcut is used', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.format((style) => withColor(style, '#ff0000'), true);
+    // From then on, the buttons are for it as well.
     editor.format((style) => withLine(style, 'underline', true));
     expect(changes().blocks).toEqual([]);
     expect(editor.looks()).toMatchObject([{ color: '#ff0000', underline: { color: '#ff0000' } }]);
@@ -286,7 +308,32 @@ describe('formatting', () => {
     const { chars, styles } = editor.shown(block('b1'))!.text;
     expect(chars.map((char) => (styles[char.style]!.color === '#ff0000' ? char.text : '')).join('')).toBe('XY');
     editor.setCaret(0, { offset: 0 });
-    expect(editor.looks()).toMatchObject([{ color: '#000000' }]);
+    expect(editor.looks(true)).toMatchObject([{ color: '#000000' }]);
+  });
+
+  it('keeps raised letters smaller than the others', () => {
+    // A note's number behind a word.
+    const note = line('b1', 'Hello', 700, { styles: [look(), look({ size: 6, rise: 3 })] });
+    note.chars[4] = { ...note.chars[4]!, style: 1 };
+    editor = new Editor({ pageCount: 1, page: () => model(0, [note]), book, form: { calculations: [], signatures: [] } }, () => clock);
+    const sizes = (): number[][] => editor.looks().map(({ size, rise }) => [size, rise]);
+    editor.startTyping(block('b1'), { offset: 0 });
+    expect(sizesOf(editor.looks())).toEqual([10]);
+    changeSize(editor, () => 20);
+    expect(sizes()).toEqual([[20, 0], [12, 6]]);
+    editor.setCaret(4, { offset: 5 });
+    expect(sizesOf(editor.looks())).toEqual([12]);
+    changeSize(editor, () => 8);
+    expect(sizes()).toEqual([[8, 4]]);
+  });
+
+  it('changes different sizes step by step', () => {
+    editor.startTyping(block('b1'), { offset: 0 });
+    editor.setCaret(0, { offset: 5 });
+    changeSize(editor, () => 16);
+    editor.setCaret(0, { offset: 0 });
+    changeSize(editor, (size) => size + 1);
+    expect(editor.looks().map(({ size }) => size)).toEqual([17, 11]);
   });
 
   it('aligns lines', () => {

@@ -9,6 +9,7 @@ import type { PageContent, Paint, Rule, TextShow } from './content';
 import { Frame, isSpace, median, readLines, ruleSpan, type TextChar, type TextLine } from './lines';
 import type { Align, LineEnd } from './model';
 import type { PdfFont } from './pdfFont';
+import { breaksBetween, findDividers, isTight } from './wordBreaks';
 
 export interface StyledChar extends TextChar {
   /** Index into the block's styles. */
@@ -70,6 +71,8 @@ export interface TextBlock {
   leading: number;
   /** Position in the drawing order. */
   order: number;
+  /** Spaces at the ends of lines that go on without one. They are no part of the text, and go when it changes. */
+  fillers?: TextChar[];
 }
 
 /** The text blocks of a page in drawing order. */
@@ -83,12 +86,19 @@ export function layoutText(content: PageContent, pageBox: Box, shows: readonly T
     if (group) group.push(line);
     else groups.set(key, [line]);
   }
-  const blocks = [...groups.values()].flatMap((group) => {
+  const parts = [...groups.values()].map((group) => {
     const grid = new LineGrid(group, content.rules);
-    const paragraphs = grid.chains().flatMap((chain) => splitChain(chain, grid));
-    return shareColumns(paragraphs.map((paragraph) => makeBlock(paragraph, grid, pageBox)));
+    return { grid, paragraphs: grid.chains().flatMap((chain) => splitChain(chain, grid)) };
   });
+  const dividers = dividersIn(parts.flatMap(({ paragraphs }) => paragraphs));
+  const blocks = parts.flatMap(({ grid, paragraphs }) => shareColumns(paragraphs.map((paragraph) => makeBlock(paragraph, grid, pageBox, dividers))));
   return blocks.sort((a, b) => a.order - b.order);
+}
+
+/** The lines that end with a hyphen that is only there because a word is divided. */
+function dividersIn(paragraphs: Paragraph[]): Set<TextLine> {
+  const found = findDividers(paragraphs.map(({ lines, ends }) => lines.map((line, i) => ({ text: textOf(line), isTight: ends[i] === 'hyphen' }))));
+  return new Set(paragraphs.flatMap(({ lines }, i) => lines.filter((_, k) => found[i]![k])));
 }
 
 /**
@@ -354,15 +364,21 @@ const textOf = (line: TextLine): string => line.chars.map((c) => c.text).join(''
 const center = (line: TextLine): number => (line.s0 + line.s1) / 2;
 const sameSize = (a: TextLine, b: TextLine): boolean => Math.abs(a.size - b.size) <= 0.1 * Math.max(a.size, b.size);
 
-const LIST_MARK = /^\s*(?:[•◦▪▫■□●○‣⁃∙·\uf0b7\uf0a7]|[–—*\ufffd-]\s|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]\s)/;
-/** First parts that keep their hyphen when a line ends after it. */
-const COMPOUND = /(?:^|[\s(])(?:self|well|non|co|ex|anti|semi|multi|pre|post|cross|high|low|long|short|full|half|part|real|open|state|so|all|two|three|four|one|first|second|third|end|user|e|re)-$/i;
+const LIST_MARK = new RegExp(
+  [
+    String.raw`^\s*(?:[•◦▪▫■□●○‣⁃∙·\uf0b7\uf0a7]|[–—*\ufffd-]\s|\(?(?:\d{1,3}|[a-zA-Z]|[ivxIVX]{1,5})[.)]\s`,
+    // Chinese and Japanese ones have no space behind them.
+    String.raw`[①-⑳㈠-㈩]|[（(][一二三四五六七八九十]{1,3}[）)]|（(?:\d{1,3}|[a-zA-Z])）|[一二三四五六七八九十]{1,3}、|\d{1,3}、(?!\d)|[０-９ａ-ｚＡ-Ｚ]{1,2}[．）、\s])`,
+  ].join('|'),
+);
 
 /** Width up to the first place where a line could wrap. */
 function firstWordWidth(line: TextLine): number {
   const chars = line.chars.slice(line.chars.findIndex((c) => !isSpace(c)));
-  const stop = chars.findIndex((c, i) => isSpace(c) || (i > 0 && /[-\u2013\u2014]$/.test(c.text)) || /[\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]/.test(c.text));
-  const last = stop < 0 ? chars.at(-1)! : isSpace(chars[stop]!) ? chars[stop - 1]! : chars[stop]!;
+  const last = chars.find((c, i) => {
+    const next = chars[i + 1];
+    return !next || isSpace(next) || (i > 0 && /[-\u2013\u2014]$/.test(c.text)) || breaksBetween(c.text, next.text);
+  })!;
   return last.s + last.width - chars[0]!.s;
 }
 
@@ -456,6 +472,7 @@ function continuation(chain: TextLine[], i: number, gaps: number[], paragraph: T
   if (!place) return undefined;
   const roomLeft = place === 'center' ? edges.width - (a.s1 - a.s0) : place === 'right' ? a.s0 - edges.left : edges.right - a.s1;
   const hyphenated = hyphenation(text, next, a, b);
+  const isSpaceless = isTight(textOf(a), next);
   const letters = visible(a).length;
   const fits = spaceIn(a) + firstWordWidth(b) <= roomLeft + 0.05 * em;
   // Ragged text can end early, and centred text does not show how wide its column is, but a sentence that goes on tells.
@@ -483,7 +500,7 @@ function continuation(chain: TextLine[], i: number, gaps: number[], paragraph: T
   const [lookA, lookB] = [dominantLook(a), dominantLook(b)];
   if (lookA !== lookB && lookOf(visible(a).at(-1)!) !== lookOf(visible(b)[0]!)) score -= 3;
   if (score < 1.5) return undefined;
-  return hyphenated ? 'hyphen' : 'wrap';
+  return isSpaceless ? 'hyphen' : 'wrap';
 }
 
 /** The share of other lines around line `i` that end although there was room for the next word. */
@@ -582,7 +599,7 @@ function measure(lines: TextLine[]): { align: Align; left: number; right: number
 
 // --- Blocks -----------------------------------------------------------------------------
 
-function makeBlock(paragraph: Paragraph, grid: LineGrid, pageBox: Box): TextBlock {
+function makeBlock(paragraph: Paragraph, grid: LineGrid, pageBox: Box, dividers: ReadonlySet<TextLine> = new Set()): TextBlock {
   const { lines, ends } = paragraph;
   const first = lines[0]!;
   const styles: TextStyle[] = [];
@@ -599,13 +616,16 @@ function makeBlock(paragraph: Paragraph, grid: LineGrid, pageBox: Box): TextBloc
     }
     return index;
   };
+  const fillers: TextChar[] = [];
   const blockLines = lines.map((line, i): BlockLine => {
     let style = 0;
-    const chars = line.chars.map((char): StyledChar => {
+    const end = ends[i] === 'hyphen' ? line.chars.findLastIndex((char) => !isSpace(char)) + 1 : line.chars.length;
+    fillers.push(...line.chars.slice(end));
+    const chars = line.chars.slice(0, end).map((char): StyledChar => {
       if (char.glyphs.length > 0) style = styleOf(char, line);
       return { ...char, style };
     });
-    if (ends[i] === 'hyphen') softenHyphen(chars, lines[i + 1]!);
+    if (dividers.has(line)) chars.at(-1)!.text = '\u00ad';
     return { t: line.t, s0: line.s0, s1: line.s1, chars, end: ends[i]! };
   });
   const gaps = lines.slice(1).map((line, i) => lines[i]!.t - line.t);
@@ -623,6 +643,7 @@ function makeBlock(paragraph: Paragraph, grid: LineGrid, pageBox: Box): TextBloc
     hasColumn: lines.length > 1,
     leading: gaps.length ? median(gaps) : 1.2 * first.size,
     order: Math.min(...lines.flatMap((line) => line.chars.flatMap((c) => (c.glyphs[0] ? [c.glyphs[0].show.order] : [])))),
+    ...(fillers.length && { fillers }),
   };
 }
 
@@ -654,16 +675,6 @@ function shareColumns(blocks: TextBlock[]): TextBlock[] {
     block.hasColumn = true;
   }
   return blocks;
-}
-
-/** Marks a hyphen that is only there because the word is split. */
-function softenHyphen(chars: StyledChar[], next: TextLine): void {
-  let last = chars.length - 1;
-  while (last > 0 && isSpace(chars[last]!)) last--;
-  const text = chars.map((c) => c.text).join('').trimEnd();
-  if (text.endsWith('\u00ad') || (/\p{L}{2,}[-\u2010]$/u.test(text) && !COMPOUND.test(text) && /^\p{Ll}/u.test(textOf(next).trimStart()))) {
-    chars[last]!.text = '\u00ad';
-  }
 }
 
 /** A single line on its own: whether it lines up on the right or in the middle with lines near it. */

@@ -42,13 +42,14 @@ const hex4 = (n: number): string => n.toString(16).padStart(4, '0').toUpperCase(
 /**
  * Embeds Liberation Sans the way word processors do: a Type 0 font with only
  * the letters of `letters`, two-byte glyph codes and a ToUnicode map.
- * `whole` embeds the complete font program. Returns the font and a function
- * that encodes text for it.
+ * `whole` embeds the complete font program, `widths` replaces widths in
+ * thousandths of the size, and `reads` what the map says about letters.
+ * Returns the font and a function that encodes text for it.
  */
 export async function subsetFont(
   context: PDFContext,
   letters: string,
-  options: { file?: string; name?: string; toUnicode?: boolean; flags?: number; whole?: boolean } = {},
+  options: { file?: string; name?: string; toUnicode?: boolean; flags?: number; whole?: boolean; widths?: Record<string, number>; reads?: Record<string, string>; vertical?: boolean } = {},
 ): Promise<{ ref: PDFRef; encode: (text: string) => string }> {
   const data = await standardFont(options.file ?? 'LiberationSans-Regular.ttf');
   const font = TrueTypeFont.parse(data)!;
@@ -62,7 +63,7 @@ export async function subsetFont(
       Ascent: 905, Descent: -211, CapHeight: 729, StemV: 80, FontFile2: file,
     } as Literal) as PDFObject,
   );
-  const widths = chars.flatMap((c) => [glyph(c), [Math.round((font.advance(glyph(c)) / font.unitsPerEm) * 1000)]]);
+  const widths = chars.flatMap((c) => [glyph(c), [options.widths?.[c] ?? Math.round((font.advance(glyph(c)) / font.unitsPerEm) * 1000)]]);
   const descendant = context.register(
     context.obj({
       Type: 'Font', Subtype: 'CIDFontType2', BaseFont: name, FontDescriptor: descriptor, CIDToGIDMap: 'Identity', DW: 1000, W: widths,
@@ -70,11 +71,11 @@ export async function subsetFont(
     } as Literal) as PDFObject,
   );
   const map = `1 begincodespacerange <0000> <FFFF> endcodespacerange ${chars.length} beginbfchar ${chars
-    .map((c) => `<${hex4(glyph(c))}> <${[...c].map((u) => hex4(u.charCodeAt(0))).join('')}>`)
+    .map((c) => `<${hex4(glyph(c))}> <${[...(options.reads?.[c] ?? c)].map((u) => hex4(u.charCodeAt(0))).join('')}>`)
     .join(' ')} endbfchar`;
   const ref = context.register(
     context.obj({
-      Type: 'Font', Subtype: 'Type0', BaseFont: name, Encoding: 'Identity-H', DescendantFonts: [descendant],
+      Type: 'Font', Subtype: 'Type0', BaseFont: name, Encoding: options.vertical ? 'Identity-V' : 'Identity-H', DescendantFonts: [descendant],
       ...(options.toUnicode === false ? {} : { ToUnicode: context.register(context.flateStream(latin1(map))) }),
     } as Literal) as PDFObject,
   );

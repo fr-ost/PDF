@@ -230,7 +230,7 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   /** The words look like the text that they were typed into, or the way they did before. */
   const lookOfWords = (): LetteringLook => {
     const picture = editor.object(selected!);
-    return picture?.type === 'image' && picture.lettering ? { ...picture.lettering, size: placeOf(picture, picture.lettering).size } : lookOf(editor.looks()[0]!, editor.fonts());
+    return picture?.type === 'image' && picture.lettering ? { ...picture.lettering, size: placeOf(picture, picture.lettering).size } : lookOf(editor.looks(true)[0]!, editor.fonts());
   };
   const addWords = (text: string, { size, ...style }: LetteringLook, { bytes, url, width, height, left, depth }: DrawnLetters): void => {
     const assetId = newId();

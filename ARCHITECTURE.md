@@ -33,9 +33,14 @@ src/
                         FileGrid, PasswordPrompt, TaskPanels)
   features/             One folder per tool + shared hooks (page workspace, previews)
     registry.ts         Tool catalogue (only shipped, tested tools are listed)
-  hooks/                useFileList, useTask, useHotkeys, useTheme
+    editor/             The PDF editor: state and commands (`editor.ts`), pages, text field, bars
+  hooks/                useFileList, useTask, useFocus, useHotkeys, useTheme
   pdf/
     engines/            PDF processing (pdf-lib) — worker only
+    text/               Text engine: reads, lays out and rewrites the text of a page — worker only,
+                        except the plain modules the editor shares (model, reflow, metrics, …)
+    forms/              Form fields: reading, answers, formats, formulas, appearance
+    notes/              Comments, markings, stamps, links and text boxes of other apps
     workers/            Worker entry, method table, typed RPC client, transfer helper
     renderers/          PDF.js setup, document registry, rendering, thumbnail cache
     adapters/           Browser image codec (createImageBitmap + OffscreenCanvas), image prep
@@ -72,13 +77,18 @@ phones.
 
 `pdf-lib` must never be imported by UI code. Constants and math needed by both sides live in pure
 modules (`src/pdf/paper.ts`, `imageLayout.ts`, `placement.ts`, `compressionPresets.ts`,
-`pageNumberFormat.ts`, `redaction.ts`, `sniff.ts`, `winAnsi.ts`, `engines/annotations.ts`). The build
-validator fails if pdf-lib appears in any chunk other than the processing worker.
+`pageNumberFormat.ts`, `stampText.ts`, `redaction.ts`, `textSearch.ts`, `sniff.ts`, `winAnsi.ts`,
+`passwords.ts`, `engines/annotations.ts`, `engines/layers.ts`, `text/model.ts`, `text/reflow.ts`,
+`forms/model.ts`, `forms/layout.ts`, `forms/formats.ts`, `forms/formula.ts`, `notes/model.ts` …). The
+build validator fails if pdf-lib appears in any chunk other than the processing worker.
 
-Resulting production bundles (approximate, minified): processing worker ≈ 610 KB, PDF.js main
-library ≈ 470 KB (loaded with the first tool), PDF.js worker ≈ 1.3 MB, React/UI ≈ 250 KB, each tool
-chunk 5–30 KB (AI Summary ≈ 24 KB). The Geist variable font (OFL) ships with the extension. PDF.js character maps, standard fonts and WebAssembly decoders ship under
-`vendor/pdfjs/` so rendering works offline.
+Resulting production bundles (approximate, minified): processing worker ≈ 1.1 MB, PDF.js main
+library ≈ 480 KB (loaded with the first tool), PDF.js worker ≈ 1.2 MB, React/UI ≈ 290 KB, editor
+≈ 180 KB, every other tool chunk 5–40 KB. The Geist variable font (OFL) ships with the extension, and
+so do five font families in `public/fonts` (metric-compatible with Arial, Times New Roman, Courier
+New, Calibri and Cambria) for text that is added to documents; the worker fetches a face from the
+package when it is needed and embeds only the letters that are used. PDF.js character maps, standard
+fonts and WebAssembly decoders ship under `vendor/pdfjs/` so rendering works offline.
 
 ## Data flow of a tool
 
@@ -118,6 +128,10 @@ or the tool unmounts.
   removed so output is never accidentally half-encrypted.
 - `updateMetadata: false` so pdf-lib does not silently rewrite metadata; tools stamp Producer and
   ModDate explicitly (metadata editing and sanitising do not).
+- `engines/libraryFixes.ts` corrects what the library gets wrong in damaged or unusual files
+  (strings of encrypted files, streams without a length, files cut off at the end, short keys).
+- `passwords.ts` turns a typed password into the bytes that files use: PDF's own character set up to
+  AES-128, UTF-8 with AES-256.
 
 ### Universal page assembler (`engines/assemble.ts`)
 
@@ -131,11 +145,25 @@ A *plan* is a list of `{ source, page, rotate }`. Two strategies:
 - **New** (`assembleNew`, `splitDocument`) — a fresh document receives copied pages. Used by Merge,
   Split and Extract. `splitDocument` loads the source once for all parts.
 
+A plan can name a page twice (`repeatPage`: the copy shares content but gets annotations and fields of
+its own) or ask for an empty page as large as another one (`emptyPage`).
+
 pdf-lib's copier deep-copies everything reachable from a page. Before copying, annotation `/P`,
 `/IRT` and widget `/Parent` references and link destinations are cut (and restored afterwards), so
 other pages and their images aren't dragged along (this made "split every page" quadratic); links
-between copied pages are re-pointed and links to pages left out are dropped. Copied widgets are
-detached from the source form tree, so field values of other pages can't come along.
+between copied pages are re-pointed, links to pages left out are dropped, and web addresses that were
+only complete together with the document are completed (`webAddresses.ts`).
+
+What belongs to the document but is about its pages travels separately:
+
+- `carryForm.ts` builds the part of the form that belongs to copied pages again: field names (made
+  unique between files), answers, fonts, options and formats. Answers on other pages, calculations and
+  signature values stay behind.
+- `carryBookmarks.ts` writes the bookmarks that lead to copied pages below the same headings.
+- `documentParts.ts` keeps layer visibility, page labels, and attached files when all pages of their
+  file come along.
+
+In the page tools, `usePageWorkspace` holds the plan with its history for undo and redo.
 
 ### Pruning (`engines/prune.ts`)
 
@@ -195,15 +223,21 @@ JPEGs (with an explicit warning that text becomes non-searchable).
 
 ### Secure redaction (`engines/redact.ts`, `features/security/RedactTool.tsx`)
 
-1. Marks: drawn boxes, search matches (PDF.js text items → boxes in display space, padded), or whole
-   pages.
+1. Marks: drawn boxes, search matches, or whole pages. The search (`pageSearch.ts`, `textSearch.ts`)
+   looks in the text and in the annotations of a page, treats other quotes, dashes, accents and
+   hyphenation as the same word, and places its boxes by the position of each glyph (`glyphs.ts`).
 2. Each marked page is rendered by PDF.js at 150–300 DPI and the boxes are painted into the pixels.
 3. The worker inserts a new page containing only that image, deletes the original page, optionally
-   rebuilds an invisible text layer from text items that lie **entirely outside** all boxes, and
-   optionally removes metadata, XMP, bookmarks, attachments, document scripts and tags.
-4. Pruning deletes the original page's content streams, fonts and images from the file.
-5. The UI re-opens the output with PDF.js and extracts text: any text intersecting a box aborts the
-   export; search terms still present elsewhere are reported.
+   rebuilds an invisible text layer from text items that lie **entirely outside** all boxes
+   (`invisibleText.ts`: letters beyond Western European use a font without outlines that only knows
+   widths and meanings), and optionally removes hidden information (`hiddenInformation.ts`).
+4. `pageResources.ts` gives every page and form a resource list of its own with only what it draws, so
+   nothing of a redacted page survives in lists that pages share. If it can't tell what a page uses,
+   the tool asks to mark that page as well.
+5. Pruning deletes the original page's content streams, fonts and images from the file.
+6. The UI re-opens the output with PDF.js and extracts text: any text intersecting a box aborts the
+   export. Then the marked words are looked for in all strings of the new file (`fileSearch.ts`,
+   `storedText.ts`), and the result names where they are left and what could not be searched.
 
 ### AI Summary (`src/ai`, `features/ai-summary`)
 
@@ -247,13 +281,74 @@ Unit tests drive the wrapper with a fake API; E2E tests inject a deterministic s
    (`[p. 4]`, `[pp. 3–5]`, `(page 2)`) into buttons; sources are the cited pages (or the best
    matches). Without the API, `searchAnswer` returns the best passages, labelled as not AI.
 
+### Text engine (`src/pdf/text`)
+
+A PDF stores drawing instructions, not paragraphs. The engine reads them, finds the text in them and
+writes changes back into the same instructions:
+
+1. `lexer.ts` and `content.ts` follow a page's instructions and report every letter with its place,
+   font, colour and the exact operator that draws it. Fonts are read by `pdfFont.ts` (TrueType, CFF,
+   Type 1, drawn Type 3 fonts, character maps).
+2. `lines.ts` and `layout.ts` put letters together to lines, paragraphs, columns and alignment. A
+   line belongs to the one above only if it had to wrap there.
+3. `describe.ts` turns this into plain data (`model.ts`) for the page. While someone types,
+   `reflow.ts` lays the text out again on both sides: in the editor to show it, in the worker to write
+   it. What did not change keeps its place to the last fraction of a point. `wordBreaks.ts` knows
+   where a line may end, and whether a word goes on in the next line.
+4. `rewrite.ts` takes letters that go away out of their strings and draws new ones at the same place of
+   the instructions. `units.ts` copies every other operator byte for byte, and copies what pages share
+   before it changes. Underlines, links and markings move along (`notes/follow.ts`), and the structure
+   for screen readers forgets old words (`structure.ts`).
+5. New letters use the document's own font where the glyph is known to exist, then the same typeface
+   elsewhere on the page, then an included one (`metrics.ts`, `bundled.ts`, `typesetting.ts`).
+
+The engine was checked with random edits on more than 1,500 real files: no letter outside the edited
+text may move, change or disappear.
+
 ### Editor (`features/editor`)
 
-Objects (`engines/annotations.ts`) are stored in display space and rendered as SVG over the PDF.js
-canvas with the same geometry helpers the exporter uses (`pointsToSvgPath`, arrow heads, font ascent
-tables), so the preview matches the output. Undo/redo keeps snapshots with checkpoint/commit for
-continuous gestures. Export draws everything inside a display-space transform with pdf-lib
-(standard fonts, SVG paths, ellipses, blend-mode highlights, embedded images).
+- **State.** `editor.ts` holds what is selected and typed, and turns every command into a new
+  `Edits` value: what was added, and what changed of the document's own text, pictures, notes and
+  fields. It knows nothing about the screen. `history.ts` keeps the steps for undo and redo.
+- **Document.** `openDocument.ts` keeps a long-lived worker session (`text/session.ts`) next to the
+  PDF.js document. The worker describes pages and returns the page of the changed file; PDF.js draws
+  it. Until that picture arrives, `pagePainter.ts` and `drawText.ts` draw the text being typed on top
+  of the page without it, with the fonts of the document (`liveFonts.ts`).
+- **Typing** happens in an invisible text field (`TextField.tsx`), so input methods, dictation and
+  paste work as everywhere. `typing.ts` maps its content to characters that know their style and where
+  they came from.
+- **Added things** (`engines/annotations.ts`) are stored in display space and rendered as SVG with the
+  same geometry the exporter uses. Added text is a block that starts out empty and is edited, wrapped
+  and written like the text of the document.
+- **Letters without a font** (`lettering.ts`, `LetteringDialog.tsx`): the browser draws the words with
+  the fonts of the computer (`utils/letterPicture.ts`), and they become a picture that remembers its
+  text.
+- **Saving** (`engines/editorExport.ts`): answers in forms, then changes of the document's own text,
+  pictures and notes, then everything that was added. Viewers draw fields and notes above the page, so
+  `flatten.ts` makes those below something added part of the page. A final copy does this with all of
+  them.
+
+### Forms (`src/pdf/forms`)
+
+`fields.ts` reads the fields of a page, `fill.ts` and `appearance.ts` write answers and their look with
+the form's own font and frame, and `layout.ts` places the letters in the same way on the page and in the
+file. **Scripts are never run.** `scripts.ts` parses them, recognises the calls that every viewer has
+built in and simple formulas, and hands `formula.ts` and `formats.ts` plain data. Anything else counts
+as not understood, and the field is left to the person who fills in the form.
+
+### Notes of other apps (`src/pdf/notes`)
+
+`read.ts` lists the comments, markings, stamps, files and links of a page with everything that belongs
+to them (replies, pop-ups, groups); `change.ts` deletes, moves and resizes them and gives links other
+addresses. Text boxes (`textBoxes.ts`) have a drawing of their own, which is read and rewritten like a
+small page. `markupLook.ts` draws markings that a file only describes in words.
+
+### Watermarks and page numbers (`engines/stamps.ts`)
+
+`stampText.ts` decides with what a text is written: the standard fonts, the included ones, or, for other
+scripts, a picture that the browser draws (`utils/letterPicture.ts`). The live preview uses the same
+parts and the same placement (`placement.ts`), so it shows what is saved. A font, a picture and an
+opacity are written once per document, however many pages use them.
 
 ## Interface and motion
 
@@ -293,6 +388,7 @@ continuous gestures. Export draws everything inside a display-space transform wi
 
 ## Security model (summary)
 
-Strict CSP (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self' blob: data:`,
-`object-src 'none'`), no remote code, no document scripting, typed and sanitised handling of
-untrusted metadata, magic-byte validation of every input. See [SECURITY.md](SECURITY.md).
+Strict CSP (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src` with nothing but the extension
+itself and the server of the opt-in usage stats, `object-src 'none'`), no remote code, no document
+scripting, typed and sanitised handling of untrusted metadata, magic-byte validation of every input.
+See [SECURITY.md](SECURITY.md).
