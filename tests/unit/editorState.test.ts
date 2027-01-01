@@ -1,6 +1,6 @@
 /** What was changed in the editor, undo and redo, fonts for bold and italic text, find and replace. */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_EDITS, changesOf, hasChanges, withBlock, withImage, withObject, withoutObject } from '@/features/editor/edits';
+import { EMPTY_EDITS, changesOf, hasChanges, isSameBelow, withBlock, withImage, withObject, withoutObject } from '@/features/editor/edits';
 import { findAll } from '@/features/editor/findText';
 import { familiesOf, isBold, isItalic, withFace, withFamily } from '@/features/editor/fontChoice';
 import { emptyHistory, record, redo, undo } from '@/features/editor/history';
@@ -22,8 +22,8 @@ describe('the changes of a document', () => {
   it('are kept for every page', () => {
     const moved = withBlock(EMPTY_EDITS, 2, hello, { dx: 5, dy: 0 });
     const both = withImage(moved, 2, 'i1', { deleted: true });
-    expect(changesOf(both.pages[2])).toEqual({ blocks: [{ id: 'b1', dx: 5, dy: 0 }], images: [{ id: 'i1', deleted: true }], fields: {} });
-    expect(changesOf(both.pages[0])).toEqual({ blocks: [], images: [], fields: {} });
+    expect(changesOf(both.pages[2])).toEqual({ blocks: [{ id: 'b1', dx: 5, dy: 0 }], images: [{ id: 'i1', deleted: true }], notes: [], fields: {} });
+    expect(changesOf(both.pages[0])).toEqual({ blocks: [], images: [], notes: [], fields: {} });
     expect(hasChanges(EMPTY_EDITS)).toBe(false);
     expect(hasChanges(both)).toBe(true);
   });
@@ -54,8 +54,15 @@ describe('the changes of a document', () => {
 
   it('can leave out something that is shown separately', () => {
     const both = withImage(withBlock(EMPTY_EDITS, 0, hello, { dx: 5, dy: 0 }), 0, 'i1', { opacity: 0.5 });
-    expect(changesOf(both.pages[0], { block: 'b1' })).toEqual({ blocks: [{ id: 'b1', deleted: true }], images: [{ id: 'i1', opacity: 0.5 }], fields: {} });
-    expect(changesOf(undefined, { image: 'i2' })).toEqual({ blocks: [], images: [{ id: 'i2', deleted: true }], fields: {} });
+    const lifted = changesOf(both.pages[0], { block: 'b1' });
+    expect(lifted).toEqual({ blocks: [{ id: 'b1', dx: 5, dy: 0, isLifted: true }], images: [{ id: 'i1', opacity: 0.5 }], notes: [], fields: {} });
+    expect(changesOf(undefined, { image: 'i2' })).toEqual({ blocks: [], images: [{ id: 'i2', isLifted: true }], notes: [], fields: {} });
+    // The rest of the page stays the same while that changes.
+    const moved = withBlock(both, 0, hello, { dx: 9, dy: 0 });
+    expect(isSameBelow(lifted, changesOf(moved.pages[0], { block: 'b1' }))).toBe(true);
+    expect(isSameBelow(lifted, changesOf(withBlock(both, 0, hello, { dx: 0, dy: 0 }).pages[0], { block: 'b1' }))).toBe(true);
+    expect(isSameBelow(lifted, changesOf(moved.pages[0], { image: 'i1' }))).toBe(false);
+    expect(isSameBelow(lifted, changesOf(withImage(moved, 0, 'i1', { opacity: 0.4 }).pages[0], { block: 'b1' }))).toBe(false);
   });
 
   it('keep the order of what was added', () => {

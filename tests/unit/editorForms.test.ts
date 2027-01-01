@@ -22,7 +22,7 @@ const field = (name: string, extra: Partial<FormField> = {}): FormField => ({ na
 const widget = (of: FormField, extra: Partial<FieldWidget> = {}): FieldWidget => ({ field: of, box: [50, 700, 250, 722], turn: 0, look: { font: 'arimo-regular', size: 12, color: '#000000', align: 'left', border: 1 }, ...extra });
 /** The fields of every page. */
 let widgets: FieldWidget[][] = [];
-const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: widgets[index] ?? [], fonts: [], newFonts: [], isScan: false } });
+const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: widgets[index] ?? [], fonts: [], newFonts: [], notes: [], isScan: false } });
 let editor: Editor;
 let clock = 0;
 beforeEach(() => {

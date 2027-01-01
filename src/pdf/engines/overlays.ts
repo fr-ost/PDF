@@ -10,7 +10,7 @@ import { applyMatrix, displayToUserMatrix, getPageGeometry, type Matrix } from '
 /** Kinds that are a drawing. Others are files, links, sounds and the like, or notes that are read in a window of their own. */
 const DRAWINGS = new Set(['Widget', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Stamp', 'Caret', 'Ink', 'Redact']);
 /** /F: upright, however the page is turned. */
-const UPRIGHT = 16;
+export const UPRIGHT = 16;
 
 export interface Overlay {
   /** Its place in the list of the page. */
@@ -37,6 +37,9 @@ function turnAround(x: number, y: number, degrees: number): Matrix {
   return [cos, sin, -sin, cos, x - x * cos + y * sin, y - x * sin - y * cos];
 }
 
+/** What keeps something with the given corners upright on a page: a turn around its upper left corner. */
+export const uprightTurn = ([left, , , top]: readonly [number, number, number, number], rotation: number): Matrix => turnAround(left, top, rotation);
+
 /** Everything that can be seen above a page, from bottom to top. */
 export function overlaysOf(doc: PDFDocument, page: number): Overlay[] {
   const leaf = doc.getPage(page);
@@ -50,7 +53,7 @@ export function overlaysOf(doc: PDFDocument, page: number): Overlay[] {
     const [flags, kind, rect] = [getNumber(annotation, 'F') ?? 0, getName(annotation, 'Subtype') ?? '', rectOf(annotation)];
     if (!rect || flags & UNSEEN || (!DRAWINGS.has(kind) && kind !== 'Text')) return [];
     const [left, bottom, right, top] = rect;
-    const turn = flags & UPRIGHT ? turnAround(left, top, geometry.rotation) : IDENTITY;
+    const turn = flags & UPRIGHT ? uprightTurn(rect, geometry.rotation) : IDENTITY;
     const [[x0, y0], [x1, y1]] = [[left, bottom] as const, [right, top] as const].map(([x, y]) => applyMatrix(toDisplay, ...applyMatrix(turn, x, y))) as [[number, number], [number, number]];
     return [{ index, annotation, kind, turn, area: { x: Math.min(x0, x1), y: geometry.height - Math.max(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) } }];
   });

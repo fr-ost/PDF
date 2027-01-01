@@ -3,7 +3,7 @@
  * everything on the page, so whatever is added to it would be hidden by them.
  * They keep the look they have, but nobody can fill them in or move them any more.
  */
-import { BlendMode, PDFDict, PDFName, PDFRef, PDFStream, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
+import { PDFDict, PDFName, PDFRef, PDFStream, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { AnswerPainter } from '../forms/appearance';
 import { FLAG, FormReader, PageWidget, inherited, lineOf, textOf } from '../forms/fields';
 import type { BundledFonts } from '../text/bundledFonts';
@@ -12,7 +12,7 @@ import { ContentReader, NameToken } from '../text/lexer';
 import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, name, streamBytes } from '../text/pdfObjects';
 import { applyMatrix, multiplyMatrix, type Matrix } from '../matrix';
 import { NOTICEABLE, coverage, overlap, type Shape } from './layers';
-import { markupLook } from './markupLook';
+import { markupDrawing, markupLook } from './markupLook';
 import { isOpenForSignature, overlaysOf, rectOf, type Overlay } from './overlays';
 import { pruneDocument } from './prune';
 
@@ -99,10 +99,11 @@ export class Flattener {
     this.flatten(index, chosen);
   }
 
-  /** Takes what became part of a page out of the form, and out of everything else that refers to it. */
-  finish(): void {
+  /** Takes what became part of a page, and what was deleted, out of the form and out of everything else that refers to it. */
+  finish(deleted: readonly PDFRef[] = []): void {
     if (this.isFinal) this.dropForm();
-    if (this.removed.length) pruneDocument(this.doc, { removedAnnots: this.removed });
+    const removedAnnots = [...this.removed, ...deleted];
+    if (removedAnnots.length) pruneDocument(this.doc, { removedAnnots });
   }
 
   /** What is left of a form when everything that can be seen of it is part of a page: hidden fields and scripts. */
@@ -168,16 +169,16 @@ export class Flattener {
   /** A marking or a shape that has no drawing. */
   private marked(annotation: PDFDict): Look | undefined {
     const look = markupLook(annotation);
-    if (!look) return undefined;
-    const state = { CA: look.opacity, ca: look.opacity, ...(look.isMarker && { BM: BlendMode.Multiply }) };
-    return { ...this.mixed(`/G gs ${look.content}`, this.doc.context.obj(look.box), state), rect: look.box };
+    return look && { ...this.stored(markupDrawing(this.doc.context, look)), rect: look.box };
   }
 
   /** A new drawing that says how it mixes with what is below (G). */
   private mixed(content: string, BBox: PDFObject, G: Record<string, string | number>, resources: Record<string, Record<string, PDFObject>> = {}): Look {
-    const { context } = this.doc;
-    const drawing = context.flateStream(content, { Type: 'XObject', Subtype: 'Form', BBox, Resources: { ...resources, ExtGState: { G } } });
-    return { drawing, object: context.register(drawing), ...this.seen(drawing) };
+    return this.stored(this.doc.context.flateStream(content, { Type: 'XObject', Subtype: 'Form', BBox, Resources: { ...resources, ExtGState: { G } } }));
+  }
+
+  private stored(drawing: PDFStream): Look {
+    return { drawing, object: this.doc.context.register(drawing), ...this.seen(drawing) };
   }
 
   private seen(drawing: PDFStream, depth = 0): Pick<Look, 'isEmpty' | 'hasAreas'> {

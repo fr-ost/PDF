@@ -7,9 +7,11 @@ import type { EditorAsset } from '../../pdf/engines/annotations';
 import type { PdfSource } from '../../pdf/engines/load';
 import type { DocumentForm } from '../../pdf/forms/model';
 import type { Matrix } from '../../pdf/matrix';
+import type { NoteInfo } from '../../pdf/notes/model';
 import type { PDFDocumentProxy, PDFPageProxy } from '../../pdf/renderers/pdfjs';
 import { FontBook } from '../../pdf/text/metrics';
 import type { PageChanges, PageText, PictureFile } from '../../pdf/text/model';
+import type { PagePreview } from '../../pdf/text/session';
 import type { WorkerConnection } from '../../pdf/workers/client';
 import type { EditorDocument } from './editor';
 import type { PageModel } from './shownText';
@@ -34,10 +36,12 @@ export interface AddedPicture extends EditorAsset {
 /** A page as it will be in the saved file, but without what was added to it. */
 export interface ExactPage {
   page: PDFPageProxy;
+  /** The notes, markings and links of the document that lie above it. */
+  notes: readonly NoteInfo[];
   close: () => void;
 }
 
-const isUnchanged = ({ blocks = [], images = [], fields = {} }: PageChanges): boolean => blocks.length === 0 && images.length === 0 && Object.keys(fields).length === 0;
+const isUnchanged = ({ blocks = [], images = [], fields = {}, notes = [] }: PageChanges): boolean => blocks.length + images.length + notes.length + Object.keys(fields).length === 0;
 
 export class OpenDocument implements EditorDocument {
   readonly book = new FontBook();
@@ -112,7 +116,7 @@ export class OpenDocument implements EditorDocument {
     ]);
     // Everything here is in points, also on pages that are measured in larger units.
     const { width, height, transform } = page.getViewport({ scale: 1 / page.userUnit });
-    const none: PageText = { box: page.view as PageText['box'], blocks: [], images: [], fields: [], fonts: [], newFonts: [], isScan: false };
+    const none: PageText = { box: page.view as PageText['box'], blocks: [], images: [], fields: [], notes: [], fonts: [], newFonts: [], isScan: false };
     const { newFonts, fonts } = text ?? none;
     this.book.add(newFonts);
     const model: PageModel = { index, width, height, toView: transform as Matrix, text: text ?? none, fonts: this.book.page(fonts), ...(!text && { isUnreadable: true }) };
@@ -128,19 +132,19 @@ export class OpenDocument implements EditorDocument {
 
   /** The page with changes. Close it when it is not needed any more. */
   async exact(index: number, changes: PageChanges): Promise<ExactPage> {
-    if (isUnchanged(changes)) return { page: await this.original.getPage(index + 1), close: () => undefined };
+    if (isUnchanged(changes)) return { page: await this.original.getPage(index + 1), notes: this.models.get(index)?.text.notes ?? [], close: () => undefined };
     const pictures = this.unsentPictures(changes);
     const ids = Object.keys(pictures);
     for (const id of ids) this.sentPictures.add(id);
-    let bytes: Uint8Array;
+    let preview: PagePreview;
     try {
-      bytes = await this.engines.worker.run('editPreview', { page: index, changes, ...(ids.length > 0 && { pictures }) });
+      preview = await this.engines.worker.run('editPreview', { page: index, changes, ...(ids.length > 0 && { pictures }) });
     } catch (error) {
       for (const id of ids) this.sentPictures.delete(id);
       throw error;
     }
-    const proxy = await this.engines.openPdf(bytes);
-    return { page: await proxy.getPage(1), close: () => void proxy.loadingTask.destroy() };
+    const proxy = await this.engines.openPdf(preview.bytes);
+    return { page: await proxy.getPage(1), notes: preview.notes, close: () => void proxy.loadingTask.destroy() };
   }
 
   private unsentPictures({ images = [] }: PageChanges): Record<string, PictureFile> {

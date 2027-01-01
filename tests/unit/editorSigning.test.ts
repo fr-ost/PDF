@@ -11,7 +11,7 @@ import type { FontInfo } from '@/pdf/text/model';
 const arimo: FontInfo = { id: 'arimo-regular', family: 'Arimo', bold: false, italic: false, serif: false, mono: false, ascent: 0.9, descent: -0.2, widths: new Map([...'abcdefgh'].map((c) => [c, 0.5])), substitute: 'arimo-regular', isClose: true, bundled: true };
 const book = new FontBook();
 book.add([arimo]);
-const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: [], fonts: [], newFonts: [], isScan: false } });
+const page = (index: number): PageModel => ({ index, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page([]), text: { box: [0, 0, 600, 800], blocks: [], images: [], fields: [], fonts: [], newFonts: [], notes: [], isScan: false } });
 const AREA = { x: 100, y: 500, w: 200, h: 40 };
 /** The first two are beside each other. */
 const signatures: SignaturePlace[] = [{ page: 0, area: AREA }, { page: 0, area: { ...AREA, x: 350 }, label: 'Witness' }, { page: 2, area: AREA }];

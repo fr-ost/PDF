@@ -4,28 +4,29 @@
  * components show its state and pass on what someone does.
  */
 import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
-import { NOTICEABLE, overlap, shapeOf } from '../../pdf/engines/layers';
+import { NOTICEABLE, overlap, shapeOf, type Shape } from '../../pdf/engines/layers';
 import { consequences } from '../../pdf/forms/formula';
 import type { DocumentForm, FieldValue, FieldWidget, FormField, SignaturePlace } from '../../pdf/forms/model';
 import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
+import { BOUND, type NoteInfo, type NoteKind } from '../../pdf/notes/model';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
 import type { Align, BlockChange, BlockInfo, ImageChange, ImageInfo, StyleInfo } from '../../pdf/text/model';
 import { isEqual } from '../../utils/isEqual';
-import { EMPTY_EDITS, withBlock, withField, withImage, withObject, withoutObject, type Edits } from './edits';
+import { EMPTY_EDITS, withBlock, withField, withImage, withNote, withObject, withoutObject, type Edits, type PageEdits } from './edits';
 import { findAll, type FindOptions } from './findText';
 import { emptyHistory, record, redo, undo, type History } from './history';
 import type { Look } from './looks';
-import { DEFAULTS, areaAround, backInReach, kindOf, moveObject, newId, objectBounds, resizeObject, type Defaults, type Handle } from './objects';
+import { DEFAULTS, areaAround, backInReach, kindOf, moveObject, newId, objectBounds, resizeArea, resizeObject, type Defaults, type Handle } from './objects';
 import { cornersOf, fitPicture, moveMatrix, scaleMatrix } from './pictures';
 import { originalText, showAdded, showBlock, type PageModel, type ShownText } from './shownText';
 import type { Position } from './textLayout';
 import { lengthOf, plainText, replaceText, restyle, sizeOf, styleForTyping, styleWith, stylesIn, typeInto, type StyledText } from './typing';
 
-/** Something on a page: a text or a picture of the document, or an added object. */
+/** Something on a page: a text or a picture of the document, what other apps put above it, or an added object. */
 export interface Item {
   page: number;
-  kind: 'block' | 'image' | 'object';
+  kind: 'block' | 'image' | 'note' | 'object';
   id: string;
 }
 
@@ -74,6 +75,8 @@ export interface EditorState {
   isDragging: boolean;
   /** Letters that were just typed and that no font has. */
   missing: readonly string[];
+  /** Where the notes of a page are after certain changes: links and markings go where their text goes. */
+  notes: Readonly<Record<number, { after: PageEdits | undefined; notes: readonly NoteInfo[] }>>;
   defaults: Defaults;
 }
 
@@ -101,6 +104,8 @@ const FIRST_FONT = 'arimo-regular';
 const FIRST_SIZE = 12;
 /** Distance between an object and its copy, in points. */
 const COPY_SHIFT = 12;
+/** Notes of these kinds can have any proportions. The drawings of all others would be distorted. */
+const ELASTIC: ReadonlySet<NoteKind> = new Set(['link', 'rectangle', 'ellipse', 'line', 'redaction']);
 
 /** Removes the traces of calculations with fractions. */
 const tidy = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
@@ -109,7 +114,7 @@ const rangeOf = ({ anchor, caret: { offset } }: Typing): [number, number] => [Ma
 const itemOf = ({ page, id }: EditorObject): Item => ({ page, kind: 'object', id });
 
 export class Editor {
-  state: EditorState = { edits: EMPTY_EDITS, canUndo: false, canRedo: false, tool: 'edit', isDragging: false, missing: [], defaults: DEFAULTS };
+  state: EditorState = { edits: EMPTY_EDITS, canUndo: false, canRedo: false, tool: 'edit', isDragging: false, missing: [], notes: {}, defaults: DEFAULTS };
 
   private history: History<Edits> = emptyHistory(EMPTY_EDITS);
   /** Counts what separates steps for undo, such as moving the caret. */
@@ -177,6 +182,48 @@ export class Editor {
     return { ...info, opacity: change?.opacity ?? info.opacity, change };
   }
 
+  /** What the page showed of its notes after certain changes. */
+  showNotes(page: number, after: PageEdits | undefined, notes: readonly NoteInfo[]): void {
+    this.update({ notes: { ...this.state.notes, [page]: { after, notes } } });
+  }
+
+  /** A note, a marking or a link of the document as it is now. Undefined if it is gone. */
+  note({ page, kind, id }: Item): NoteInfo | undefined {
+    const isIt = (note: NoteInfo): boolean => note.id === id;
+    const original = kind === 'note' ? this.document.page(page)?.text.notes.find(isIt) : undefined;
+    const edits = this.state.edits.pages[page];
+    const { area, url, deleted } = edits?.notes[id] ?? {};
+    if (!original || deleted) return undefined;
+    const last = this.state.notes[page];
+    const shown = last?.notes.find(isIt);
+    // Some go together with their words.
+    if (last && !shown && last.after === edits) return undefined;
+    const isBack = !area && last?.after?.notes[id]?.area !== undefined;
+    const now = shown && !isBack ? shown : original;
+    return { ...now, ...(area && { box: area, shape: fitShape(now.shape, now.box, area) }), ...(original.grip === 'none' && { grip: 'none' }), ...(url !== undefined && { url }) };
+  }
+
+  /** Links and markings around the caret, or on the selected text or picture. */
+  notesHere(): Item[] {
+    const { selected, typing } = this.state;
+    const area = selected && (selected.kind === 'block' || selected.kind === 'image') ? (typing ? this.caretArea(selected, typing) : this.bounds(selected)) : undefined;
+    if (!selected || !area) return [];
+    const isHere = ({ shape: { areas = [] } }: NoteInfo): boolean => areas.some(({ x, y, w, h }) => area.x <= x + w && area.x + area.w >= x && area.y < y + h && area.y + area.h > y);
+    return this.items(selected.page).filter((item) => {
+      const note = this.note(item);
+      return note && BOUND.has(note.kind) && isHere(note);
+    });
+  }
+
+  /** The middle of the caret. It can be at the edge of two lines. */
+  private caretArea(item: Item, { caret }: Typing): Area | undefined {
+    const shown = this.shown(item);
+    if (!shown) return undefined;
+    const { s, top, bottom } = shown.layout.caret(caret);
+    const [x, y] = applyMatrix(shown.matrix, s, (top + bottom) / 2);
+    return { x, y, w: 0, h: 0 };
+  }
+
   private textOf(item: Item): StyledText | undefined {
     const object = this.object(item);
     if (object) return object.type === 'text' ? object : undefined;
@@ -215,13 +262,13 @@ export class Editor {
   /** Everything on a page that can be selected: what the document has, then what was added. */
   items(page: number): Item[] {
     const model = this.document.page(page);
-    const own: Item[] = model ? [...model.text.images.map(({ id }): Item => ({ page, kind: 'image', id })), ...model.text.blocks.map(({ id }): Item => ({ page, kind: 'block', id }))] : [];
+    const all = (kind: Item['kind'], list: readonly { id: string }[] = []): Item[] => list.map(({ id }) => ({ page, kind, id }));
+    const own = [...all('image', model?.text.images), ...all('block', model?.text.blocks), ...all('note', model?.text.notes)];
     return [...own.filter((item) => this.exists(item)), ...this.state.edits.objects.filter((object) => object.page === page).map(itemOf)];
   }
 
   private exists(item: Item): boolean {
-    if (item.kind === 'object') return this.object(item) !== undefined;
-    return item.kind === 'image' ? this.picture(item) !== undefined : this.textOf(item) !== undefined;
+    return (this.object(item) ?? this.picture(item) ?? this.note(item) ?? this.textOf(item)) !== undefined;
   }
 
   /** Whether the letters of a text are known, so that it can be typed in. */
@@ -233,6 +280,8 @@ export class Editor {
   bounds(item: Item): Area | undefined {
     const object = this.object(item);
     if (object) return objectBounds(object, this.sizeOfText);
+    const note = this.note(item);
+    if (note) return note.box;
     const shown = this.shown(item);
     const picture = this.picture(item);
     const toView = this.document.page(item.page)?.toView;
@@ -452,10 +501,14 @@ export class Editor {
     this.commit(withBlock(edits, selected.page, this.blockOf(selected)!, { edit: { chars: text.chars, styles: text.styles, align, left, right } }));
   }
 
-  /** Changes the selected object. The next one of its kind looks the same. */
+  /** Changes the selected object. The next one of its kind looks the same. Links of the document can get another address. */
   change(look: ObjectLook): void {
     const { selected, edits, defaults } = this.state;
     const object = selected && this.object(selected);
+    if (selected && this.note(selected)?.kind === 'link' && look.url !== undefined) {
+      const original = this.document.page(selected.page)?.text.notes.find(({ id }) => id === selected.id);
+      this.commit(withNote(edits, selected.page, selected.id, { url: look.url === original?.url ? undefined : look.url }), `change-url-${this.step}`);
+    }
     if (!object) return;
     const own = Object.fromEntries(Object.entries(look).filter(([key]) => key in object));
     const kind = kindOf(object);
@@ -503,11 +556,13 @@ export class Editor {
     const block = this.blockOf(item);
     const change = this.changeOf(item);
     const image = this.picture(item);
+    const note = this.note(item);
     const back = invertMatrix(toView) ?? [1, 0, 0, 1, 0, 0];
     return (x, y) => {
       const [correctionX, correctionY] = backInReach({ ...bounds, x: bounds.x + x, y: bounds.y + y }, width, height);
       const [dx, dy] = [x + correctionX, y + correctionY];
       if (object) return withObject(edits, moveObject(object, dx, dy));
+      if (note) return note.grip === 'none' ? edits : this.placeNote(edits, item, { ...bounds, x: bounds.x + dx, y: bounds.y + dy });
       if (image) return this.placePicture(edits, item, image, moveMatrix(image.change?.matrix ?? image.matrix, toView, dx, dy));
       const [ax, ay] = [back[0] * dx + back[2] * dy, back[1] * dx + back[3] * dy];
       return withBlock(edits, item.page, block!, { dx: tidy((change?.dx ?? 0) + ax), dy: tidy((change?.dy ?? 0) + ay) });
@@ -517,6 +572,10 @@ export class Editor {
   private placePicture(edits: Edits, { page, id }: Item, { matrix: original }: ImageInfo, next: Matrix): Edits {
     const matrix = next.map(tidy) as Matrix;
     return withImage(edits, page, id, { matrix: matrix.every((v, i) => Math.abs(v - original[i]!) < 1e-5) ? undefined : matrix });
+  }
+
+  private placeNote(edits: Edits, { page, id }: Item, { x, y, w, h }: Area): Edits {
+    return withNote(edits, page, id, { area: { x: tidy(x), y: tidy(y), w: tidy(w), h: tidy(h) } });
   }
 
   /** Runs a gesture: everything until `drop` is one step. */
@@ -556,6 +615,8 @@ export class Editor {
       const corners = cornersOf(image, toView, matrix);
       return (x, y) => this.placePicture(edits, item, image, scaleMatrix(matrix, toView, corners[(grip + 2) % 4]!, corners[grip]!, [x, y]));
     }
+    const note = this.note(item);
+    if (note) return (x, y) => (note.grip === 'resize' ? this.placeNote(edits, item, resizeArea(note.box, grip, x, y, !ELASTIC.has(note.kind))) : edits);
     return (x, y) => (object ? withObject(edits, resizeObject(object, grip, x, y)) : edits);
   }
 
@@ -613,6 +674,7 @@ export class Editor {
     let next = withoutObject(edits, id);
     if (block) next = withBlock(edits, page, block, { edit: undefined, dx: undefined, dy: undefined, deleted: true });
     else if (this.imageOf(selected)) next = withImage(edits, page, id, { matrix: undefined, replacement: undefined, opacity: undefined, deleted: true });
+    else if (this.note(selected)) next = withNote(edits, page, id, { area: undefined, url: undefined, deleted: true });
     this.commit(next, undefined, { selected: undefined, typing: undefined, draft: undefined });
   }
 
@@ -782,6 +844,16 @@ export class Editor {
   }
 }
 
+/** Moves and stretches a shape along with the box around it. */
+function fitShape({ areas, lines }: Shape, from: Area, to: Area): Shape {
+  const [sx, sy] = [from.w ? to.w / from.w : 1, from.h ? to.h / from.h : 1];
+  const [x, y] = [(v: number) => to.x + (v - from.x) * sx, (v: number) => to.y + (v - from.y) * sy];
+  return {
+    ...(areas && { areas: areas.map((area) => ({ x: x(area.x), y: y(area.y), w: area.w * sx, h: area.h * sy })) }),
+    ...(lines && { lines: lines.map((points) => points.map((v, i) => (i % 2 ? y(v) : x(v)))) }),
+  };
+}
+
 /** The items that differ between two states of the document. */
 function changedItems(before: Edits, after: Edits): Item[] {
   const items: Item[] = [];
@@ -789,7 +861,7 @@ function changedItems(before: Edits, after: Edits): Item[] {
   const now = new Map(after.objects.map((object) => [object.id, object]));
   for (const object of new Map([...old, ...now]).values()) if (old.get(object.id) !== now.get(object.id)) items.push(itemOf(object));
   for (const page of new Set([...Object.keys(before.pages), ...Object.keys(after.pages)].map(Number))) {
-    for (const [kind, part] of [['block', 'blocks'], ['image', 'images']] as const) {
+    for (const [kind, part] of [['block', 'blocks'], ['image', 'images'], ['note', 'notes']] as const) {
       const [a, b] = [before.pages[page]?.[part] ?? {}, after.pages[page]?.[part] ?? {}];
       for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) if (a[id] !== b[id]) items.push({ page, kind, id });
     }

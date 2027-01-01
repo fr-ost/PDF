@@ -6,6 +6,8 @@ import { describeBlock, imageId } from '@/pdf/text/describe';
 import { layoutText, type TextBlock } from '@/pdf/text/layout';
 import type { BlockChange, BlockEdit, BlockInfo, EditedChar, ImageChange, PageChanges, StyleInfo } from '@/pdf/text/model';
 import { changePage } from '@/pdf/text/rewrite';
+import { followContents } from '@/pdf/notes/follow';
+import { NoteReader } from '@/pdf/notes/read';
 import { getPageGeometry } from '@/pdf/engines/geometry';
 import { helvetica, rawPdf, type RawPage } from './rawPdf';
 import { loadCMap, loadFontFile, readContent } from './textEngine';
@@ -65,7 +67,8 @@ async function apply(original: PDFDocument, changes: (page: OpenPage) => PageCha
   const doc = await PDFDocument.load(await original.save({ useObjectStreams: false }), { updateMetadata: false });
   const page = await openPage(doc, index);
   const bundled = new BundledFonts(loadFontFile);
-  await changePage(doc, index, changes(page), new FontStore(loadCMap), bundled, pictures?.(doc));
+  const { moves } = await changePage(doc, index, changes(page), new FontStore(loadCMap), bundled, pictures?.(doc));
+  followContents(doc, index, new NoteReader(doc), moves);
   bundled.finish(doc);
   const bytes = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   return { ...(await openPage(await PDFDocument.load(bytes, { updateMetadata: false }), index)), bytes };

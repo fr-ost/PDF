@@ -6,13 +6,14 @@
  * top of the page without it. When nothing has changed for an instant, the exact
  * picture takes over; both look the same.
  */
+import { BOUND, type NoteInfo } from '../../pdf/notes/model';
 import type { PageChanges } from '../../pdf/text/model';
 import { PdfToolError } from '../../pdf/errors';
 import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../../pdf/matrix';
 import { NUDGE, releaseCanvas, renderPageToCanvas } from '../../pdf/renderers/render';
 import { isEqual } from '../../utils/isEqual';
 import { drawText, isDrawable } from './drawText';
-import { changesOf, type PageEdits, type Part } from './edits';
+import { changesOf, isSameBelow, type PageEdits, type Part } from './edits';
 import type { LiveFonts } from './liveFonts';
 import type { ExactPage, OpenDocument } from './openDocument';
 import { runsOf, type ShownText } from './shownText';
@@ -42,6 +43,8 @@ export type Painted = 'exact' | 'live';
 export interface PainterOptions {
   /** Also gets the changes that the canvas shows now. */
   onPaint?: (painted: Painted, edits: PageEdits | undefined) => void;
+  /** Where the notes of the page are after certain changes. */
+  onNotes?: (edits: PageEdits | undefined, notes: readonly NoteInfo[]) => void;
   onError?: (error: unknown) => void;
   makeCanvas?: () => HTMLCanvasElement;
   /** How long nothing may change before the exact picture is made, in milliseconds. */
@@ -76,7 +79,8 @@ class ChangedPage {
 
 /** The page without the part that is being changed. */
 interface Base {
-  changes: PageChanges;
+  changes: Required<PageChanges>;
+  part: Part;
   scale: number;
   canvas?: HTMLCanvasElement;
   abort: AbortController;
@@ -177,11 +181,13 @@ export class PagePainter {
     /** Something older is still better than nothing, unless the newest state is already there. */
     const isWanted = (): boolean => !this.isClosed && this.view!.scale === target.scale && (this.view!.edits === target.edits || !this.base?.canvas);
     try {
-      const { page } = await this.exactPage.get(changesOf(target.edits));
+      const { page, notes } = await this.exactPage.get(changesOf(target.edits));
+      if (!this.isClosed) this.options.onNotes?.(target.edits, notes);
       if (isWanted()) {
         const { canvas } = await renderPageToCanvas(page, target.scale / page.userUnit, { canvas: this.makeCanvas(), signal });
         if (isWanted()) this.showExact(canvas, target);
         releaseCanvas(canvas);
+        if (notes.some(({ kind }) => kind !== 'link' && BOUND.has(kind))) this.renewBase(target);
       }
     } catch (error) {
       if (!this.isClosed && !isCancelled(error)) {
@@ -226,11 +232,21 @@ export class PagePainter {
 
   private baseFor({ edits, scale }: View, part: Part): Base {
     const changes = changesOf(edits, part);
-    if (this.base?.scale === scale && isEqual(this.base.changes, changes)) return this.base;
+    if (this.base?.scale === scale && isEqual(this.base.part, part) && isSameBelow(this.base.changes, changes)) return this.base;
     this.dropBase();
-    const base: Base = (this.base = { changes, scale, abort: new AbortController() });
+    const base: Base = (this.base = { changes, part, scale, abort: new AbortController() });
     void this.makeBase(base);
     return base;
+  }
+
+  /** The markings of a text go along with it in the exact picture. They stay like that when the typing goes on. */
+  private renewBase({ edits, scale }: View): void {
+    const old = this.base;
+    if (!old?.canvas || old.scale !== scale) return;
+    const changes = changesOf(edits, old.part);
+    if (isEqual(old.changes, changes) || !isSameBelow(old.changes, changes)) return;
+    this.base = { ...old, changes, abort: new AbortController() };
+    void this.makeBase(this.base);
   }
 
   private async makeBase(base: Base): Promise<void> {
@@ -242,6 +258,7 @@ export class PagePainter {
         releaseCanvas(canvas);
         return;
       }
+      if (base.canvas) releaseCanvas(base.canvas);
       base.canvas = canvas;
       this.refresh();
     } catch (error) {

@@ -1,5 +1,5 @@
 /** The document that is open in the editor: what is read from it and when, and how it looks with changes. */
-import type { PDFDocument } from '@cantoo/pdf-lib';
+import { PDFString, type PDFDocument } from '@cantoo/pdf-lib';
 import { describe, expect, it, vi } from 'vitest';
 import { changesOf } from '@/features/editor/edits';
 import type { PDFPageProxy } from '@/pdf/renderers/pdfjs';
@@ -64,6 +64,19 @@ describe('an open document', () => {
     before.close();
     // Closing what was shown does not close the document.
     expect(await textOf((await document.exact(1, {})).page)).toBe('Second page');
+  });
+
+  it('knows what lies above a page, also when its text has moved', async () => {
+    const link = { Subtype: 'Link', Rect: [50, 697, 110, 709], A: { S: 'URI', URI: PDFString.of('https://example.com') } };
+    const document = await openForEditing(await save(await rawPdf((c) => [
+      { content: 'BT /F1 12 Tf 50 700 Td (First page) Tj ET', resources: { Font: { F1: helvetica(c) } }, extra: { Annots: [link] } },
+    ])));
+    const { text: { blocks, notes } } = await document.read(0);
+    expect(notes).toMatchObject([{ kind: 'link', url: 'https://example.com', box: { x: 50, y: 83 } }]);
+    expect((await document.exact(0, {})).notes).toEqual(notes);
+    const moved = await document.exact(0, { blocks: [{ id: blocks[0]!.id, dx: 30 }] });
+    expect(moved.notes).toMatchObject([{ id: notes[0]!.id, box: { x: 80, y: 83 } }]);
+    expect((await document.exact(0, { notes: [{ id: notes[0]!.id, deleted: true }] })).notes).toEqual([]);
   });
 
   it('sends every picture once', async () => {

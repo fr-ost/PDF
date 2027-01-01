@@ -18,7 +18,7 @@ const block = (id: string, x: number, ...baselines: number[]): BlockInfo => ({
   lines: baselines.map((y, i) => ({ t: 800 - y, s0: x, s1: x + 50, from: i * 10, to: (i + 1) * 10, end: i < baselines.length - 1 ? ('hyphen' as const) : ('break' as const) })),
 });
 const blocks = [block('a', 100, 100, 112), block('b', 300, 100, 112), block('c', 100, 200)];
-const page: PageModel = { index: 0, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page(['F1']), text: { box: [0, 0, 600, 800], blocks, images: [], fonts: ['F1'], newFonts: [], fields: [], isScan: false } };
+const page: PageModel = { index: 0, width: 600, height: 800, toView: [1, 0, 0, -1, 0, 800], fonts: book.page(['F1']), text: { box: [0, 0, 600, 800], blocks, images: [], fonts: ['F1'], newFonts: [], fields: [], notes: [], isScan: false } };
 const texts = blocks.map((info) => showBlock(page, info));
 const rounded = (areas: Area[]): number[][] => areas.map(({ x, y, w, h }) => [x, y, w, h].map((v) => Math.round(v * 100) / 100));
 const areas = (from: [number, number], to: [number, number]): number[][] => rounded(markFrom(texts, from)!.to(to));

@@ -12,6 +12,10 @@ import { readDocumentForm } from '../engines/overlays';
 import { FormReader } from '../forms/fields';
 import { showAnswers } from '../forms/fill';
 import type { DocumentForm } from '../forms/model';
+import { changeNotes, putStandIns } from '../notes/change';
+import { followContents } from '../notes/follow';
+import type { NoteInfo } from '../notes/model';
+import { NoteReader } from '../notes/read';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
 import { BundledFonts } from './bundledFonts';
 import type { CMapLoader } from './cmap';
@@ -36,6 +40,14 @@ export interface SheetRow {
   texts: string[];
 }
 
+/** How a page looks with changes. */
+export interface PagePreview {
+  /** A document with just that page. */
+  bytes: Uint8Array;
+  /** What lies above it now. */
+  notes: NoteInfo[];
+}
+
 /** Most glyphs that a font sheet shows of one font. Others are drawn by what they stand for. */
 const SHEET_GLYPHS = 4000;
 
@@ -44,6 +56,7 @@ export class EditSession {
   readonly pages: { width: number; height: number }[];
   private readonly fonts: FontStore;
   private readonly formReader: FormReader;
+  private readonly noteReader: NoteReader;
   /** Reads the bundled fonts to measure them. Every preview embeds its own. */
   private readonly faceStore: BundledFonts;
   private readonly fontFiles = new Map<string, Promise<Uint8Array>>();
@@ -57,6 +70,7 @@ export class EditSession {
   ) {
     this.fonts = new FontStore(files.loadCMap);
     this.formReader = new FormReader(doc, this.fonts);
+    this.noteReader = new NoteReader(doc);
     this.loadFontFile = (file) => {
       let data = this.fontFiles.get(file);
       if (!data) this.fontFiles.set(file, (data = files.loadFontFile(file)));
@@ -106,6 +120,7 @@ export class EditSession {
         blocks: layoutText(content, box).map(describeBlock),
         images: describeImages(content),
         fields,
+        notes: this.noteReader.page(index).map(({ info }) => info),
         fonts: typefaces.map(({ id }) => id),
         newFonts,
         isScan: isScan(content, box),
@@ -159,8 +174,8 @@ export class EditSession {
     });
   }
 
-  /** The page with changes, as a document of one page. Each picture is needed once, for the first preview that shows it. */
-  preview(index: number, changes: PageChanges, pictures: Readonly<Record<string, PictureFile>> = {}): Promise<Uint8Array> {
+  /** The page with changes. Each picture is needed once, for the first preview that shows it. */
+  preview(index: number, changes: PageChanges, pictures: Readonly<Record<string, PictureFile>> = {}): Promise<PagePreview> {
     return this.queue(async () => {
       const { doc } = this;
       const { context } = doc;
@@ -169,17 +184,22 @@ export class EditSession {
       const { node } = doc.getPage(index);
       const entries = new Map(node.entries());
       const last = context.largestObjectNumber;
+      const putBack = putStandIns(doc, index);
       try {
         const bundled = new BundledFonts(this.loadFontFile);
-        // Fields without a name are known by their place among the links and notes, which moving text changes.
+        // Fields without a name are known by their place among the links and notes, which other changes alter.
         await showAnswers(doc, index, changes.fields ?? {}, this.formReader, bundled);
-        await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
+        changeNotes(doc, index, this.noteReader, changes.notes ?? []);
+        const { moves } = await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
+        const { copies } = followContents(doc, index, this.noteReader, moves, changes.notes);
         bundled.finish(doc);
         const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], { isPreview: true });
-        return await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
+        const bytes = await page.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false });
+        return { bytes, notes: this.noteReader.page(index, copies).map(({ info }) => info) };
       } finally {
         for (const key of node.keys()) if (!entries.has(key)) node.delete(key);
         for (const [key, value] of entries) node.set(key, value);
+        putBack();
         for (const [ref] of context.enumerateIndirectObjects().reverse()) {
           if (ref.objectNumber <= last) break;
           context.delete(ref);

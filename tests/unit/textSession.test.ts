@@ -27,6 +27,9 @@ const twoPages = (): Promise<PDFDocument> =>
     ];
   });
 
+/** What the editor shows of a page with changes. */
+const shown = async (session: EditSession, ...args: Parameters<EditSession['preview']>): Promise<Uint8Array> => (await session.preview(...args)).bytes;
+
 describe('an editing session', () => {
   it('knows the size of every page as it is shown', async () => {
     const session = await open(await twoPages());
@@ -51,7 +54,7 @@ describe('an editing session', () => {
   it('shows a changed page as a document of its own', async () => {
     const session = await open(await twoPages());
     const block = blockWith(await session.page(1), 'Second');
-    const bytes = await session.preview(1, { blocks: [{ id: block.id, edit: replace(original(block), 'Second', 'Žluťoučký') }] });
+    const bytes = await shown(session, 1, { blocks: [{ id: block.id, edit: replace(original(block), 'Second', 'Žluťoučký') }] });
     const doc = await PDFDocument.load(bytes);
     expect(doc.getPageCount()).toBe(1);
     expect(doc.getPage(0).getRotation().angle).toBe(90);
@@ -64,10 +67,10 @@ describe('an editing session', () => {
     const page = await session.page(0);
     const [block] = page.blocks;
     const size = session.objectCount;
-    await session.preview(0, { blocks: [{ id: block!.id, deleted: true }] });
-    await session.preview(0, { blocks: [{ id: block!.id, edit: replace(original(block!), 'First', 'Ελληνικά') }] });
+    await shown(session, 0, { blocks: [{ id: block!.id, deleted: true }] });
+    await shown(session, 0, { blocks: [{ id: block!.id, edit: replace(original(block!), 'First', 'Ελληνικά') }] });
     expect(session.objectCount).toBe(size);
-    expect(texts(await read(await session.preview(0, {})))).toEqual(['First page']);
+    expect(texts(await read(await shown(session, 0, {})))).toEqual(['First page']);
     expect((await session.page(0)).blocks).toEqual(page.blocks);
   });
 
@@ -75,9 +78,9 @@ describe('an editing session', () => {
     const session = await open(await twoPages());
     const [first, second] = [blockWith(await session.page(0), 'First'), blockWith(await session.page(1), 'Second')];
     const results = await Promise.all([
-      session.preview(0, { blocks: [{ id: first.id, edit: replace(original(first), 'First', 'One') }] }),
-      session.preview(1, { blocks: [{ id: second.id, edit: replace(original(second), 'Second', 'Two') }] }),
-      session.preview(0, {}),
+      shown(session, 0, { blocks: [{ id: first.id, edit: replace(original(first), 'First', 'One') }] }),
+      shown(session, 1, { blocks: [{ id: second.id, edit: replace(original(second), 'Second', 'Two') }] }),
+      shown(session, 0, {}),
     ]);
     expect(await Promise.all(results.map(async (bytes) => texts(await read(bytes))))).toEqual([['One page'], ['Two page'], ['First page']]);
   });
@@ -91,13 +94,13 @@ describe('an editing session', () => {
     const change = { images: [{ id: image!.id, replacement: { picture: 'new', fit: [0.5, 0, 0, 1, 0.25, 0] as [number, number, number, number, number, number] } }] };
     const pictures = { new: { kind: 'png' as const, bytes: PNG_1X1 } };
     const size = session.objectCount;
-    const { content } = await read(await session.preview(0, change, pictures));
+    const { content } = await read(await shown(session, 0, change, pictures));
     expect(content.images.map((i) => i.matrix)).toEqual([[100, 0, 0, 100, 100, 60]]);
     expect(content.images[0]!.pixelWidth).toBe(1);
     // The picture is kept for the next preview, which does not need the file again.
     const withPicture = session.objectCount;
     expect(withPicture).toBeGreaterThan(size);
-    expect((await read(await session.preview(0, change))).content.images[0]!.pixelWidth).toBe(1);
+    expect((await read(await shown(session, 0, change))).content.images[0]!.pixelWidth).toBe(1);
     expect(session.objectCount).toBe(withPicture);
   });
 
@@ -124,7 +127,7 @@ describe('an editing session', () => {
     });
     const session = await open(doc);
     const [block] = (await session.page(0)).blocks;
-    const result = await read(await session.preview(0, { blocks: [{ id: block!.id, dx: 10 }] }));
+    const result = await read(await shown(session, 0, { blocks: [{ id: block!.id, dx: 10 }] }));
     expect(texts(result)).toEqual(['Text']);
     expect(result.doc.getPage(0).node.Annots()!.size()).toBe(1);
   });
@@ -153,10 +156,10 @@ describe('forms', () => {
       widget({ T: string('box'), FT: 'Btn', Rect: [50, 600, 62, 612], AS: 'Off', AP: { N: { Ja: drawing('0 0 12 12 re f') } } }),
     ]]));
     const size = session.objectCount;
-    const filled = await session.preview(0, { fields: { name: ['Žofie'], box: ['Ja'] } });
+    const filled = await shown(session, 0, { fields: { name: ['Žofie'], box: ['Ja'] } });
     expect([await hasInk(filled, [50, 70, 250, 92]), await hasInk(filled, [50, 180, 62, 192])]).toEqual([true, true]);
     expect(session.objectCount).toBe(size);
-    const empty = await session.preview(0, {});
+    const empty = await shown(session, 0, {});
     expect([await hasInk(empty, [50, 70, 250, 92]), await hasInk(empty, [50, 180, 62, 192])]).toEqual([false, false]);
     expect((await session.page(0)).fields.map(({ field }) => field.value)).toEqual([[], []]);
   });
@@ -170,7 +173,7 @@ describe('forms', () => {
         widget({ T: string('old'), FT: 'Tx', Rect: [50, 500, 250, 522], V: string('New'), AP: { N: drawing('', 200, 22) } }),
       ]], { NeedAppearances }));
       for (let i = 0; i < 2; i++) {
-        const preview = await session.preview(0, {});
+        const preview = await shown(session, 0, {});
         expect([await hasInk(preview, [50, 70, 250, 92]), await hasInk(preview, [50, 180, 62, 192]), await hasInk(preview, [50, 270, 250, 292])]).toEqual([true, true, NeedAppearances]);
       }
     }
@@ -183,7 +186,7 @@ describe('forms', () => {
       return [{ content: 'BT /F1 12 Tf 50 643 Td (Linked text) Tj ET', resources: { Font: { F1: helvetica(c) } }, extra: { Annots: [link, field] } }];
     }));
     const { blocks: [block], fields: [field] } = await session.page(0);
-    const preview = await session.preview(0, { blocks: [{ id: block!.id, dy: -100 }], fields: { [field!.field.name]: ['Answer'] } });
+    const preview = await shown(session, 0, { blocks: [{ id: block!.id, dy: -100 }], fields: { [field!.field.name]: ['Answer'] } });
     expect(await hasInk(preview, [50, 70, 250, 92])).toBe(true);
     const [first, second] = widgetsOf(await PDFDocument.load(preview));
     expect([first, second].map((dict) => String(dict!.get(PDFName.of('Subtype'))))).toEqual(['/Link', '/Widget']);
@@ -194,7 +197,7 @@ describe('forms', () => {
     const session = await open(await makeForm(({ widget }) => Array.from({ length: 5 }, (_, page) => [widget({ T: string(`${page}`), FT: 'Tx', Rect })])));
     await session.page(0);
     const getPage = vi.spyOn(PDFDocument.prototype, 'getPage');
-    await session.preview(0, { fields: { 0: ['a'] } });
+    await shown(session, 0, { fields: { 0: ['a'] } });
     const pages = new Set(getPage.mock.calls.map(([index]) => index));
     getPage.mockRestore();
     expect([...pages]).toEqual([0]);
@@ -213,7 +216,7 @@ describe('fonts as the page knows them', () => {
     const block = page.blocks[index]!;
     const wanted = edit(block);
     const placement = reflow(block, wanted, fonts.measure, page.box);
-    const after = await read(await session.preview(0, { blocks: [{ id: block.id, edit: wanted }] }));
+    const after = await read(await shown(session, 0, { blocks: [{ id: block.id, edit: wanted }] }));
     const drawn = after.infos.flatMap((info) => info.chars.filter((char) => char.text.trim()).map((char) => ({ text: char.text, s: char.s })));
     const expected = wanted.chars.flatMap((char, i) => (char.text.trim() ? [{ text: char.text, s: placement.s[i]! }] : []));
     expect(drawn.map((char) => char.text).join('')).toBe(expected.map((char) => char.text).join(''));

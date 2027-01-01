@@ -3,7 +3,7 @@
  * ("a red line from here to there") and leave to the viewer. They look like
  * those of PDF.js, which draws the pages in the editor.
  */
-import { PDFArray, type PDFDict, type PDFObject } from '@cantoo/pdf-lib';
+import { BlendMode, PDFArray, type PDFContext, type PDFDict, type PDFObject, type PDFStream } from '@cantoo/pdf-lib';
 import { asNumber, getArray, getDict, getName, getNumber, getNumbers, lookup } from '../text/pdfObjects';
 import { num } from '../text/units';
 
@@ -16,6 +16,13 @@ export interface MarkupLook {
   /** Mixes with the page like the ink of a marker. */
   isMarker?: boolean;
 }
+
+/** The same as something that can be stored in a file. */
+export const markupDrawing = (context: PDFContext, { content, box, opacity, isMarker }: MarkupLook): PDFStream =>
+  context.flateStream(`/G gs ${content}`, {
+    Type: 'XObject', Subtype: 'Form', BBox: [...box],
+    Resources: { ExtGState: { G: { CA: opacity, ca: opacity, ...(isMarker && { BM: BlendMode.Multiply }) } } },
+  });
 
 /** How far the control points of a round quarter are from its ends. */
 const ROUND = 0.5523;

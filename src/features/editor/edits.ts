@@ -1,12 +1,15 @@
 /** Everything that was done to a document: what was added, and what changed of its own text, pictures and form fields. */
 import type { EditorObject } from '../../pdf/engines/annotations';
 import type { Answers, FieldValue, FormField } from '../../pdf/forms/model';
+import type { NoteChange } from '../../pdf/notes/model';
 import type { BlockChange, BlockEdit, BlockInfo, ImageChange, PageChanges } from '../../pdf/text/model';
 import { isEqual } from '../../utils/isEqual';
 
 export interface PageEdits {
   readonly blocks: Readonly<Record<string, BlockChange>>;
   readonly images: Readonly<Record<string, ImageChange>>;
+  /** What other apps put above the page. */
+  readonly notes: Readonly<Record<string, NoteChange>>;
   /** New answers. A field that several pages show is on each of them. */
   readonly fields: Answers;
 }
@@ -23,7 +26,7 @@ export interface Part {
   image?: string;
 }
 
-const EMPTY_PAGE: PageEdits = { blocks: {}, images: {}, fields: {} };
+const EMPTY_PAGE: PageEdits = { blocks: {}, images: {}, notes: {}, fields: {} };
 export const EMPTY_EDITS: Edits = { objects: [], pages: {} };
 
 export const hasChanges = (edits: Edits): boolean => edits.objects.length > 0 || Object.keys(edits.pages).length > 0;
@@ -63,6 +66,10 @@ export function withImage(edits: Edits, page: number, id: string, patch: Omit<Im
   return withPage(edits, page, (own) => ({ ...own, images: withPart(own.images, { ...own.images[id], ...patch, id }) }));
 }
 
+export function withNote(edits: Edits, page: number, id: string, patch: Omit<NoteChange, 'id'>): Edits {
+  return withPage(edits, page, (own) => ({ ...own, notes: withPart(own.notes, { ...own.notes[id], ...patch, id }) }));
+}
+
 /** Answers a form field. */
 export function withField(edits: Edits, { name, pages, value: original }: FormField, value: FieldValue): Edits {
   const isOriginal = isEqual(value, original);
@@ -77,11 +84,19 @@ export function withObject(edits: Edits, object: EditorObject): Edits {
 
 export const withoutObject = (edits: Edits, id: string): Edits => ({ ...edits, objects: edits.objects.filter((object) => object.id !== id) });
 
-/** The changes of a page for the engine. A part that is shown separately can be left out of the page. */
+/** The changes of a page for the engine. A part that is drawn separately can be left out of the page. */
 export function changesOf(page: PageEdits = EMPTY_PAGE, lifted: Part = {}): Required<PageChanges> {
-  const blocks = Object.values(page.blocks).filter(({ id }) => id !== lifted.block).map((change) => (change.edit?.chars.every((char) => !char.text.trim()) ? { id: change.id, deleted: true } : change));
-  const images = Object.values(page.images).filter(({ id }) => id !== lifted.image);
-  if (lifted.block) blocks.push({ id: lifted.block, deleted: true });
-  if (lifted.image) images.push({ id: lifted.image, deleted: true });
-  return { blocks, images, fields: page.fields };
+  const parted = <T extends { id: string }>(changes: Readonly<Record<string, T>>, id: string | undefined): (T | { id: string; isLifted: true })[] => [
+    ...Object.values(changes).filter((change) => change.id !== id),
+    ...(id === undefined ? [] : [{ ...changes[id], id, isLifted: true as const }]),
+  ];
+  const blocks = parted(page.blocks, lifted.block).map((change: BlockChange) => (change.edit?.chars.every((char) => !char.text.trim()) ? { id: change.id, deleted: true, ...(change.isLifted && { isLifted: true }) } : change));
+  const images = parted(page.images, lifted.image);
+  return { blocks, images, notes: Object.values(page.notes), fields: page.fields };
+}
+
+/** Whether two pages look the same apart from what is drawn separately. */
+export function isSameBelow(a: Required<PageChanges>, b: Required<PageChanges>): boolean {
+  const below = <T extends { id: string; isLifted?: boolean }>(changes: readonly T[]): unknown[] => changes.map((change) => (change.isLifted ? change.id : change));
+  return isEqual({ ...a, blocks: below(a.blocks), images: below(a.images) }, { ...b, blocks: below(b.blocks), images: below(b.images) });
 }

@@ -9,6 +9,7 @@ import { PagePainter, type Live, type Painted, type View } from '@/features/edit
 import { cornersOf, moveMatrix } from '@/features/editor/pictures';
 import { originalText, showBlock, type PageModel } from '@/features/editor/shownText';
 import { restyle, typeInto } from '@/features/editor/typing';
+import type { NoteInfo } from '@/pdf/notes/model';
 import { BUNDLED_FACES } from '@/pdf/text/bundled';
 import { inProcess, openForEditing, type Call } from '../helpers/openDocument';
 import { drawnFont, helvetica, rawPdf, type RawPage } from '../helpers/rawPdf';
@@ -27,6 +28,7 @@ interface Setup {
   states: Painted[];
   /** The changes that the canvas shows. */
   shown: () => PageEdits | undefined;
+  notes: () => readonly NoteInfo[];
   errors: unknown[];
   calls: Call[];
   /** Colour at a point of the displayed page. */
@@ -43,6 +45,7 @@ async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: 
   const canvas = createCanvas(1, 1);
   const states: Painted[] = [];
   let latest: PageEdits | undefined;
+  let notes: readonly NoteInfo[] = [];
   const errors: unknown[] = [];
   const fonts = new LiveFonts(engines, async (id) => `Test ${id}`);
   await fonts.load(['arimo-regular']);
@@ -51,6 +54,7 @@ async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: 
       states.push(state);
       latest = edits;
     },
+    onNotes: (_, found) => (notes = found),
     onError: (error) => errors.push(error),
     makeCanvas: () => createCanvas(1, 1) as unknown as HTMLCanvasElement,
     pause,
@@ -62,7 +66,7 @@ async function setUp(pages: (c: PDFContext) => RawPage[], { pause = 30, fail }: 
     for (let i = 0; i < data.length; i += 4) if (data[i]! + data[i + 1]! + data[i + 2]! < 380) count++;
     return count;
   };
-  return { document, model, painter, states, shown: () => latest, errors, calls: engines.calls, at, ink, canvas };
+  return { document, model, painter, states, shown: () => latest, notes: () => notes, errors, calls: engines.calls, at, ink, canvas };
 }
 
 const until = (check: () => boolean): Promise<void> => vi.waitFor(() => { if (!check()) throw new Error('not yet'); }, { timeout: 5000, interval: 5 });
@@ -119,6 +123,46 @@ describe('the picture of a page', () => {
     const drawn = ink(100, 70, 400, 95);
     await until(() => states.at(-1) === 'exact');
     expect(Math.abs(ink(100, 70, 400, 95) - drawn)).toBeLessThan(0.25 * drawn);
+    painter.close();
+  });
+
+  it('keeps the marking of a text while someone types in it', async () => {
+    const { painter, states, model, at, calls } = await setUp((c) => [{ ...textPage(c)[0]!, extra: { Annots: [{ Type: 'Annot', Subtype: 'Highlight', Rect: [50, 695, 96, 715], QuadPoints: [50, 715, 96, 715, 50, 695, 96, 695], C: [1, 1, 0] }] } }]);
+    const [block] = model.text.blocks;
+    const show = (text: string): View => {
+      const own = restyle(originalText(block!), 0, 100, () => ({ font: 'arimo-regular' }));
+      const edits = withBlock(EMPTY_EDITS, 0, block!, { edit: typeInto(own, text, text.length - 2).text }).pages[0]!;
+      return { edits, scale: SCALE, live: { part: { block: block!.id }, shown: showBlock(model, block!, edits.blocks[block!.id]) } };
+    };
+    // Below the letters, and where the text ends once it is longer.
+    const isMarked = (x: number): boolean => at(x, 95)[2]! < 200;
+    await goLive(painter, states, show('Hel1lo'));
+    painter.update(show('Hel123lo'));
+    expect([states.at(-1), isMarked(60), isMarked(120)]).toEqual(['live', true, false]);
+    await until(() => states.at(-1) === 'exact');
+    expect([isMarked(60), isMarked(120)]).toEqual([true, true]);
+    // It is as long when the typing goes on.
+    await until(() => {
+      painter.update(show('Hel1234lo'));
+      return states.at(-1) === 'live' && isMarked(120);
+    });
+    // A page for every pause, and one below it.
+    await until(() => states.at(-1) === 'exact');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const count = calls.filter(({ method }) => method === 'editPreview').length;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(calls.filter(({ method }) => method === 'editPreview')).toHaveLength(count);
+    painter.close();
+  });
+
+  it('tells where the notes are now', async () => {
+    const { painter, notes, model } = await setUp((c) => [{ ...textPage(c)[0]!, extra: { Annots: [{ Type: 'Annot', Subtype: 'Link', Rect: [50, 695, 96, 715] }] } }]);
+    painter.update({ edits: undefined, scale: SCALE });
+    await until(() => notes().length > 0);
+    expect(notes()).toEqual(model.text.notes);
+    const { pages } = withBlock(EMPTY_EDITS, 0, model.text.blocks[0]!, { dx: 30, dy: 0 });
+    painter.update({ edits: pages[0], scale: SCALE });
+    await until(() => notes()[0]!.box.x === 80);
     painter.close();
   });
 

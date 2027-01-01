@@ -6,9 +6,10 @@
  * are drawn at the same place of the instructions, so that they are read and
  * copied in the right order. What follows keeps its position and its look.
  */
-import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, type PDFDocument, type PDFObject } from '@cantoo/pdf-lib';
+import { PDFDict, PDFNumber, type PDFDocument, type PDFObject, type PDFRef } from '@cantoo/pdf-lib';
 import { getPageGeometry, type Box } from '../engines/geometry';
 import { applyMatrix, invertMatrix, multiplyMatrix, type Matrix } from '../matrix';
+import type { Moved, MovedLetter, PageMoves } from '../notes/follow';
 import type { Typeface } from './bundled';
 import { BundledFont, type BundledFonts, type WritableFont } from './bundledFonts';
 import {
@@ -21,7 +22,7 @@ import { DictToken, NameToken, type ContentOp } from './lexer';
 import { isSpace, type Frame } from './lines';
 import { HEAVY_OUTLINE, type BlockChange, type BlockEdit, type BlockInfo, type DecorationInfo, type ImageChange, type PageChanges, type StyleInfo } from './model';
 import { PdfFont, type EncodedGlyph, type FontGlyph } from './pdfFont';
-import { getDict, getName, getNumber, getNumbers, lookup, name, rawText } from './pdfObjects';
+import { getDict, getNumber, name, rawText } from './pdfObjects';
 import { SOFT_HYPHEN, reflow, type Placement } from './reflow';
 import type { MarkedPassage } from './structure';
 import { StringBuilder, Typesetter, fillOperator } from './typesetting';
@@ -29,6 +30,13 @@ import { UnitWriter, num, operandText, rewriteForm } from './units';
 
 /** Movements smaller than this, in points, are none. */
 const STILL = 0.01;
+
+export interface ChangedPage {
+  /** Passages with new text that the structure of the document knows about. */
+  passages: MarkedPassage[];
+  /** For everything that lies above the page and belongs to something on it. */
+  moves: PageMoves;
+}
 
 /** Applies changes to a page. The bundled fonts are written by `bundled.finish` once all pages are done. */
 export async function changePage(
@@ -39,16 +47,15 @@ export async function changePage(
   bundled: BundledFonts,
   /** New pictures that are already part of the document. */
   pictures: ReadonlyMap<string, PDFRef> = new Map(),
-): Promise<MarkedPassage[]> {
+): Promise<ChangedPage> {
   const { box } = getPageGeometry(doc.getPage(index));
   const content = await readPageContent(doc, index, fonts);
+  const blocks = changes.blocks?.length ? layoutText(content, box) : [];
   const rewriter = new PageRewriter(doc, index, content, box, fonts, bundled);
-  if (changes.blocks?.length) {
-    const blocks = new Map(layoutText(content, box).map((block) => [block.id, block]));
-    for (const change of changes.blocks) {
-      const block = blocks.get(change.id);
-      if (block) await rewriter.changeBlock(block, change);
-    }
+  const byId = new Map(blocks.map((block) => [block.id, block]));
+  for (const change of changes.blocks ?? []) {
+    const block = byId.get(change.id);
+    if (block) await rewriter.changeBlock(block, change);
   }
   const imageChanges = new Map(changes.images?.map((change) => [change.id, change]));
   for (const image of content.images) {
@@ -56,7 +63,7 @@ export async function changePage(
     if (change) rewriter.changeImage(image, change, pictures);
   }
   rewriter.finish();
-  return rewriter.changedPassages();
+  return { passages: rewriter.changedPassages(), moves: { letters: () => rewriter.letters(blocks), pictures: rewriter.movedPictures } };
 }
 
 /** The fonts of a page in the order they appear. */
@@ -74,10 +81,6 @@ const linear = (m: Matrix): Linear => [m[0], m[1], m[2], m[3]];
 const times = (a: Linear, b: Linear): Linear => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2], a[2] * b[1] + a[3] * b[3]];
 
 const areaScale = (m: Matrix): number => Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) || 1;
-
-const joinBoxes = (boxes: readonly Box[]): Box => [
-  Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])), Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3])),
-];
 
 /** The box on the page around a stretch of a line. */
 function stretchBox(frame: Frame, s0: number, s1: number, t0: number, t1: number): Box {
@@ -374,14 +377,6 @@ interface Spot {
   state: State;
 }
 
-/** What became of a character: where it was and where it is now. */
-interface MovedChar {
-  before: Box;
-  after: Box | undefined;
-  line: string;
-  isSpace: boolean;
-}
-
 class PageRewriter {
   private readonly writers = new Map<ContentUnit, UnitWriter>();
   private readonly plans = new Map<TextShow, ShowPlan>();
@@ -389,7 +384,8 @@ class PageRewriter {
   private readonly pageEnd: string[] = [];
   private readonly looks = new Map<TextShow, Look>();
   private readonly alphaStates = new Map<string, PDFRef>();
-  private readonly moved: MovedChar[] = [];
+  private readonly movedLetters = new Map<StyledChar, MovedLetter[]>();
+  readonly movedPictures: Moved[] = [];
   private readonly strippedMarks = new Set<MarkedContent>();
   /** Pictures whose own drawing instruction is gone. */
   private readonly lifted: ImageDraw[] = [];
@@ -459,13 +455,16 @@ class PageRewriter {
   async changeBlock(block: TextBlock, change: BlockChange): Promise<void> {
     const info = describeBlock(block);
     const sources = sourcesOf(block);
-    if (change.deleted) {
-      for (const char of sources.flat()) {
-        if (!char) continue;
+    const letters = sources.flat().filter((char) => char !== undefined);
+    const isShown = !change.deleted && !change.isLifted;
+    if (!isShown) {
+      for (const char of letters) {
         this.drop(char);
-        this.note(block.frame, char, undefined);
         for (const rule of [char.underline, char.strike]) if (rule) this.removedRules.add(rule);
       }
+    }
+    if (change.deleted) {
+      for (const char of letters) this.note(block.frame, char);
       return;
     }
     const edit = change.edit ?? { chars: info.chars.map(({ text, style }, from) => ({ text, style, from })), styles: info.styles };
@@ -485,10 +484,10 @@ class PageRewriter {
     new BlockWriter(block, info, sources, edit, styles, placement, change.dx ?? 0, change.dy ?? 0, this.typesetter).run({
       drop: (char) => this.drop(char),
       note: (char, after) => this.note(block.frame, char, after),
-      place: (run) => this.placeRun(run),
+      place: (run) => isShown && this.placeRun(run),
       look: (show) => this.look(show),
       removeRule: (rule) => this.removedRules.add(rule),
-      rule: (show, decoration, opacity, s0, s1, t) => this.drawRule(block.frame, show, decoration, opacity, s0, s1, t, change.dx ?? 0, change.dy ?? 0),
+      rule: (show, decoration, opacity, s0, s1, t) => isShown && this.drawRule(block.frame, show, decoration, opacity, s0, s1, t, change.dx ?? 0, change.dy ?? 0),
     });
   }
 
@@ -511,16 +510,27 @@ class PageRewriter {
     return { info: style, look, font, base, grow, copies };
   }
 
-  /** Remembers where a character went, for the links around it. */
-  private note(frame: Frame, char: StyledChar, after: { s: number; t: number; width: number; size: number; dx: number; dy: number } | undefined): void {
+  /** Remembers where a letter went, or what took its place, for the links and markings above it. */
+  private note(frame: Frame, char: StyledChar, after?: LetterPlace): void {
+    if (isSpace(char)) return;
     const { font } = char.glyphs[0]?.show.state.font ?? {};
     const [up, down] = [font?.ascent ?? 0.9, font?.descent ?? -0.22];
-    this.moved.push({
-      before: stretchBox(frame, char.s, char.s + char.width, char.t + down * char.size, char.t + up * char.size),
-      after: after && moveBox(stretchBox(frame, after.s, after.s + after.width, after.t + down * after.size, after.t + up * after.size), after.dx, after.dy),
-      line: after ? `${Math.round((after.t + after.dy) * 10)}` : '',
-      isSpace: isSpace(char),
+    const box = ({ s, t, width, size }: Pick<LetterPlace, 's' | 't' | 'width' | 'size'>): Box => stretchBox(frame, s, s + width, t + down * size, t + up * size);
+    const places = this.movedLetters.get(char) ?? [];
+    places.push({
+      before: box(char),
+      after: after && moveBox(box(after), after.dx, after.dy),
+      line: after ? `${frame.angle}|${Math.round((after.line + frame.toLine(after.dx, after.dy)[1]) * 10)}` : '',
     });
+    this.movedLetters.set(char, places);
+  }
+
+  /** All letters of a page, the changed ones and those that are still where they were. */
+  letters(blocks: readonly TextBlock[]): MovedLetter[] {
+    return blocks.flatMap((block) => block.lines.flatMap(({ chars, t: line }) => chars.flatMap((char) => {
+      if (!this.movedLetters.has(char)) this.note(block.frame, char, { ...char, line, dx: 0, dy: 0 });
+      return this.movedLetters.get(char) ?? [];
+    })));
   }
 
   private placeRun(run: Run): void {
@@ -586,15 +596,16 @@ class PageRewriter {
   changeImage(image: ImageDraw, change: ImageChange, pictures: ReadonlyMap<string, PDFRef>): void {
     const { unit, op, state } = image;
     const writer = this.writer(unit);
-    if (change.deleted) {
+    const back = invertMatrix(image.matrix);
+    if (!back && !change.deleted) return;
+    const place = change.matrix ?? image.matrix;
+    const move = back && !change.deleted ? multiplyMatrix(back, place) : undefined;
+    this.movedPictures.push({ before: visibleBox(image), after: move && transformBox(visibleBox(image), move) });
+    if (!move || change.isLifted) {
       this.lifted.push(image);
       writer.replace(op, '');
       return;
     }
-    const back = invertMatrix(image.matrix);
-    if (!back) return;
-    const place = change.matrix ?? image.matrix;
-    const move = multiplyMatrix(back, place);
     const picture = change.replacement && pictures.get(change.replacement.picture);
     const matrix = picture ? multiplyMatrix(change.replacement!.fit, place) : place;
     const opacity = change.opacity ?? state.fillAlpha;
@@ -676,7 +687,6 @@ class PageRewriter {
     }
     for (const [show, plan] of this.plans) this.writer(show.unit).replace(show.op, this.rewriteShow(show, plan));
     this.eraseRules();
-    this.moveLinks();
     this.dropUnused();
 
     const { context } = this.doc;
@@ -774,51 +784,6 @@ class PageRewriter {
       return parents === undefined || mcid === undefined ? [] : [{ parents, mcid }];
     });
   }
-
-  /** Links lie on top of the text as separate areas. They go where their text goes. */
-  private moveLinks(): void {
-    if (this.moved.length === 0) return;
-    const { node } = this.doc.getPage(this.index);
-    const { context } = this.doc;
-    const list = lookup(node, 'Annots');
-    if (!(list instanceof PDFArray)) return;
-    const links: PDFObject[] = [];
-    let isChanged = false;
-    for (const entry of list.asArray()) {
-      const link = context.lookup(entry);
-      const rect = link instanceof PDFDict && getName(link, 'Subtype') === 'Link' ? getNumbers(link, 'Rect', 4) : undefined;
-      const result = rect && this.newLinkAreas([Math.min(rect[0]!, rect[2]!), Math.min(rect[1]!, rect[3]!), Math.max(rect[0]!, rect[2]!), Math.max(rect[1]!, rect[3]!)]);
-      if (!result) {
-        links.push(entry);
-        continue;
-      }
-      isChanged = true;
-      for (const area of result) {
-        const copy = (link as PDFDict).clone(context);
-        copy.set(name('Rect'), context.obj(area.map((v) => Math.round(v * 100) / 100)));
-        for (const key of ['QuadPoints', 'AP']) copy.delete(name(key));
-        links.push(context.register(copy));
-      }
-    }
-    if (isChanged) node.set(PDFName.of('Annots'), context.obj(links));
-  }
-
-  /** The areas a link needs now, one for each line of its text; undefined when nothing changed. */
-  private newLinkAreas(rect: Box): Box[] | undefined {
-    const inside = this.moved.filter(({ before, isSpace: blank }) => {
-      const [x, y] = [(before[0] + before[2]) / 2, (before[1] + before[3]) / 2];
-      return !blank && x > rect[0] && x < rect[2] && y > rect[1] && y < rect[3];
-    });
-    const isStill = ({ before, after }: MovedChar): boolean => after !== undefined && after.every((v, i) => Math.abs(v - before[i]!) < 0.05);
-    if (inside.length === 0 || inside.every(isStill)) return undefined;
-    const old = joinBoxes(inside.map((char) => char.before));
-    const lines = new Map<string, Box[]>();
-    for (const { after, line } of inside) if (after) lines.set(line, [...(lines.get(line) ?? []), after]);
-    return [...lines.values()].map((boxes) => {
-      const now = joinBoxes(boxes);
-      return [now[0] + rect[0] - old[0], now[1] + rect[1] - old[1], now[2] + rect[2] - old[2], now[3] + rect[3] - old[3]];
-    });
-  }
 }
 
 const TEXT_COPIES = new Set(['ActualText', 'Alt', 'E']);
@@ -845,9 +810,21 @@ function isolated(state: State): State {
 
 // --- One block ------------------------------------------------------------------------------
 
+/** Where a letter is now, before its block moves by `dx` and `dy`. */
+interface LetterPlace {
+  s: number;
+  t: number;
+  /** The baseline of its line. */
+  line: number;
+  width: number;
+  size: number;
+  dx: number;
+  dy: number;
+}
+
 interface BlockTarget {
   drop(char: StyledChar): void;
-  note(char: StyledChar, after: { s: number; t: number; width: number; size: number; dx: number; dy: number } | undefined): void;
+  note(char: StyledChar, after?: LetterPlace): void;
   place(run: Run): void;
   look(show: TextShow): Look;
   removeRule(rule: Rule): void;
@@ -894,7 +871,8 @@ class BlockWriter {
       if (!track) extras.set(key, (track = new Track(frame, dx, dy, undefined)));
       return track;
     };
-    const present = new Set<number>();
+    const present = new Set(chars.flatMap(({ from }) => from ?? []));
+    const heirs = this.heirs(present);
 
     for (let i = 0; i < chars.length; i++) {
       const char = chars[i]!;
@@ -905,10 +883,8 @@ class BlockWriter {
       const isOriginal = source !== undefined && char.style === source.style && char.text === original!.text;
       const s = this.placement.s[i]!;
       const t = line.t + (isOriginal ? source.t - this.info.lines[this.lineOfSource[char.from!]!]!.t : style.info.rise);
-      if (source) {
-        present.add(char.from!);
-        target.note(source, { s, t, width: this.placement.width[i]!, size: style.info.size, dx, dy });
-      }
+      const known = source ?? heirs.get(i);
+      if (known) target.note(known, { s, t, line: line.t, width: this.placement.width[i]!, size: style.info.size, dx, dy });
       const isDivider = char.text === SOFT_HYPHEN;
       const isDrawn = char.text !== '\n' && (!isDivider || (i === line.to - 1 && line.end === 'hyphen')) && (char.from === undefined || (source?.glyphs.length ?? 0) > 0);
       if (!isDrawn) {
@@ -972,14 +948,36 @@ class BlockWriter {
       this.showOf[i] = main.runs.at(-1)!.slot.show;
     }
 
+    const inherited = new Set(heirs.values());
     this.sources.forEach((source, i) => {
       if (!source || present.has(i)) return;
       target.drop(source);
-      target.note(source, undefined);
+      if (!inherited.has(source)) target.note(source);
     });
     for (const track of [main, ...extras.values()]) for (const run of track.runs) target.place(run);
     this.decorate(target, 'underline', first.show);
     this.decorate(target, 'strike', first.show);
+  }
+
+  /** New letters in the place of old ones, and the first of those: they get whatever belongs to it, such as a link. */
+  private heirs(present: ReadonlySet<number>): Map<number, StyledChar> {
+    const { chars } = this.edit;
+    const heirs = new Map<number, StyledChar>();
+    let last = -1;
+    for (let i = 0; i < chars.length; i++) {
+      const { from } = chars[i]!;
+      if (from !== undefined) {
+        last = from;
+        continue;
+      }
+      let end = i;
+      while (end < chars.length && chars[end]!.from === undefined) end++;
+      const next = chars[end]?.from ?? this.sources.length;
+      const old = this.sources.slice(last + 1, Math.max(last + 1, next)).find((source, k) => source?.glyphs.length && !isSpace(source) && !present.has(last + 1 + k));
+      if (old) for (let k = i; k < end; k++) if (!isSpace(chars[k]!)) heirs.set(k, old);
+      i = end - 1;
+    }
+    return heirs;
   }
 
   private glyphOf(glyph: ShownGlyph): DrawnGlyph {

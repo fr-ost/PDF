@@ -7,6 +7,7 @@
  */
 import type { Answers, FieldWidget } from '../forms/model';
 import type { Matrix } from '../matrix';
+import type { NoteChange, NoteInfo } from '../notes/model';
 
 export type Align = 'left' | 'center' | 'right' | 'justify';
 /** How a line ends: it wrapped at a space, it wrapped inside a word, or it ends there on purpose. */
@@ -147,6 +148,8 @@ export interface BlockChange {
   dx?: number;
   dy?: number;
   deleted?: boolean;
+  /** Someone else draws it. Here it is left out, but its links and markings are where they belong. */
+  isLifted?: boolean;
 }
 
 /** A picture that is already on the page. */
@@ -170,6 +173,8 @@ export interface ImageChange {
   replacement?: { picture: string; fit: Matrix };
   opacity?: number;
   deleted?: boolean;
+  /** Someone else draws it, see `BlockChange`. */
+  isLifted?: boolean;
 }
 
 export interface PageChanges {
@@ -177,6 +182,7 @@ export interface PageChanges {
   images?: ImageChange[];
   /** New answers to the form fields of the page. */
   fields?: Answers;
+  notes?: NoteChange[];
 }
 
 /** A picture file to put on a page. */
@@ -193,6 +199,8 @@ export interface PageText {
   images: ImageInfo[];
   /** What can be filled in. */
   fields: FieldWidget[];
+  /** Comments, markings, drawings and links, from bottom to top. */
+  notes: NoteInfo[];
   /** Fonts of the page in the order they appear. */
   fonts: string[];
   /** What is needed to lay out text of this page and was not sent before. */

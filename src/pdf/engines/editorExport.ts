@@ -1,15 +1,18 @@
 /** Saves what was done in the editor: answers in forms, changes of the document's own text and pictures, then everything that was added. */
-import { BlendMode, LineCapStyle, PDFName, PDFStream, PDFString, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFDocument, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
+import { BlendMode, LineCapStyle, PDFName, PDFStream, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, setGraphicsState, type PDFDocument, type PDFPage, type PDFRef } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
 import { fillForm } from '../forms/fill';
 import type { Answers } from '../forms/model';
+import { changeNotes, opening } from '../notes/change';
+import { followContents } from '../notes/follow';
+import { NoteReader } from '../notes/read';
 import { BundledFonts } from '../text/bundledFonts';
 import { FontStore } from '../text/content';
 import { TextPainter } from '../text/drawAdded';
 import { changePage } from '../text/rewrite';
 import { embedPicture, type EngineFiles } from '../text/session';
 import { forgetText, type MarkedPassage } from '../text/structure';
-import { arrowHeadPath, arrowShaftEnd, linkTarget, markPath, markupBox, pointsToSvgPath, signatureToPoints, type DocumentEdits, type EditorObject, type LinkObject, type TextObject } from './annotations';
+import { arrowHeadPath, arrowShaftEnd, markPath, markupBox, pointsToSvgPath, signatureToPoints, type DocumentEdits, type EditorObject, type LinkObject, type TextObject } from './annotations';
 import type { ProgressFn } from './assemble';
 import { clamp, parseHexColor, withDisplaySpace } from './drawing';
 import { Flattener, type Layer } from './flatten';
@@ -40,10 +43,14 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
 
   const fonts = new FontStore(files.loadCMap, usedCodes);
   await fillForm(doc, Object.assign({}, ...Object.values(changes).map(({ fields }) => fields)) as Answers, fonts, bundled);
+  const notes = new NoteReader(doc);
+  const deleted = Object.entries(changes).flatMap(([page, change]) => changeNotes(doc, Number(page), notes, change.notes ?? []));
   const passages: MarkedPassage[] = [];
   for (const [page, change] of changed) {
     for (const { replacement } of change.images ?? []) if (replacement) await embed(replacement.picture);
-    passages.push(...(await changePage(doc, Number(page), change, fonts, bundled, pictures)));
+    const result = await changePage(doc, Number(page), change, fonts, bundled, pictures);
+    passages.push(...result.passages);
+    deleted.push(...followContents(doc, Number(page), notes, result.moves, change.notes).gone);
     progress(++done / steps);
   }
   forgetText(doc, passages);
@@ -64,7 +71,7 @@ export async function exportEdits(source: PdfSource, edits: DocumentEdits, files
     });
     progress(++done / steps);
   }
-  flattener.finish();
+  flattener.finish(deleted);
   bundled.finish(doc);
   return savePdf(doc);
 }
@@ -163,13 +170,12 @@ function drawObjectOnPage(
 }
 
 function addLink(page: PDFPage, { x, y, w, h, url }: LinkObject, H: number): void {
-  const target = linkTarget(url);
-  if (!target) return;
+  const { context } = page.doc;
+  const action = opening(context, url);
+  if (!action) return;
   const toPage = displayToUserMatrix(getPageGeometry(page));
   const [x0, y0] = applyMatrix(toPage, x, H - y - h);
   const [x1, y1] = applyMatrix(toPage, x + w, H - y);
-  const { context } = page.doc;
-  const action = context.obj({ Type: 'Action', S: 'URI', URI: PDFString.of(target.replace(/[\\()]/g, '\\$&')) });
   const rect = [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
   page.node.addAnnot(context.register(context.obj({ Type: 'Annot', Subtype: 'Link', Rect: rect, Border: [0, 0, 0], F: 4, A: action })));
 }

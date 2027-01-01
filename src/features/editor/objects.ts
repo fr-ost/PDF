@@ -99,12 +99,32 @@ function boxOf(object: EditorObject): Area | undefined {
   return 'w' in object ? object : undefined;
 }
 
-export function handlesOf(object: EditorObject): { id: Handle; x: number; y: number }[] {
+interface PlacedHandle {
+  id: Handle;
+  x: number;
+  y: number;
+}
+
+export const cornersOfArea = ({ x, y, w, h }: Area): PlacedHandle[] => [{ id: 'nw', x, y }, { id: 'ne', x: x + w, y }, { id: 'se', x: x + w, y: y + h }, { id: 'sw', x, y: y + h }];
+
+export function handlesOf(object: EditorObject): PlacedHandle[] {
   if (object.type === 'line' || object.type === 'arrow') return [{ id: 'p1', x: object.x1, y: object.y1 }, { id: 'p2', x: object.x2, y: object.y2 }];
   const box = boxOf(object);
-  if (!box) return [];
-  const { x, y, w, h } = box;
-  return [{ id: 'nw', x, y }, { id: 'ne', x: x + w, y }, { id: 'se', x: x + w, y: y + h }, { id: 'sw', x, y: y + h }];
+  return box ? cornersOfArea(box) : [];
+}
+
+/** Puts a corner at (px, py). */
+export function resizeArea(box: Area, handle: Handle, px: number, py: number, keepsProportions: boolean): Area {
+  const anchorX = handle === 'nw' || handle === 'sw' ? box.x + box.w : box.x;
+  const anchorY = handle === 'nw' || handle === 'ne' ? box.y + box.h : box.y;
+  let w = Math.max(SMALLEST, Math.abs(px - anchorX));
+  let h = Math.max(SMALLEST, Math.abs(py - anchorY));
+  if (keepsProportions) {
+    const ratio = box.w / box.h;
+    if (w / h > ratio) w = h * ratio;
+    else h = w / ratio;
+  }
+  return { x: px < anchorX ? anchorX - w : anchorX, y: py < anchorY ? anchorY - h : anchorY, w, h };
 }
 
 /** Puts a corner or an end at (px, py). Pictures, signatures and marks keep their proportions. */
@@ -112,16 +132,7 @@ export function resizeObject(object: EditorObject, handle: Handle, px: number, p
   if (object.type === 'line' || object.type === 'arrow') return handle === 'p1' ? { ...object, x1: px, y1: py } : { ...object, x2: px, y2: py };
   const box = boxOf(object);
   if (!box) return object;
-  const anchorX = handle === 'nw' || handle === 'sw' ? box.x + box.w : box.x;
-  const anchorY = handle === 'nw' || handle === 'ne' ? box.y + box.h : box.y;
-  let w = Math.max(SMALLEST, Math.abs(px - anchorX));
-  let h = Math.max(SMALLEST, Math.abs(py - anchorY));
-  if (object.type === 'image' || object.type === 'signature' || object.type === 'mark') {
-    const ratio = box.w / box.h;
-    if (w / h > ratio) w = h * ratio;
-    else h = w / ratio;
-  }
-  const area = { x: px < anchorX ? anchorX - w : anchorX, y: py < anchorY ? anchorY - h : anchorY, w, h };
+  const area = resizeArea(box, handle, px, py, object.type === 'image' || object.type === 'signature' || object.type === 'mark');
   return object.type === 'highlight' ? { ...object, areas: [area] } : ({ ...object, ...area } as EditorObject);
 }
 
