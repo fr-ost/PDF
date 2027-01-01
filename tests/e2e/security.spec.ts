@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { addFiles, downloadResult, expect, expectNoErrors, openTool, pdfFile, runPrimary, test } from './fixtures';
 import { click } from './editorHelpers';
+import { base, encryptedPdf } from '../helpers/encrypted';
 import { makeTextPdf } from '../helpers/fixtures';
 import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 import { protectPdf, ALL_PERMISSIONS } from '../../src/pdf/engines/security';
@@ -57,6 +58,43 @@ test.describe('security tools', () => {
     expect(doc.isEncrypted).toBe(false);
     expect((await extractText(out.bytes))[0]).toContain('Locked 1');
     expectNoErrors(errors);
+  });
+
+  test('passwords of older files open with the letters they were typed with', async ({ app, errors }) => {
+    await openTool(app, 'unlock');
+    await addFiles(app, [pdfFile('umowa.pdf', encryptedPdf(base, { user: 'has\x9bo', aes: true }))]);
+    const dialog = app.getByRole('dialog');
+    await dialog.getByLabel('Password').fill('haslo');
+    await dialog.getByRole('button', { name: 'Open' }).click();
+    await expect(dialog.getByText('Incorrect password. Try again.')).toBeVisible();
+    await dialog.getByLabel('Password').fill('hasło');
+    await dialog.getByRole('button', { name: 'Open' }).click();
+    await expect(app.getByText('Password accepted')).toBeVisible();
+    await runPrimary(app);
+    expect(await extractText((await downloadResult(app)).bytes)).toEqual(['Visible text']);
+    expectNoErrors(errors);
+  });
+
+  test('protect does not take characters that PDF apps read in different ways', async ({ app }) => {
+    await openTool(app, 'protect');
+    await addFiles(app, [pdfFile('plan.pdf', await makeTextPdf({ pages: 1 }))]);
+    for (const id of ['password', 'password-confirm']) await app.getByTestId(id).fill('120 m²');
+    await expect(app.getByRole('alert')).toHaveText('PDF apps read “²” in different ways. Use another character.');
+    await expect(app.getByTestId('primary-action')).toBeDisabled();
+    for (const id of ['password', 'password-confirm']) await app.getByTestId(id).fill('120 qm ł€');
+    await expect(app.getByRole('alert')).toHaveCount(0);
+    await app.getByText('Permissions (optional)').click();
+    await app.getByLabel('Permissions password').fill('½');
+    await expect(app.getByRole('alert')).toHaveText('PDF apps read “½” in different ways. Use another character.');
+    await expect(app.getByTestId('primary-action')).toBeDisabled();
+    // The reason stays in sight when the section is closed again.
+    await app.getByText('Permissions (optional)').click();
+    await expect(app.getByText('The permissions password can’t be used.')).toBeVisible();
+    await app.getByText('Permissions (optional)').click();
+    await app.getByLabel('Permissions password').fill('half');
+    await runPrimary(app);
+    const out = await downloadResult(app);
+    expect((await extractText(out.bytes, '120 qm ł€'))[0]).toContain('Page 1');
   });
 
   test('unlock requires the owner password for restriction-only files', async ({ app }) => {

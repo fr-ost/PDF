@@ -17,6 +17,7 @@ import {
 } from 'pdfjs-dist';
 import workerSrc from './pdfjs.worker.ts?worker&url';
 import { PdfToolError } from '../errors';
+import { passwordAttempts } from '../passwords';
 
 GlobalWorkerOptions.workerSrc = workerSrc;
 
@@ -43,6 +44,8 @@ export async function openPdfDocument(data: Uint8Array, password?: string, fileN
     disableStream: true,
     disableRange: true,
   });
+  const others = passwordAttempts(password ?? '').slice(1);
+  task.onPassword = (answer: (password: string | Error) => void) => answer(others.shift() ?? new Error('There is no other form of this password.'));
   try {
     return await task.promise;
   } catch (err) {

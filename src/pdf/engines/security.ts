@@ -8,6 +8,7 @@
  */
 import { PDFDict, PDFDocument, PDFName, PDFNumber } from '@cantoo/pdf-lib';
 import { PdfToolError } from '../errors';
+import { passwordProblem } from '../passwords';
 import { dropAuthorRestrictions, hasPdfHeader, isPdfA, loadPdf, savePdf, type PdfSource, withFileId } from './load';
 
 export interface PermissionSettings {
@@ -37,12 +38,8 @@ export interface ProtectOptions {
   permissions: PermissionSettings;
 }
 
-const MAX_PASSWORD_BYTES = 127; // AES-256 (R6) limit on UTF-8 password length
-
 export function validatePassword(password: string): string | null {
-  if (password.length === 0) return 'Enter a password.';
-  if (new TextEncoder().encode(password).length > MAX_PASSWORD_BYTES) return 'Passwords can be at most 127 bytes long.';
-  return null;
+  return password.length === 0 ? 'Enter a password.' : (passwordProblem(password) ?? null);
 }
 
 function randomOwnerPassword(): string {

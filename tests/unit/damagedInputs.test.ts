@@ -2,6 +2,9 @@
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRef, PDFString, type PDFContext } from '@cantoo/pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { assembleInPlace, assembleNew } from '../helpers/assemble';
+import { base, encryptedPdf } from '../helpers/encrypted';
+import { makeTextPdf } from '../helpers/fixtures';
+import { extractText } from '../helpers/pdfjs';
 import { loadPdf } from '@/pdf/engines/load';
 import { getSecurityInfo } from '@/pdf/engines/security';
 import { helvetica, latin1, rawPdf } from '../helpers/rawPdf';
@@ -31,6 +34,11 @@ describe('damaged and unusual files', () => {
     expect(loaded.catalog.lookup(N('Missing'))).toBeUndefined();
   });
 
+  it.each(['%PDF-1.', '%PDF-', '%PDF-1.x'])('open when the first line is “%s”', async (header) => {
+    const bytes = new TextDecoder('latin1').decode(await save(await rawPdf(() => [{ content: 'BT ET' }])));
+    expect((await loadPdf(source(latin1(bytes.replace(/^%PDF-1\.\d/, header))))).doc.getPageCount()).toBe(1);
+  });
+
   it.each([['45', 90], ['(90)', 90], ['450', 180], ['-90', 0]])('turn a page with /Rotate %s as viewers show it', async (value, expected) => {
     const doc = await rawPdf(() => [{ content: 'BT ET', rotate: 90 }]);
     const bytes = latin1(new TextDecoder('latin1').decode(await save(doc)).replace(/\/Rotate 90/, `/Rotate ${value}`));
@@ -42,6 +50,49 @@ describe('damaged and unusual files', () => {
     const doc = await rawPdf(() => [{ content: 'BT ET' }]);
     doc.context.trailerInfo.Encrypt = doc.context.register(doc.context.obj({ Filter: 'Standard', V: 4, R: 4, P: -4, CF: { StdCF: { CFM: 'V2' } }, StmF: 'StdCF', StrF: 'StdCF', O: PDFString.of('x'), U: PDFString.of('x') }));
     expect((await getSecurityInfo(source(await save(doc)))).algorithm).toBe('RC4 128-bit');
+  });
+});
+
+/** As after a download that was interrupted shortly before its end. Viewers open such files. */
+describe('files without their last bytes', () => {
+  const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
+  /** The file up to the place where `word` is found last, and some bytes more. */
+  const until = (bytes: Uint8Array, word: string, more = 0): Uint8Array => bytes.slice(0, text(bytes).lastIndexOf(word) + more);
+
+  it.each([
+    ['the table of objects', 'xref\n0', 0],
+    ['the trailer', 'trailer', 0],
+    ['the content of the trailer', 'trailer', 7],
+    ['a part of the trailer', '/Root', 0],
+    ['the end of the trailer', '/Root', 12],
+    ['the word startxref', 'startxref', 4],
+    ['the number after startxref', 'startxref', 9],
+    ['the end of file mark', '%%EOF', 0],
+  ])('open when %s is missing', async (_, word, more) => {
+    const doc = await PDFDocument.load(await makeTextPdf({ pages: 3 }));
+    doc.setTitle('Half a file');
+    const cut = until(await save(doc), word, more);
+    const loaded = (await loadPdf(source(cut))).doc;
+    expect(loaded.getPageCount()).toBe(3);
+    const out = await assembleInPlace([source(cut)], [2, 0, 1].map((page) => ({ source: 0, page })));
+    expect(await extractText(out)).toEqual([2, 0, 1].map((page) => expect.stringContaining(`Page ${page + 1}`)));
+  });
+
+  it('keep what the trailer says up to there', async () => {
+    const doc = await PDFDocument.load(await makeTextPdf({ pages: 1 }));
+    doc.setTitle('Half a file');
+    const bytes = await save(doc);
+    const info = /\/Info \d+ \d+ R/.exec(text(bytes))![0];
+    expect((await loadPdf(source(until(bytes, info, info.length)))).doc.getTitle()).toBe('Half a file');
+  });
+
+  it('are not taken for unprotected ones', async () => {
+    const locked = encryptedPdf(base, { user: 'secret', aes: true });
+    for (const cut of [until(locked, '>>'), until(locked, '/ID'), until(locked, '/Encrypt'), until(locked, 'trailer')]) {
+      await expect(loadPdf(source(cut))).rejects.toMatchObject({ code: 'ENCRYPTED' });
+    }
+    const whole = await loadPdf({ ...source(until(locked, 'startxref')), password: 'secret' });
+    expect(whole.wasEncrypted).toBe(true);
   });
 });
 

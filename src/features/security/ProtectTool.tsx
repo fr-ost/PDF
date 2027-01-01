@@ -11,6 +11,7 @@ import { IconButton } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Feedback';
 import { Checkbox, Field, Select, TextInput } from '../../components/ui/Form';
 import { useTask } from '../../hooks/useTask';
+import { passwordProblem } from '../../pdf/passwords';
 import { runInWorker } from '../../pdf/workers/client';
 import type { PermissionSettings } from '../../pdf/engines/security';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
@@ -41,7 +42,8 @@ export default function ProtectTool({ tool, initialFiles }: ToolProps) {
   const entry = files.ready[0];
   const strength = passwordStrength(password);
   const mismatch = confirm.length > 0 && confirm !== password;
-  const tooLong = new TextEncoder().encode(password).length > 127;
+  const problem = passwordProblem(password);
+  const ownerProblem = passwordProblem(ownerPassword);
 
   const apply = () =>
     task.run(async ({ signal, progress }) => {
@@ -60,7 +62,7 @@ export default function ProtectTool({ tool, initialFiles }: ToolProps) {
       tool={tool}
       files={files}
       task={task}
-      primary={{ label: 'Protect PDF', onClick: () => void apply(), disabled: !entry || !password || password !== confirm || tooLong, hint: 'Encryption: AES-256' }}
+      primary={{ label: 'Protect PDF', onClick: () => void apply(), disabled: !entry || !password || password !== confirm || !!problem || !!ownerProblem, hint: ownerProblem ? 'The permissions password can’t be used.' : 'Encryption: AES-256' }}
       result={
         task.result ? (
           <ResultPanel outputs={task.result} title="Your PDF is protected" onBack={task.reset} onStartOver={() => { task.reset(); files.clear(); }}>
@@ -70,9 +72,9 @@ export default function ProtectTool({ tool, initialFiles }: ToolProps) {
       }
       options={
         <>
-          <Field label="Password" htmlFor="pw" error={tooLong ? 'Passwords can be at most 127 bytes.' : null}>
+          <Field label="Password" htmlFor="pw" error={problem}>
             <div className="relative">
-              <TextInput id="pw" type={show ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className="pr-10" data-testid="password" />
+              <TextInput id="pw" type={show ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} invalid={!!problem} className="pr-10" data-testid="password" />
               <IconButton icon={show ? EyeOff : Eye} label={show ? 'Hide password' : 'Show password'} size="sm" className="absolute right-1 top-1" onClick={() => setShow(!show)} />
             </div>
           </Field>
@@ -102,8 +104,8 @@ export default function ProtectTool({ tool, initialFiles }: ToolProps) {
               {PERMISSION_LABELS.map(([key, label]) => (
                 <Checkbox key={key} label={label} checked={perms[key]} onChange={(v) => setPerms({ ...perms, [key]: v })} />
               ))}
-              <Field label="Permissions password" htmlFor="owner-pw" hint="Optional. Needed to change permissions later. If empty, a random one is generated so restrictions can’t be lifted with the open password.">
-                <TextInput id="owner-pw" type="password" autoComplete="new-password" value={ownerPassword} onChange={(e) => setOwnerPassword(e.target.value)} />
+              <Field label="Permissions password" htmlFor="owner-pw" hint="Optional. Needed to change permissions later. If empty, a random one is generated so restrictions can’t be lifted with the open password." error={ownerProblem}>
+                <TextInput id="owner-pw" type="password" autoComplete="new-password" value={ownerPassword} onChange={(e) => setOwnerPassword(e.target.value)} invalid={!!ownerProblem} />
               </Field>
               <p className="text-xs text-fg-subtle">Permissions are respected by standard PDF apps but are not a strong security barrier. The open password is what keeps the content private.</p>
             </div>

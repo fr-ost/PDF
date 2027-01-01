@@ -17,8 +17,13 @@
  * 6. JPEG files with padding between their parts were refused.
  * 7. Pages with a list of the wrong kind, such as a number where the fonts
  *    belong: viewers go on without it, the library refused to draw on them.
+ * 8. Files without their last bytes, as after an interrupted download: all
+ *    pages are there, but the library insisted on a complete ending. It also
+ *    insisted on a version number in the first line.
+ * 9. Encryption with crypt filters and a key of less than 128 bits: Acrobat
+ *    fills the key up with zeros, the library took it as it is.
  */
-import { JpegEmbedder, PDFArray, PDFCrossRefStream, PDFDict, PDFHexString, PDFName, PDFNull, PDFObjectParser, PDFPageLeaf, PDFRef, PDFStream, type PDFObject, type PDFString } from '@cantoo/pdf-lib';
+import { JpegEmbedder, PDFArray, PDFCrossRefStream, PDFDict, PDFHeader, PDFHexString, PDFName, PDFNull, PDFObjectParser, PDFPageLeaf, PDFParser, PDFRef, PDFStream, type PDFContext, type PDFObject, type PDFString } from '@cantoo/pdf-lib';
 import { stripJpegPadding } from './imageFormats';
 
 interface Bytes {
@@ -142,6 +147,82 @@ function tolerantDict(self: Parser, start: number, ref: PDFRef | undefined): PDF
   bytes.moveTo(end);
   return dict;
 }
+
+interface FileParser extends Parser {
+  context: PDFContext;
+  cryptoFactory?: { algorithm: number; encryptionKey: Uint8Array };
+  parseDocument(): Promise<PDFContext>;
+  parseHeader(): PDFHeader;
+  maybeParseTrailer(): unknown;
+  maybeParseTrailerDict(): void;
+  maybeRecoverRoot(): void;
+}
+const fileParser = PDFParser.prototype as unknown as FileParser;
+
+const FULL_KEY = 16;
+const parseDocument = fileParser.parseDocument;
+fileParser.parseDocument = function (this: FileParser) {
+  const { cryptoFactory: cipher } = this;
+  if (cipher?.algorithm === 4 && cipher.encryptionKey.length < FULL_KEY) {
+    const key = new Uint8Array(FULL_KEY);
+    key.set(cipher.encryptionKey);
+    cipher.encryptionKey = key;
+  }
+  return parseDocument.call(this);
+};
+
+const parseHeader = fileParser.parseHeader;
+fileParser.parseHeader = function (this: FileParser) {
+  try {
+    return parseHeader.call(this);
+  } catch (err) {
+    if (this.bytes.done()) throw err; // there is no such line
+    return PDFHeader.forVersion(1, 7);
+  }
+};
+
+const parseTrailer = fileParser.maybeParseTrailer;
+fileParser.maybeParseTrailer = function (this: FileParser) {
+  this.skipWhitespaceAndComments();
+  const start = this.bytes.offset();
+  try {
+    return parseTrailer.call(this);
+  } catch {
+    // The number is missing. It only says where the table of objects is, which nobody needs here.
+    this.bytes.moveTo(start + 'startxref'.length);
+    return undefined;
+  }
+};
+
+/** Files whose trailer is missing or broken, so that it does not say whether they are encrypted. */
+const endless = new WeakSet<PDFContext>();
+
+const parseTrailerDict = fileParser.maybeParseTrailerDict;
+fileParser.maybeParseTrailerDict = function (this: FileParser) {
+  this.skipWhitespaceAndComments();
+  const start = this.bytes.offset();
+  try {
+    parseTrailerDict.call(this);
+  } catch {
+    const text = latin1(this.bytes.bytes.subarray(start, start + 4096));
+    for (const [, key, number, generation] of text.matchAll(/\/(Root|Info|Encrypt)\s+(\d+)\s+(\d+)\s+R/g)) {
+      this.context.trailerInfo[key as 'Root' | 'Info' | 'Encrypt'] = PDFRef.of(Number(number), Number(generation));
+    }
+    endless.add(this.context);
+    this.bytes.moveTo(start + 'trailer'.length);
+  }
+};
+
+const recoverRoot = fileParser.maybeRecoverRoot;
+fileParser.maybeRecoverRoot = function (this: FileParser) {
+  const { trailerInfo } = this.context;
+  if (!trailerInfo.Encrypt && (endless.has(this.context) || !trailerInfo.Root)) {
+    // Its content would be unreadable if an encrypted file were taken for an ordinary one.
+    trailerInfo.Encrypt = this.context.enumerateIndirectObjects().find(([, object]) => object instanceof PDFDict && ENCRYPTION.every((key) => object.has(key)))?.[0];
+  }
+  recoverRoot.call(this);
+};
+const ENCRYPTION = ['Filter', 'V', 'R', 'O', 'U', 'P'].map((key) => PDFName.of(key));
 
 interface Entry {
   ref: PDFRef;

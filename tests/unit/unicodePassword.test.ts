@@ -1,7 +1,9 @@
 import { createCipheriv, createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { unlockPdf } from '../../src/pdf/engines/security';
-import { source } from '../helpers/fixtures';
+import { ALL_PERMISSIONS, protectPdf, unlockPdf } from '../../src/pdf/engines/security';
+import { passwordAttempts, passwordProblem } from '../../src/pdf/passwords';
+import { base, encryptedPdf } from '../helpers/encrypted';
+import { makeTextPdf, source } from '../helpers/fixtures';
 import { extractText, openWithPdfjs } from '../helpers/pdfjs';
 
 const sha256 = (...parts: Uint8Array[]) => parts.reduce((h, p) => h.update(p), createHash('sha256')).digest();
@@ -45,6 +47,45 @@ function acrobat9(password: string): Uint8Array {
   chunks.push(Buffer.from(`xref\n0 7\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 7 /Root 1 0 R /Encrypt 6 0 R /ID [<00> <00>] >>\nstartxref\n${start}\n%%EOF\n`));
   return new Uint8Array(Buffer.concat(chunks));
 }
+
+/** Files up to AES-128 hold passwords in a character set of their own. */
+describe('Passwords of older files', () => {
+  const PASSWORDS = [['hasło', 'has\x9bo'], ['€uro…', '\xa0uro\x83'], ['Grüße', 'Gr\xfc\xdfe'], ['plain ascii', 'plain ascii']] as const;
+  for (const [password, user] of PASSWORDS) {
+    it.each([['RC4', false], ['AES-128', true]])(`“${password}” opens files (%s)`, async (_, aes) => {
+      const locked = encryptedPdf(base, { user, aes });
+      expect(await extractText(await unlockPdf(source(locked, 'in.pdf', password)))).toEqual(['Visible text']);
+      // The pages are shown by PDF.js, which does not know that character set.
+      const opened = await Promise.allSettled(passwordAttempts(password).map((attempt) => openWithPdfjs(locked, attempt)));
+      expect(opened.some(({ status }) => status === 'fulfilled')).toBe(true);
+    });
+  }
+
+  it('are tried in another form only if there is one', () => {
+    expect(['secret', 'Grüße', 'Пароль', 'hasło', ''].map(passwordAttempts)).toEqual([['secret'], ['Grüße'], ['Пароль'], ['hasło', 'has\x9bo'], ['']]);
+  });
+});
+
+describe('Characters that apps read in different ways', () => {
+  const ODD = ['m²', '5 µm', 'x\u00a0y', 'soft\u00adhyphen', 'e\u0301te\u0301'];
+
+  it.each(ODD)('open files that were protected with what they stand for (“%s”)', async (password) => {
+    const meaning = password.replace('\u00a0', ' ').replace('\u00ad', '').normalize('NFKC');
+    const locked = await protectPdf(source(await makeTextPdf({ pages: 1 })), { userPassword: meaning, permissions: ALL_PERMISSIONS });
+    await expect(unlockPdf(source(locked, 'in.pdf', password))).resolves.toBeInstanceOf(Uint8Array);
+  });
+
+  it('are not accepted for new passwords', async () => {
+    for (const password of ODD) {
+      expect(passwordProblem(password)).toMatch(/PDF apps/);
+      await expect(protectPdf(source(await makeTextPdf({ pages: 1 })), { userPassword: password, permissions: ALL_PERMISSIONS })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      await expect(protectPdf(source(await makeTextPdf({ pages: 1 })), { userPassword: 'good', ownerPassword: password, permissions: ALL_PERMISSIONS })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    }
+    expect(passwordProblem('m²')).toContain('“²”');
+    expect(['secret', 'Grüße', 'hasło', 'Пароль', '密码', 'two words', '€uro!'].map(passwordProblem)).toEqual(Array(7).fill(undefined));
+    expect(passwordProblem('é'.repeat(64))).toMatch(/too long|at most/);
+  });
+});
 
 describe('Unlock accepts the right password for files protected with Acrobat 9', () => {
   for (const password of ['plain ascii', 'Grüße', '€uro', 'Пароль', '密码']) {

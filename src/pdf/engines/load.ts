@@ -13,6 +13,7 @@ import { PdfToolError } from '../errors';
 import { pruneDocument } from './prune';
 import { encryptLooseStrings } from './encryptStrings';
 import { hasPdfHeader } from '../sniff';
+import { passwordAttempts, preparedPassword } from '../passwords';
 import './libraryFixes';
 import { normalizePageTree } from './pageTree';
 
@@ -211,25 +212,26 @@ function restoreUnencrypted(doc: PDFDocument, raw: PDFDocument): void {
   if (plain instanceof PDFRawStream && decrypted instanceof PDFRawStream) doc.context.assign(ref, PDFRawStream.of(decrypted.dict, plain.contents));
 }
 
-const NO_ID = new TextEncoder().encode('\ntrailer\n<< /ID [<> <>] >>\n');
-
 /** Opens a file without decrypting it. */
 export const loadRaw = (bytes: Uint8Array): Promise<PDFDocument> =>
   PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
 
 /** The library insists on a file identifier; the specification treats a missing one as empty. */
 export function withFileId(bytes: Uint8Array, raw: PDFDocument): Uint8Array {
-  if (raw.context.trailerInfo.ID) return bytes;
-  const out = new Uint8Array(bytes.length + NO_ID.length);
+  const { ID, Encrypt } = raw.context.trailerInfo;
+  if (ID) return bytes;
+  // A file without its end may not say that it is encrypted either.
+  const trailer = new TextEncoder().encode(`\ntrailer\n<< /Encrypt ${String(Encrypt)} /ID [<> <>] >>\n`);
+  const out = new Uint8Array(bytes.length + trailer.length);
   out.set(bytes);
-  out.set(NO_ID, bytes.length);
+  out.set(trailer, bytes.length);
   return out;
 }
 
-/** Passwords are Latin-1 bytes up to AES-128 and UTF-8 from AES-256 on; the library uses the first form for both. */
-function passwordForms(password: string): string[] {
-  const utf8 = String.fromCharCode(...new TextEncoder().encode(password));
-  return utf8 === password ? [password] : [password, utf8];
+/** All forms in which a file may have a password. The library writes it as UTF-8 for revision 6 of the encryption, but not for revision 5. */
+function passwordForms(password: string): Set<string> {
+  const prepared = preparedPassword(password);
+  return new Set([...passwordAttempts(password), prepared, ...[password, prepared].map((form) => String.fromCharCode(...new TextEncoder().encode(form)))]);
 }
 
 async function openEncrypted(bytes: Uint8Array, name: string, password: string | undefined): Promise<PDFDocument> {
