@@ -33,7 +33,7 @@ let editor: Editor;
 let clock = 0;
 beforeEach(() => {
   clock = 0;
-  editor = new Editor({ pageCount: 2, page: (index) => pages[index], book, calculations: [] }, () => clock);
+  editor = new Editor({ pageCount: 2, page: (index) => pages[index], book, form: { calculations: [], signatures: [] } }, () => clock);
 });
 
 const textOf = (item: Item): string => plainText(editor.shown(item)!.text.chars);
@@ -386,5 +386,31 @@ describe('everyone who shows the editor', () => {
     stop();
     editor.select(undefined);
     expect(calls).toBe(1);
+  });
+});
+
+describe('undoing something', () => {
+  it('shows where it was', () => {
+    editor.select(block('b2'));
+    editor.nudge(0, 10);
+    editor.select(block('b4', 1));
+    editor.undo();
+    expect(editor.state.selected).toEqual(block('b2'));
+    const { reveal } = editor.state;
+    expect(reveal).toEqual({ page: 0, area: editor.bounds(block('b2')) });
+    // Other changes of the state do not ask for it again.
+    editor.select(block('b4', 1));
+    expect(editor.state.reveal).toBe(reveal);
+    editor.redo();
+    expect(editor.state.reveal).not.toBe(reveal);
+    expect(editor.state.reveal).toEqual({ page: 0, area: editor.bounds(block('b2')) });
+  });
+
+  it('leaves that to the caret while someone types', () => {
+    editor.startTyping(block('b1'), { offset: 5 });
+    editor.type('Hello, world', 6);
+    editor.undo();
+    expect(editor.state.typing).toBeDefined();
+    expect(editor.state.reveal).toBeUndefined();
   });
 });

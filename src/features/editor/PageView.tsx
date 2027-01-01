@@ -1,7 +1,7 @@
 /** One page of the document: its picture, what was added to it, and what can be done with both. */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../../components/ui/Toast';
-import type { Answers } from '../../pdf/forms/model';
+import type { Answers, SignaturePlace } from '../../pdf/forms/model';
 import type { Match } from './editor';
 import type { ShownAnswers } from './fields';
 import { useDocument, useEditorState, useLatest } from './hooks';
@@ -15,7 +15,7 @@ import type { Session } from './session';
 const MAX_PIXELS = 24_000_000;
 const NO_ANSWERS: Answers = {};
 
-export const PageView = memo(function PageView({ session, index, zoom, scale, matches, current }: {
+export const PageView = memo(function PageView({ session, index, zoom, scale, matches, current, onSign }: {
   session: Session;
   index: number;
   /** Pixels per point as the browser counts them. */
@@ -25,6 +25,7 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
   /** What was found on this page. */
   matches: readonly Match[];
   current: Match | undefined;
+  onSign: (place: SignaturePlace) => void;
 }) {
   const { document, editor, fonts } = session;
   const state = useEditorState(editor);
@@ -80,7 +81,7 @@ export const PageView = memo(function PageView({ session, index, zoom, scale, ma
     <>
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" aria-hidden />
       <ObjectLayers session={session} index={index} />
-      <PageOverlay session={session} index={index} state={state} version={version} zoom={zoom} matches={matches} current={current} canvas={canvasRef} picture={picture} />
+      <PageOverlay session={session} index={index} state={state} version={version} zoom={zoom} matches={matches} current={current} canvas={canvasRef} picture={picture} onSign={onSign} />
     </>
   );
 });

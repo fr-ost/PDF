@@ -5,13 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { Dialog } from '../../components/ui/Dialog';
 import { pointsToSvgPath } from '../../pdf/engines/annotations';
 import { cn } from '../../utils/cn';
-
-export interface CapturedSignature {
-  strokes: number[][];
-  /** Width / height ratio of the signature's bounding box. */
-  aspect: number;
-  color: string;
-}
+import type { CapturedSignature } from './signing';
 
 const PAD_W = 560;
 const PAD_H = 200;

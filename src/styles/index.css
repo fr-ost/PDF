@@ -746,6 +746,33 @@ html.theme-reveal::view-transition-group(*) {
     pointer-events: none;
     animation: field-mark 160ms step-end;
   }
+  /* Where a form wants a signature. What the page shows there must not disturb the words. */
+  .sign-place {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4em;
+    overflow: hidden;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--page-accent) 14%, rgb(255 255 255 / 0.86));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--page-accent) 38%, transparent);
+    color: #2b41c9;
+    font-weight: 550;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: background-color 120ms, box-shadow 120ms;
+  }
+  .sign-place:hover {
+    background: color-mix(in srgb, var(--page-accent) 22%, rgb(255 255 255 / 0.86));
+    box-shadow: inset 0 0 0 1px var(--page-accent);
+  }
+  .sign-place:focus-visible {
+    outline: 2px solid var(--page-accent);
+    outline-offset: 1px;
+  }
   .page-match {
     fill: #fde047;
   }

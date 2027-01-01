@@ -5,7 +5,7 @@
  */
 import type { EditorAsset } from '../../pdf/engines/annotations';
 import type { PdfSource } from '../../pdf/engines/load';
-import type { Calculation } from '../../pdf/forms/model';
+import type { DocumentForm } from '../../pdf/forms/model';
 import type { Matrix } from '../../pdf/matrix';
 import type { PDFDocumentProxy, PDFPageProxy } from '../../pdf/renderers/pdfjs';
 import { FontBook } from '../../pdf/text/metrics';
@@ -46,7 +46,7 @@ export class OpenDocument implements EditorDocument {
   private readonly reading = new Map<number, Promise<PageModel>>();
   private readonly sentPictures = new Set<string>();
   private readonly listeners = new Set<() => void>();
-  calculations: readonly Calculation[] = [];
+  form: DocumentForm = { calculations: [], signatures: [], hasFields: false, hasNotes: false };
   /** Counts up whenever more is known. */
   version = 0;
 
@@ -64,7 +64,7 @@ export class OpenDocument implements EditorDocument {
       const source = { ...file, bytes: await original.getData() };
       const document = new OpenDocument(engines, file, original, await engines.worker.run('editOpen', { source }));
       document.book.add(await engines.worker.run('editFaces', undefined));
-      document.calculations = await engines.worker.run('editCalculations', undefined);
+      document.form = await engines.worker.run('editForm', undefined);
       return document;
     } catch (error) {
       engines.close();

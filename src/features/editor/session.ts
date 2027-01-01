@@ -40,8 +40,8 @@ export function closeSession({ document, fonts }: Session): void {
   document.close();
 }
 
-/** Writes all changes into a new file. */
-export async function saveSession({ document, editor }: Session, options: RunOptions): Promise<Uint8Array> {
+/** Writes all changes into a new file. In a final copy, form fields and the notes of other apps become part of their pages. */
+export async function saveSession({ document, editor }: Session, isFinal: boolean, options: RunOptions): Promise<Uint8Array> {
   const { objects, pages } = editor.state.edits;
   const changes = Object.fromEntries(Object.entries(pages).map(([page, edits]) => [page, changesOf(edits)]));
   const used = new Set([
@@ -54,5 +54,5 @@ export async function saveSession({ document, editor }: Session, options: RunOpt
     assets[id] = { kind, bytes: bytes.slice(), width, height };
   }
   const usedCodes = await document.engines.worker.run('editUsedCodes', undefined, options);
-  return runInWorker('editorExport', { source: await document.source(), edits: { objects: [...objects], assets, pages: changes, usedCodes } }, options);
+  return runInWorker('editorExport', { source: await document.source(), edits: { objects: [...objects], assets, pages: changes, usedCodes, isFinal } }, options);
 }

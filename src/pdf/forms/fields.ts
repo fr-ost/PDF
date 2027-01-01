@@ -10,9 +10,9 @@ import type { Calculation, FieldKind, FieldLook, FieldOption, FieldValue, FieldW
 import { readFormat, readFormula } from './scripts';
 
 /** /Ff: what kind of field it is and how it behaves. */
-const FLAG = { readOnly: 1, required: 1 << 1, multiline: 1 << 12, password: 1 << 13, sticky: 1 << 14, radio: 1 << 15, push: 1 << 16, combo: 1 << 17, editable: 1 << 18, file: 1 << 20, multiple: 1 << 21, comb: 1 << 24 };
-/** /F of annotations that are not shown. */
-const UNSEEN = 2 | 32;
+export const FLAG = { readOnly: 1, required: 1 << 1, multiline: 1 << 12, password: 1 << 13, sticky: 1 << 14, radio: 1 << 15, push: 1 << 16, combo: 1 << 17, editable: 1 << 18, file: 1 << 20, multiple: 1 << 21, comb: 1 << 24 };
+/** /F of annotations that are hidden, or not shown on screens. */
+export const UNSEEN = 2 | 32;
 /** Smaller fields cannot be used. */
 const SMALLEST = 1;
 

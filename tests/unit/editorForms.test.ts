@@ -28,7 +28,7 @@ let clock = 0;
 beforeEach(() => {
   clock = 0;
   widgets = [];
-  editor = new Editor({ pageCount: 3, page, book, calculations: [] }, () => clock);
+  editor = new Editor({ pageCount: 3, page, book, form: { calculations: [], signatures: [] } }, () => clock);
 });
 const fields = (index: number): unknown => changesOf(editor.state.edits.pages[index]).fields;
 
@@ -90,7 +90,7 @@ describe('totals', () => {
   ];
   beforeEach(() => {
     widgets = [[widget(double), widget(count), widget(note)], [widget(total)], [widget(price)]];
-    editor = new Editor({ pageCount: 3, page, book, calculations }, () => clock);
+    editor = new Editor({ pageCount: 3, page, book, form: { calculations, signatures: [] } }, () => clock);
   });
 
   it('follow the answers on all pages', () => {

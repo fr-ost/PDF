@@ -14,8 +14,9 @@ import { useToast } from '../../components/ui/Toast';
 import type { FileEntry } from '../../hooks/useFileList';
 import { useHotkeys } from '../../hooks/useHotkeys';
 import { useTask } from '../../hooks/useTask';
-import { linkTarget, type EditorObject } from '../../pdf/engines/annotations';
+import { linkTarget, type EditorObject, type SignatureObject } from '../../pdf/engines/annotations';
 import { describeError } from '../../pdf/errors';
+import type { SignaturePlace } from '../../pdf/forms/model';
 import { makeOutput, type OutputFile } from '../../services/export-service/download';
 import { cn } from '../../utils/cn';
 import { outputName } from '../../utils/filenames';
@@ -29,7 +30,8 @@ import { newId } from './objects';
 import { PageList } from './PageList';
 import { Pages } from './Pages';
 import { saveSession, type Session } from './session';
-import { SignaturePad, type CapturedSignature } from './SignaturePad';
+import { SignaturePad } from './SignaturePad';
+import { redrawn, signatureAt, signatureIn, type CapturedSignature } from './signing';
 import { Toolbar, TopBar } from './Toolbar';
 import { useStage } from './useStage';
 import { ViewControls } from './ViewControls';
@@ -58,13 +60,17 @@ export function EditorWorkspace({ tool, initialFiles, mode = 'edit' }: ToolProps
     void files.add([file]);
   };
   const offer = (file: File): void => (isChanged ? setNext(file) : open(file));
-  const save = (): void =>
+  /** What was saved last, for trying it again. */
+  const wasFinal = useRef(false);
+  const save = (isFinal: boolean): void => {
+    wasFinal.current = isFinal;
     void task.run(async ({ signal, progress }) => {
-      const bytes = await saveSession(session!, { signal, onProgress: progress });
-      const outputs = [makeOutput(outputName(entry!.name, mode === 'sign' ? 'signed' : 'edited'), bytes, 'pdf', { pageCount: entry!.pageCount })];
+      const bytes = await saveSession(session!, isFinal, { signal, onProgress: progress });
+      const outputs = [makeOutput(outputName(entry!.name, isFinal ? 'final' : mode === 'sign' ? 'signed' : 'edited'), bytes, 'pdf', { pageCount: entry!.pageCount })];
       recordHistory(tool, [entry!], outputs);
       return outputs;
     });
+  };
 
   const bar = { tool, fileName: (entry ?? files.entries[0])?.name ?? '', saveLabel: mode === 'sign' ? 'Save signed PDF' : 'Save PDF', isChanged, onOpen: () => chooser.current?.click() };
   return (
@@ -95,7 +101,7 @@ export function EditorWorkspace({ tool, initialFiles, mode = 'edit' }: ToolProps
           {task.status === 'running' ? (
             <TaskProgress progress={task.progress} label={task.label} onCancel={task.cancel} title="Saving…" />
           ) : task.status === 'error' ? (
-            <ErrorPanel error={task.error} onRetry={save} onDismiss={task.reset} />
+            <ErrorPanel error={task.error} onRetry={() => save(wasFinal.current)} onDismiss={task.reset} />
           ) : null}
         </Workspace>
       ) : (
@@ -147,7 +153,7 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   entry: FileEntry;
   mode: 'edit' | 'sign';
   bar: { tool: ToolProps['tool']; fileName: string; saveLabel: string; isChanged: boolean; onOpen: () => void };
-  onSave: () => void;
+  onSave: (isFinal: boolean) => void;
   /** Another PDF was dropped. */
   onFile: (file: File) => void;
   /** Shown over the pages while the document is being saved. */
@@ -155,13 +161,15 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
 }) {
   const { document: doc, editor } = session;
   const state = useEditorState(editor);
-  const { selected, typing, missing } = state;
+  const { selected, typing, missing, reveal } = state;
   const toast = useToast();
   const stage = useStage(doc, session.view);
   const root = useRef<HTMLDivElement>(null);
   const [found, setFound] = useState<Found>(NOTHING_FOUND);
   const [isFinding, setFinding] = useState(false);
-  const [isPadOpen, setPadOpen] = useState(false);
+  /** Set while someone draws a signature: for a place of the form, instead of another one, or to put it anywhere. */
+  const [pad, setPad] = useState<{ place?: SignaturePlace; old?: SignatureObject }>();
+  /** The signature that was drawn last. It is used again. */
   const [signature, setSignature] = useState<CapturedSignature>();
   const adder = useRef<HTMLInputElement>(null);
   const replacer = useRef<HTMLInputElement>(null);
@@ -211,17 +219,47 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
     if (picture) editor.replacePicture(picture.id, picture);
     backToPage();
   };
-  const placeSignature = (drawn: CapturedSignature): void => {
-    setSignature(drawn);
-    setPadOpen(false);
+
+  // --- Signing ------------------------------------------------------------------------
+
+  const show = (spot: SignaturePlace): void => stage.show(spot.page, spot.area);
+  const placeSignature = (drawn: CapturedSignature, spot: SignaturePlace | undefined): void => {
+    if (spot) {
+      editor.setTool('edit');
+      editor.add(signatureAt(spot, drawn));
+      show(spot);
+      backToPage();
+      return;
+    }
     const at = stage.center();
-    const { strokes, color, aspect } = drawn;
     place(({ width }) => {
       const w = Math.min(0.32 * width, 200);
-      return { width: w, height: w / aspect, object: (area) => ({ id: newId(), page: at.page, type: 'signature', strokes, color, strokeRatio: 0.035, opacity: 1, ...area }) };
+      return { width: w, height: w / drawn.aspect, object: (area) => signatureIn(at.page, area, drawn) };
     }, at);
   };
-  const sign = (): void => (signature ? placeSignature(signature) : setPadOpen(true));
+  const signAt = (spot: SignaturePlace | undefined): void => (signature ? placeSignature(signature, spot) : setPad({ place: spot }));
+  /** Signs the form where it has to be signed on the page in sight. Otherwise, the signature can go anywhere. */
+  const sign = (): void => {
+    const spot = editor.nextPlace(stage.page);
+    signAt(spot?.page === stage.page ? spot : undefined);
+  };
+  const takeDrawn = (drawn: CapturedSignature): void => {
+    setSignature(drawn);
+    setPad(undefined);
+    if (pad?.old) editor.replace(redrawn(pad.old, drawn, editor.placeOf({ page: pad.old.page, kind: 'object', id: pad.old.id })));
+    else placeSignature(drawn, pad?.place);
+  };
+  const drawAgain = (): void => {
+    const old = selected && editor.object(selected);
+    if (old?.type === 'signature') setPad({ old });
+  };
+  const showPlace = (): void => {
+    const spot = editor.nextPlace(stage.page);
+    if (!spot) return;
+    editor.showPlace(spot);
+    show(spot);
+  };
+
   const addDate = (): void => {
     const { page, x, y } = stage.center();
     editor.addText(page, x, y, new Date().toLocaleDateString());
@@ -233,16 +271,16 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   useEffect(() => {
     if (mode !== 'sign' || isPrompted.current) return;
     isPrompted.current = true;
-    setPadOpen(true);
-  }, [mode]);
+    setPad({ place: editor.nextPlace() });
+  }, [mode, editor]);
 
   // --- Saving -------------------------------------------------------------------------
 
-  const save = (): void => {
-    if (isBusy || !bar.isChanged) return;
+  const save = (isFinal = false): void => {
+    if (isBusy || !(bar.isChanged || isFinal)) return;
     const unfinished = state.edits.objects.find((object) => object.type === 'link' && !linkTarget(object.url));
     if (!unfinished) {
-      onSave();
+      onSave(isFinal);
       return;
     }
     editor.select({ page: unfinished.page, kind: 'object', id: unfinished.id });
@@ -260,6 +298,15 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   useEffect(() => {
     if (isEmptyLink) root.current?.querySelector<HTMLInputElement>('[data-link-address]')?.focus();
   }, [isEmptyLink]);
+
+  const latest = useLatest({ stage });
+  /** Coming back from the saved file is no reason to go anywhere. */
+  const revealed = useRef(reveal);
+  useEffect(() => {
+    if (!reveal || reveal === revealed.current) return;
+    revealed.current = reveal;
+    latest.current.stage.show(reveal.page, reveal.area);
+  }, [reveal, latest]);
 
   // --- Keyboard -----------------------------------------------------------------------
 
@@ -290,7 +337,8 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
     }),
   }, isFree);
 
-  const commands = useLatest({ save, find: () => setFinding(true), addPicture, isBusy });
+  const commands = useLatest({ save, find: () => setFinding(true), addPicture, signAt, isBusy });
+  const onSign = useCallback((spot: SignaturePlace) => commands.current.signAt(spot), [commands]);
   useEffect(() => {
     // These work everywhere, also while someone types.
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -346,14 +394,14 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
   return (
     <BackToPage.Provider value={backToPage}>
       <div ref={root} className="@container flex min-h-0 flex-1 flex-col" onDragOver={(event) => hasFiles(event) && event.preventDefault()} onDrop={onDrop}>
-        <TopBar {...bar} editor={editor} isBusy={isBusy} isFinding={isFinding} onFind={() => setFinding(!isFinding)} onSave={save}>
+        <TopBar {...bar} editor={editor} form={doc.form} isBusy={isBusy} isFinding={isFinding} onFind={() => setFinding(!isFinding)} onSave={() => save()} onFinalCopy={() => save(true)}>
           <Toolbar editor={editor} onImage={() => adder.current?.click()} onSignature={sign} />
         </TopBar>
-        <ContextBar session={session} page={stage.page} onReplace={() => replacer.current?.click()} onDate={addDate} />
+        <ContextBar session={session} page={stage.page} onReplace={() => replacer.current?.click()} onDate={addDate} onRedraw={drawAgain} onShowPlace={showPlace} />
         <div className="relative flex min-h-0 flex-1 bg-surface-3/60 dark:bg-canvas" inert={isBusy}>
           {doc.pageCount > 1 ? <PageList session={session} docId={entry.id} page={stage.page} onGo={stage.goTo} /> : null}
           <div className="relative flex min-w-0 flex-1">
-            <Pages session={session} stage={stage} matches={found.matches} current={found.current} />
+            <Pages session={session} stage={stage} matches={found.matches} current={found.current} onSign={onSign} />
             {isFinding ? (
               <FindBar
                 session={session}
@@ -376,7 +424,7 @@ function Workspace({ session, entry, mode, bar, onSave, onFile, children }: {
         </p>
         <input ref={adder} type="file" accept={PICTURES} className="hidden" aria-label="Choose image to insert" onChange={(event) => choose(event.currentTarget, addPicture)} />
         <input ref={replacer} type="file" accept={PICTURES} className="hidden" aria-label="Choose another picture" onChange={(event) => choose(event.currentTarget, replacePicture)} />
-        <SignaturePad open={isPadOpen} onClose={() => setPadOpen(false)} onUse={placeSignature} />
+        <SignaturePad open={pad !== undefined} onClose={() => setPad(undefined)} onUse={takeDrawn} />
       </div>
     </BackToPage.Provider>
   );

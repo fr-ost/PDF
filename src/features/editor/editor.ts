@@ -4,8 +4,9 @@
  * components show its state and pass on what someone does.
  */
 import type { Area, EditorObject, TextObject } from '../../pdf/engines/annotations';
+import { NOTICEABLE, overlap, shapeOf } from '../../pdf/engines/layers';
 import { consequences } from '../../pdf/forms/formula';
-import type { Calculation, FieldValue, FieldWidget, FormField } from '../../pdf/forms/model';
+import type { DocumentForm, FieldValue, FieldWidget, FormField, SignaturePlace } from '../../pdf/forms/model';
 import { applyMatrix, invertMatrix, type Matrix } from '../../pdf/matrix';
 import { bundledFace, faceId } from '../../pdf/text/bundled';
 import type { FontBook, PageFonts } from '../../pdf/text/metrics';
@@ -65,6 +66,10 @@ export interface EditorState {
   draft?: TextObject;
   /** The form field that is being filled in. */
   field?: FieldSpot;
+  /** Where someone wants to sign next. It gets the keyboard. */
+  place?: SignaturePlace;
+  /** Where something has been undone or redone, so that it comes into sight. Another object every time. */
+  reveal?: { page: number; area: Area };
   /** Whether something is being moved or resized. */
   isDragging: boolean;
   /** Letters that were just typed and that no font has. */
@@ -77,8 +82,7 @@ export interface EditorDocument {
   /** What is known about a page. Undefined while it is still being read. */
   page(index: number): PageModel | undefined;
   readonly book: FontBook;
-  /** What its form works out from other answers. */
-  readonly calculations: readonly Calculation[];
+  readonly form: Pick<DocumentForm, 'calculations' | 'signatures'>;
 }
 
 export interface Match {
@@ -115,6 +119,7 @@ export class Editor {
   private readonly ownFonts: PageFonts;
   private readonly shownBlocks = new Map<string, { change: BlockChange | undefined; shown: ShownText }>();
   private readonly shownObjects = new WeakMap<TextObject, ShownText>();
+  private places?: { objects: Edits['objects']; open: SignaturePlace[] };
 
   constructor(
     readonly document: EditorDocument,
@@ -245,7 +250,7 @@ export class Editor {
   private go(selected: Item | undefined, typing?: Typing, patch: Partial<EditorState> = {}): void {
     this.step++;
     const { draft } = this.state;
-    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, field: undefined, missing: [], ...patch });
+    this.update({ selected, typing, draft: draft && draft.id === selected?.id && typing ? draft : undefined, field: undefined, place: undefined, missing: [], ...patch });
   }
 
   setTool(tool: ToolId): void {
@@ -576,7 +581,13 @@ export class Editor {
   add(object: EditorObject): void {
     this.step++;
     const isLasting = LASTING.has(this.state.tool);
-    this.commit(withObject(this.state.edits, object), undefined, { typing: undefined, draft: undefined, ...(isLasting ? { selected: undefined } : { selected: itemOf(object), tool: 'edit' }) });
+    this.commit(withObject(this.state.edits, object), undefined, { typing: undefined, draft: undefined, place: undefined, ...(isLasting ? { selected: undefined } : { selected: itemOf(object), tool: 'edit' }) });
+  }
+
+  /** Puts the new state of an object where the old one was. */
+  replace(object: EditorObject): void {
+    this.step++;
+    this.commit(withObject(this.state.edits, object));
   }
 
   duplicate(): void {
@@ -647,8 +658,45 @@ export class Editor {
     const isTyped = field.kind === 'text' || !!field.isEditable;
     let edits = withField(this.state.edits, field, value);
     const answerTo = (input: FormField): FieldValue => (input.name === field.name ? value : this.answer(input));
-    for (const next of consequences(this.document.calculations, field.name, answerTo)) edits = withField(edits, next.field, next.value);
+    for (const next of consequences(this.document.form.calculations, field.name, answerTo)) edits = withField(edits, next.field, next.value);
     this.commit(edits, isTyped ? `field-${field.name}-${this.step}` : undefined, { selected: undefined, typing: undefined, draft: undefined });
+  }
+
+  // --- Signing ----------------------------------------------------------------------
+
+  /** The places of the form that nobody has signed yet: the saved file has nothing on top of them. */
+  openPlaces(): SignaturePlace[] {
+    const { objects } = this.state.edits;
+    if (this.places?.objects !== objects) {
+      const shapes = objects.filter(({ type }) => type !== 'link').map((object) => ({ page: object.page, shape: shapeOf(object, this.sizeOfText) }));
+      const isOpen = ({ page, area }: SignaturePlace): boolean => !shapes.some((own) => own.page === page && overlap(own.shape, area) >= NOTICEABLE);
+      this.places = { objects, open: this.document.form.signatures.filter(isOpen) };
+    }
+    return this.places.open;
+  }
+
+  /** The place that an added object lies on. */
+  placeOf(item: Item): SignaturePlace | undefined {
+    const object = this.object(item);
+    return object && this.document.form.signatures.find(({ page, area }) => page === object.page && overlap(shapeOf(object, this.sizeOfText), area) >= NOTICEABLE);
+  }
+
+  /** The next open place behind the one where someone is, or from a page on. */
+  nextPlace(page = 0): SignaturePlace | undefined {
+    const { signatures } = this.document.form;
+    const { place, selected } = this.state;
+    const at = place ?? (selected && this.placeOf(selected));
+    const from = at ? signatures.indexOf(at) + 1 : Math.max(0, signatures.findIndex((other) => other.page >= page));
+    const open = this.openPlaces();
+    return [...signatures.slice(from), ...signatures.slice(0, from)].find((other) => open.includes(other));
+  }
+
+  showPlace(place: SignaturePlace): void {
+    this.go(undefined, undefined, { tool: 'edit', place });
+  }
+
+  leavePlace(place: SignaturePlace): void {
+    if (this.state.place === place) this.update({ place: undefined });
   }
 
   // --- Undo -------------------------------------------------------------------------
@@ -678,7 +726,8 @@ export class Editor {
     const old = next && oldTexts.get(next);
     const caret = typing && text && old && this.isTypable(next!) ? { offset: endOfChange(old, text) } : undefined;
     const field = changed.length ? undefined : this.spotOf(changedAnswers(before, present));
-    this.state = { ...this.state, selected: next, typing: caret && { anchor: caret.offset, caret }, field };
+    const area = changed.length === 1 && next && !caret ? this.bounds(next) : undefined;
+    this.state = { ...this.state, selected: next, typing: caret && { anchor: caret.offset, caret }, field, place: undefined, ...(area && { reveal: { page: next!.page, area } }) };
     for (const listener of [...this.listeners]) listener();
   }
 

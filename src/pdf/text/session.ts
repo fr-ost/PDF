@@ -7,9 +7,10 @@ import { PDFDocument, PDFName, PDFObjectCopier, type PDFRef } from '@cantoo/pdf-
 import { assembleNewFromDocs } from '../engines/assemble';
 import { getPageGeometry } from '../engines/geometry';
 import { loadPdf, type PdfSource } from '../engines/load';
+import { readDocumentForm } from '../engines/overlays';
 import { FormReader } from '../forms/fields';
 import { showAnswers } from '../forms/fill';
-import type { Calculation } from '../forms/model';
+import type { DocumentForm } from '../forms/model';
 import { BUNDLED_FACES, fontChain, bundledFace } from './bundled';
 import { BundledFonts } from './bundledFonts';
 import type { CMapLoader } from './cmap';
@@ -41,7 +42,7 @@ export class EditSession {
   /** Size of every page as it is shown. */
   readonly pages: { width: number; height: number }[];
   private readonly fonts: FontStore;
-  private readonly form: FormReader;
+  private readonly formReader: FormReader;
   /** Reads the bundled fonts to measure them. Every preview embeds its own. */
   private readonly faceStore: BundledFonts;
   private readonly fontFiles = new Map<string, Promise<Uint8Array>>();
@@ -54,7 +55,7 @@ export class EditSession {
     files: EngineFiles,
   ) {
     this.fonts = new FontStore(files.loadCMap);
-    this.form = new FormReader(doc, this.fonts);
+    this.formReader = new FormReader(doc, this.fonts);
     this.loadFontFile = (file) => {
       let data = this.fontFiles.get(file);
       if (!data) this.fontFiles.set(file, (data = files.loadFontFile(file)));
@@ -89,7 +90,7 @@ export class EditSession {
       const { box } = getPageGeometry(this.doc.getPage(index));
       const content = await readPageContent(this.doc, index, this.fonts);
       const typefaces = pageTypefaces(content);
-      const fields = await this.form.page(index);
+      const fields = await this.formReader.page(index);
       const newFonts: FontInfo[] = [];
       const formFonts = await Promise.all(fields.flatMap(({ look }) => (look.own ? [this.fonts.find(look.own, this.doc)] : [])));
       for (const font of new Set([...fontsOf(content), ...formFonts.filter((font) => font !== undefined)])) {
@@ -111,9 +112,9 @@ export class EditSession {
     });
   }
 
-  /** What the form works out from other answers. */
-  calculations(): Promise<Calculation[]> {
-    return this.queue(() => Promise.resolve(this.form.calculations()));
+  /** What is to know about the form and the notes of the whole document. */
+  form(): Promise<DocumentForm> {
+    return this.queue(() => Promise.resolve(readDocumentForm(this.doc, this.formReader)));
   }
 
   /** The bundled fonts that were not described yet. */
@@ -170,7 +171,7 @@ export class EditSession {
       try {
         const bundled = new BundledFonts(this.loadFontFile);
         // Fields without a name are known by their place among the links and notes, which moving text changes.
-        await showAnswers(doc, index, changes.fields ?? {}, this.form, bundled);
+        await showAnswers(doc, index, changes.fields ?? {}, this.formReader, bundled);
         await changePage(doc, index, changes, this.fonts, bundled, this.pictures);
         bundled.finish(doc);
         const page = await assembleNewFromDocs(new Map([[0, doc]]), [{ source: 0, page: index }], { isPreview: true });

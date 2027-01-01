@@ -84,6 +84,26 @@ export interface Calculation {
   inputs: FormField[];
 }
 
+/** A place in a form where someone should sign. */
+export interface SignaturePlace {
+  page: number;
+  /** On the displayed page, in points from its upper left corner. */
+  area: { x: number; y: number; w: number; h: number };
+  /** Who or what the signature is for, if the form says so. */
+  label?: string;
+}
+
+/** What is to know about the form of a whole document, and about what else lies on top of its pages. */
+export interface DocumentForm {
+  /** What is worked out from other answers. */
+  calculations: readonly Calculation[];
+  /** Where nobody has signed yet, in the order in which people read. */
+  signatures: readonly SignaturePlace[];
+  hasFields: boolean;
+  /** Stamps, drawings and markings of other apps. */
+  hasNotes: boolean;
+}
+
 /** How answers look. */
 export interface FieldLook {
   /** The bundled font that looks most like the one of the field. */

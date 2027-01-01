@@ -2,7 +2,7 @@
 import { useMemo, type ReactNode } from 'react';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowRight, Bold, BringToFront, CalendarDays, Check, Circle, CircleSmall, Copy, FormInput, Highlighter, ImageUp, Info, Italic,
-  Minus, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
+  Minus, PenLine, Signature, Square, Strikethrough, Trash2, TriangleAlert, Underline, X, type LucideIcon,
 } from 'lucide-react';
 import { linkTarget, type EditorObject } from '../../pdf/engines/annotations';
 import { printDate } from '../../pdf/forms/formats';
@@ -100,7 +100,33 @@ function TextControls({ session: { document, editor }, item }: { session: Sessio
   );
 }
 
-function ObjectControls({ object, session: { editor } }: { object: Exclude<EditorObject, { type: 'text' }>; session: Session }) {
+/** What to do outside of the bar. */
+export interface ContextActions {
+  /** Replaces the selected picture. */
+  onReplace: () => void;
+  onDate: () => void;
+  /** Replaces the selected signature. */
+  onRedraw: () => void;
+  onShowPlace: () => void;
+}
+
+/** How far someone is with the signatures of a form, and the way to the next one. */
+function SigningSteps({ session: { document, editor }, onShowPlace }: { session: Session } & Pick<ContextActions, 'onShowPlace'>) {
+  const all = document.form.signatures.length;
+  const open = editor.openPlaces().length;
+  if (!open) return null;
+  return (
+    <>
+      <BarButton icon={Signature} label="Show where to sign" onClick={onShowPlace}>
+        Show where to sign
+      </BarButton>
+      {all > 1 ? <span className="shrink-0 whitespace-nowrap px-1.5 text-[12.5px] tabular-nums text-fg-muted">{all - open} of {all} signed</span> : null}
+    </>
+  );
+}
+
+function ObjectControls({ object, session, item, onRedraw, onShowPlace }: { object: Exclude<EditorObject, { type: 'text' }>; session: Session; item: Item } & Pick<ContextActions, 'onRedraw' | 'onShowPlace'>) {
+  const { editor } = session;
   const opacity = <OpacityButton value={object.opacity} onChange={(value) => editor.setOpacity(value)} />;
   switch (object.type) {
     case 'rect':
@@ -155,6 +181,22 @@ function ObjectControls({ object, session: { editor } }: { object: Exclude<Edito
     }
     case 'image':
       return opacity;
+    case 'signature':
+      return (
+        <>
+          <BarButton icon={PenLine} label="Draw the signature again" onClick={onRedraw}>
+            Draw again
+          </BarButton>
+          <ColorButton label="Colour" value={object.color} onChange={(color) => color && editor.change({ color })} />
+          {opacity}
+          {editor.placeOf(item) ? (
+            <Hint icon={Info} label="Drawn, not certified">
+              Your drawn signature becomes part of the page and replaces the form’s signature field. Such fields can also hold digital signatures with a certificate. If someone asks for one of those, sign in an app that supports them.
+            </Hint>
+          ) : null}
+          <SigningSteps session={session} onShowPlace={onShowPlace} />
+        </>
+      );
     default:
       return (
         <>
@@ -225,7 +267,8 @@ const MARKS = [
 
 const kindIn = <T extends { value: ToolId }>(kinds: readonly T[], tool: ToolId): T['value'] | undefined => kinds.find(({ value }) => value === tool)?.value;
 
-function ToolControls({ session: { document, editor }, tool, page, onDate }: { session: Session; tool: ToolId; page: number; onDate: () => void }) {
+function ToolControls({ session, tool, page, onDate, onShowPlace }: { session: Session; tool: ToolId; page: number } & Pick<ContextActions, 'onDate' | 'onShowPlace'>) {
+  const { document, editor } = session;
   const { defaults } = useEditorState(editor);
   const pick = (value: ToolId): void => editor.setTool(value);
   const markup = kindIn(MARKUPS, tool);
@@ -297,17 +340,25 @@ function ToolControls({ session: { document, editor }, tool, page, onDate }: { s
       );
     case 'link':
       return <Note>Drag over what people should click to open a link.</Note>;
-    default: {
-      const model = document.page(page);
-      if (model?.isUnreadable) return <Note tone="warning">What is on this page can’t be changed. You can still add to it.</Note>;
-      if (model?.text.isScan) return <Note tone="warning">This page is a scan, so its text is part of a picture. Cover it with Whiteout and write over it.</Note>;
-      if (model?.text.fields.some(({ field }) => !field.isReadOnly)) return <Note>Click a form field to fill it in, or text to change it.</Note>;
-      return <Note>Click text to change it, or a picture to move or replace it.</Note>;
-    }
+    default:
+      return (
+        <>
+          <SigningSteps session={session} onShowPlace={onShowPlace} />
+          <PageNote page={document.page(page)} />
+        </>
+      );
   }
 }
 
-export function ContextBar({ session, page, onReplace, onDate }: { session: Session; /** The page that someone is looking at. */ page: number; onReplace: () => void; onDate: () => void }) {
+/** What can be done with what is on a page. */
+function PageNote({ page }: { page: ReturnType<Session['document']['page']> }) {
+  if (page?.isUnreadable) return <Note tone="warning">What is on this page can’t be changed. You can still add to it.</Note>;
+  if (page?.text.isScan) return <Note tone="warning">This page is a scan, so its text is part of a picture. Cover it with Whiteout and write over it.</Note>;
+  if (page?.text.fields.some(({ field }) => !field.isReadOnly)) return <Note>Click a form field to fill it in, or text to change it.</Note>;
+  return <Note>Click text to change it, or a picture to move or replace it.</Note>;
+}
+
+export function ContextBar({ session, page, onReplace, onDate, onRedraw, onShowPlace }: { session: Session; /** The page that someone is looking at. */ page: number } & ContextActions) {
   const { editor, document } = session;
   const { selected, tool, field } = useEditorState(editor);
   useDocument(document);
@@ -329,11 +380,11 @@ export function ContextBar({ session, page, onReplace, onDate }: { session: Sess
             <OpacityButton value={editor.opacity()} onChange={(value) => editor.setOpacity(value)} />
           </>
         ) : object && object.type !== 'text' ? (
-          <ObjectControls object={object} session={session} />
+          <ObjectControls object={object} session={session} item={selected} onRedraw={onRedraw} onShowPlace={onShowPlace} />
         ) : field ? (
           <FieldNotes session={session} spot={field} />
         ) : (
-          <ToolControls session={session} tool={tool} page={page} onDate={onDate} />
+          <ToolControls session={session} tool={tool} page={page} onDate={onDate} onShowPlace={onShowPlace} />
         )}
       </div>
       {isThere ? (

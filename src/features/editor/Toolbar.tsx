@@ -1,12 +1,13 @@
 /** The top of the editor: what is open, the tools, and what to do with the document. */
 import { useEffect, useRef, type ReactNode } from 'react';
-import { FolderOpen, Highlighter, ImagePlus, Link, PaintRoller, Pencil, Redo2, Search, Shapes, Signature, SquareCheck, TextCursorInput, Type, Undo2, type LucideIcon } from 'lucide-react';
+import { ChevronDown, FolderOpen, Highlighter, ImagePlus, Link, PaintRoller, Pencil, Redo2, Search, Shapes, Signature, SquareCheck, TextCursorInput, Type, Undo2, type LucideIcon } from 'lucide-react';
 import { accentStyle } from '../categories';
 import type { ToolDefinition } from '../registry';
 import { isMac } from '../../app/shell/CommandPalette';
 import { Button } from '../../components/ui/Button';
 import { cn } from '../../utils/cn';
-import { BarButton, keepFocus } from './controls';
+import type { DocumentForm } from '../../pdf/forms/model';
+import { BarButton, PopoverButton, keepFocus } from './controls';
 import type { Editor, ToolId } from './editor';
 import { useEditorState } from './hooks';
 
@@ -74,11 +75,12 @@ export function Toolbar({ editor, onImage, onSignature }: { editor: Editor; onIm
   );
 }
 
-export function TopBar({ tool, fileName, editor, children, saveLabel, isChanged, isBusy, isFinding, onOpen, onFind, onSave }: {
+export function TopBar({ tool, fileName, editor, form, children, saveLabel, isChanged, isBusy, isFinding, onOpen, onFind, onSave, onFinalCopy }: {
   tool: ToolDefinition;
   fileName: string;
   /** Undefined until the document is open. */
   editor: Editor | undefined;
+  form?: DocumentForm;
   /** The tools. */
   children?: ReactNode;
   saveLabel: string;
@@ -88,6 +90,7 @@ export function TopBar({ tool, fileName, editor, children, saveLabel, isChanged,
   onOpen: () => void;
   onFind: () => void;
   onSave: () => void;
+  onFinalCopy?: () => void;
 }) {
   const Icon = tool.icon;
   return (
@@ -115,8 +118,33 @@ export function TopBar({ tool, fileName, editor, children, saveLabel, isChanged,
         <Button variant="primary" className="ml-1.5" onClick={onSave} disabled={!isChanged || isBusy} data-testid="primary-action">
           {saveLabel}
         </Button>
+        {form && (form.hasFields || form.hasNotes) ? <FinalCopy {...form} isBusy={isBusy} onSave={onFinalCopy!} /> : null}
       </div>
     </header>
+  );
+}
+
+/** Saves the document with everything fixed that could still be changed on top of its pages. */
+function FinalCopy({ hasFields, hasNotes, isBusy, onSave }: Pick<DocumentForm, 'hasFields' | 'hasNotes'> & { isBusy: boolean; onSave: () => void }) {
+  const what = !hasNotes ? 'the form and its answers' : hasFields ? 'the form, its answers, stamps, drawings and markings' : 'stamps, drawings and markings';
+  return (
+    <PopoverButton label="More ways to save" width={280} className="-mr-1" face={<ChevronDown size={16} aria-hidden />}>
+      <p className="text-[13.5px] font-semibold">Final copy</p>
+      <p className="mt-1 text-[13px] leading-5 text-fg-muted">
+        In this copy, {what} become part of the page, like printed text. They can’t be {hasFields ? 'changed' : 'moved or deleted'} any more.
+      </p>
+      <Button
+        size="sm"
+        className="mt-3 w-full"
+        disabled={isBusy}
+        onClick={(event) => {
+          event.currentTarget.closest<HTMLElement>('[popover]')!.hidePopover();
+          onSave();
+        }}
+      >
+        Save final copy
+      </Button>
+    </PopoverButton>
   );
 }
 

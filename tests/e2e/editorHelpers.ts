@@ -170,3 +170,18 @@ export async function registration(): Promise<Uint8Array> {
   });
   return doc.save();
 }
+
+/** Left, top, right and bottom of the two places to sign, in points. */
+export const TENANT = [72, 692, 272, 732] as const;
+export const LANDLORD = [300, 202, 500, 242] as const;
+
+/** A contract of three pages that two people have to sign. */
+export async function contract(): Promise<Uint8Array> {
+  const rect = ([left, top, right, bottom]: readonly number[]): number[] => [left!, 792 - bottom!, right!, 792 - top!];
+  const doc = await makeForm(({ widget }) => [
+    [widget({ T: string('name'), TU: string('Full name'), FT: 'Tx', Rect: [72, 700, 312, 720], MK: { BC: [0.5] } }), widget({ T: string('tenant'), TU: string('Tenant'), FT: 'Sig', Rect: rect(TENANT) })],
+    [],
+    [widget({ T: string('landlord'), FT: 'Sig', Rect: rect(LANDLORD) })],
+  ]);
+  return doc.save();
+}

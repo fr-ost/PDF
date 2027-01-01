@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import { registration } from './editorHelpers';
+import { contract, registration } from './editorHelpers';
 import { addFiles, expect, openTool, pdfFile, runPrimary, settled, test } from './fixtures';
 import { installFakeLanguageModel, installFakeSummarizer } from './fakeAi';
 import { makeImagePdf, makeProsePdf, makeTextPdf } from '../helpers/fixtures';
@@ -195,7 +195,12 @@ test.describe('accessibility', () => {
         await expectAccessible(app, `${theme}: editor, ${tool}`);
       }
       await goHome(app);
+    });
+  });
 
+  test('forms in the PDF editor, light and dark', async ({ app }) => {
+    test.setTimeout(240_000);
+    await inEachTheme(app, async (theme) => {
       await openTool(app, 'edit');
       await addFiles(app, [pdfFile('registration.pdf', await registration())]);
       await app.getByRole('radio', { name: 'Size: M' }).click();
@@ -203,6 +208,15 @@ test.describe('accessibility', () => {
       await app.keyboard.type('Mr. 山');
       await expect(app.getByTestId('context-bar')).toContainText('山');
       await expectAccessible(app, `${theme}: editor with a form`);
+      await goHome(app);
+
+      await openTool(app, 'edit');
+      await addFiles(app, [pdfFile('contract.pdf', await contract())]);
+      await app.getByRole('button', { name: 'Show where to sign' }).click();
+      await expect(app.getByRole('button', { name: 'Sign here: Tenant' })).toBeFocused();
+      await app.getByRole('button', { name: 'More ways to save' }).click();
+      await expectAccessible(app, `${theme}: editor with places to sign`);
+      await app.keyboard.press('Escape');
       await goHome(app);
     });
   });

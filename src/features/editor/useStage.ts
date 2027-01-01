@@ -1,5 +1,6 @@
 /** The scrolling view of all pages: how large they are, which ones are in sight, and how to get to another one. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { Area } from '../../pdf/engines/annotations';
 import type { OpenDocument } from './openDocument';
 
 /** Space around the pages and between them, in pixels. */
@@ -46,6 +47,8 @@ export interface Stage {
   zoomOut: () => void;
   fit: () => void;
   goTo: (page: number) => void;
+  /** Brings a part of a page into the middle of the window, unless it can be seen well enough. */
+  show: (page: number, area: Area) => void;
   /** The middle of what can be seen, in points of that page. */
   center: () => { page: number; x: number; y: number };
 }
@@ -162,13 +165,25 @@ export function useStage({ sizes }: Pick<OpenDocument, 'sizes'>, memory: View): 
     return () => element.removeEventListener('wheel', onWheel);
   }, [element, zoom, zoomTo]);
 
-  const goTo = useCallback((page: number) => {
-    const target = Math.min(sizes.length - 1, Math.max(0, page));
+  const scrollTo = useCallback((top: number, left?: number) => {
     if (!element) return;
-    const top = tops[target]! - GAP;
     // Long ways take too long to watch.
-    element.scrollTo({ top, behavior: Math.abs(top - element.scrollTop) < 3 * element.clientHeight && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
-  }, [element, sizes.length, tops]);
+    const isShort = Math.abs(top - element.scrollTop) < 3 * element.clientHeight && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollTo({ top, ...(left !== undefined && { left }), behavior: isShort ? 'smooth' : 'instant' });
+  }, [element]);
+
+  const goTo = useCallback((page: number) => scrollTo(tops[Math.min(sizes.length - 1, Math.max(0, page))]! - GAP), [scrollTo, sizes.length, tops]);
+
+  const show = useCallback((page: number, { x, y, w, h }: Area) => {
+    const frame = frames.current.get(page);
+    if (!element || !frame || zoom === 0) return;
+    /** Where to scroll along one side. What does not fit into the window begins at its edge. */
+    const along = (start: number, size: number, from: number, length: number): number => {
+      const seen = Math.min(start + size, from + length) - Math.max(start, from);
+      return seen >= Math.min(size, 0.6 * length) ? from : start - Math.max(GAP, (length - size) / 2);
+    };
+    scrollTo(along(tops[page]! + y * zoom, h * zoom, element.scrollTop, element.clientHeight), along(frame.offsetLeft + x * zoom, w * zoom, element.scrollLeft, element.clientWidth));
+  }, [element, scrollTo, tops, zoom]);
 
   const center = useCallback(() => {
     const { page } = range;
@@ -188,6 +203,7 @@ export function useStage({ sizes }: Pick<OpenDocument, 'sizes'>, memory: View): 
     zoomOut: () => zoomTo({ scale: STEPS.findLast((step) => step < zoom * 0.99) ?? SMALLEST }),
     fit: () => zoomTo({ fit: range.page, most: LARGEST }),
     goTo,
+    show,
     center,
   };
 }

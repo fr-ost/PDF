@@ -5,16 +5,15 @@
  */
 import { BlendMode, PDFDict, PDFName, PDFRef, PDFStream, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFObject, type PDFPage } from '@cantoo/pdf-lib';
 import { AnswerPainter } from '../forms/appearance';
-import { FormReader, PageWidget, inherited, lineOf, textOf } from '../forms/fields';
+import { FLAG, FormReader, PageWidget, inherited, lineOf, textOf } from '../forms/fields';
 import type { BundledFonts } from '../text/bundledFonts';
 import type { FontStore } from '../text/content';
 import { ContentReader, NameToken } from '../text/lexer';
 import { asName, asNumber, getArray, getDict, getName, getNumber, getNumbers, getStream, lookup, name, streamBytes } from '../text/pdfObjects';
-import type { Area } from './annotations';
-import { applyMatrix, displayToUserMatrix, getPageGeometry, type Matrix } from './geometry';
+import { applyMatrix, multiplyMatrix, type Matrix } from '../matrix';
 import { NOTICEABLE, coverage, overlap, type Shape } from './layers';
-import { invertMatrix, multiplyMatrix } from '../matrix';
 import { markupLook } from './markupLook';
+import { isOpenForSignature, overlaysOf, rectOf, type Overlay } from './overlays';
 import { pruneDocument } from './prune';
 
 /** Something that has to be seen above the fields and notes of a page. */
@@ -24,18 +23,8 @@ export interface Layer {
   isOpaque: boolean;
 }
 
-/** Kinds that are a drawing. Others are files, links, sounds and the like, or notes that are read in a window of their own. */
-const DRAWINGS = new Set(['Widget', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Stamp', 'Caret', 'Ink', 'Redact']);
-/** /F: hidden, or not shown on screens. */
-const UNSEEN = 2 | 32;
 /** /F: also on paper. */
 const PRINTED = 4;
-/** /F: upright, however the page is turned. */
-const UPRIGHT = 16;
-/** /Ff of a button that does something instead of being on or off. */
-const PUSHED = 1 << 16;
-/** /Ff of a text with several lines. */
-const MULTILINE = 1 << 12;
 const FILLS = new Set(['f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'sh', 'EI']);
 const DRAWS = new Set(['S', 's', 'Tj', 'TJ', "'", '"']);
 /** What buttons do with the form, or with the app that shows it. */
@@ -45,15 +34,9 @@ const MIXES = new Set(['Normal', 'Compatible', 'Multiply', 'Darken']);
 /** Forms in forms. */
 const DEEPEST = 8;
 
-interface Item {
-  index: number;
-  annotation: PDFDict;
-  kind: string;
+interface Item extends Overlay {
   /** Set for fields that can be filled in. */
   widget: PageWidget | undefined;
-  /** How it is turned around its upper left corner. */
-  turn: Matrix;
-  area: Area;
 }
 
 interface Look {
@@ -99,7 +82,8 @@ export class Flattener {
   async settle(index: number, layers: readonly Layer[]): Promise<void> {
     const above = [...layers];
     const chosen: Chosen[] = [];
-    for (const item of this.items(index).reverse()) {
+    for (const overlay of overlaysOf(this.doc, index).reverse()) {
+      const item: Item = { ...overlay, widget: PageWidget.read(overlay.annotation, `#${index}/${overlay.index}`) };
       const touching = above.filter(({ shape }) => overlap(shape, item.area) >= NOTICEABLE);
       if (!touching.length && !this.isFinal) continue;
       const look = await this.look(item);
@@ -139,27 +123,6 @@ export class Flattener {
     for (const entry of gone) if (entry instanceof PDFRef) this.removed.push(entry);
   }
 
-  /** What can be seen on a page, from bottom to top. */
-  private items(index: number): Item[] {
-    const page = this.doc.getPage(index);
-    const geometry = getPageGeometry(page);
-    const toDisplay = invertMatrix(displayToUserMatrix(geometry))!;
-    const list = getArray(page.node, 'Annots');
-    const items = Array.from({ length: list?.size() ?? 0 }, (_, i) => i).flatMap((i): Item[] => {
-      const annotation = this.doc.context.lookup(list!.get(i));
-      if (!(annotation instanceof PDFDict)) return [];
-      const [flags, kind, rect] = [getNumber(annotation, 'F') ?? 0, getName(annotation, 'Subtype') ?? '', rectOf(annotation)];
-      if (!rect || flags & UNSEEN || (!DRAWINGS.has(kind) && kind !== 'Text')) return [];
-      const [left, bottom, right, top] = rect;
-      const turn = flags & UPRIGHT ? turnAround(left, top, geometry.rotation) : IDENTITY;
-      const [[x0, y0], [x1, y1]] = [[left, bottom] as const, [right, top] as const].map(([x, y]) => applyMatrix(toDisplay, ...applyMatrix(turn, x, y))) as [[number, number], [number, number]];
-      const area = { x: Math.min(x0, x1), y: geometry.height - Math.max(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
-      return [{ index: i, annotation, kind, widget: PageWidget.read(annotation, `#${index}/${i}`), turn, area }];
-    });
-    // Viewers draw all fields at the end.
-    return [...items.filter(({ kind }) => kind !== 'Widget'), ...items.filter(({ kind }) => kind === 'Widget')];
-  }
-
   private async look({ annotation, kind, widget }: Item): Promise<Look> {
     // The window of a comment is what matters, not its icon.
     if (kind === 'Text' || (this.isFinal && isOnlyForScreens(annotation))) return NOTHING;
@@ -194,7 +157,7 @@ export class Flattener {
     if (!textOf(words)?.trim()) return undefined;
     const field = annotation.clone(this.doc.context);
     for (const key of ['AP', 'Parent', 'T', 'AA']) field.delete(name(key));
-    for (const [key, value] of Object.entries({ Subtype: 'Widget', FT: 'Tx', Ff: MULTILINE, V: words, MK: { BG: lookup(annotation, 'C') ?? [] } })) field.set(name(key), this.doc.context.obj(value as never));
+    for (const [key, value] of Object.entries({ Subtype: 'Widget', FT: 'Tx', Ff: FLAG.multiline, V: words, MK: { BG: lookup(annotation, 'C') ?? [] } })) field.set(name(key), this.doc.context.obj(value as never));
     const widget = PageWidget.read(field, '');
     const look = widget && (await this.answer(widget, NOTHING));
     const opacity = getNumber(annotation, 'CA') ?? 1;
@@ -291,25 +254,11 @@ export class Flattener {
   }
 }
 
-/** Left, bottom, right and top. */
-function rectOf(annotation: PDFDict): [number, number, number, number] | undefined {
-  const rect = getNumbers(annotation, 'Rect', 4);
-  return rect && [Math.min(rect[0]!, rect[2]!), Math.min(rect[1]!, rect[3]!), Math.max(rect[0]!, rect[2]!), Math.max(rect[1]!, rect[3]!)];
-}
-
-const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
-
-/** Turns things around a point, against the turn of their page. */
-function turnAround(x: number, y: number, degrees: number): Matrix {
-  const [cos, sin] = ({ 90: [0, 1], 180: [-1, 0], 270: [0, -1] } as Record<number, [number, number]>)[degrees] ?? [1, 0];
-  return [cos, sin, -sin, cos, x - x * cos + y * sin, y - x * sin - y * cos];
-}
-
 /** Buttons like "Print" and "Reset" that are not printed themselves. They do nothing without the form. */
 function isOnlyForScreens(annotation: PDFDict): boolean {
   const line = lineOf(annotation);
   if (getName(annotation, 'Subtype') !== 'Widget' || asName(inherited(line, 'FT')) !== 'Btn') return false;
-  const isButton = ((asNumber(inherited(line, 'Ff')) ?? 0) & PUSHED) !== 0;
+  const isButton = ((asNumber(inherited(line, 'Ff')) ?? 0) & FLAG.push) !== 0;
   return isButton && ((getNumber(annotation, 'F') ?? 0) & PRINTED) === 0 && (annotation.has(name('A')) || inherited(line, 'AA') !== undefined) && !linkIn(annotation);
 }
 
@@ -317,10 +266,4 @@ function isOnlyForScreens(annotation: PDFDict): boolean {
 function linkIn(annotation: PDFDict): PDFObject | undefined {
   const kind = getName(getDict(annotation, 'A'), 'S');
   return kind !== undefined && !FORM_ACTIONS.has(kind) ? annotation.get(name('A')) : undefined;
-}
-
-/** Viewers mark such a field, and ask for a signature. */
-function isOpenForSignature(annotation: PDFDict): boolean {
-  const line = lineOf(annotation);
-  return getName(annotation, 'Subtype') === 'Widget' && asName(inherited(line, 'FT')) === 'Sig' && inherited(line, 'V') === undefined;
 }

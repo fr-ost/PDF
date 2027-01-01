@@ -8,6 +8,7 @@ import { pointsToSvgPath, type Area, type EditorObject } from '../../pdf/engines
 import { applyMatrix, invertMatrix } from '../../pdf/matrix';
 import { cn } from '../../utils/cn';
 import { isEqual } from '../../utils/isEqual';
+import type { SignaturePlace } from '../../pdf/forms/model';
 import type { PageEdits } from './edits';
 import { FieldLayer } from './FieldLayer';
 import type { ShownAnswers } from './fields';
@@ -19,6 +20,7 @@ import { colorAround } from './pageColor';
 import { cornersOf } from './pictures';
 import type { Session } from './session';
 import type { ShownText } from './shownText';
+import { SignaturePlaces } from './SignaturePlaces';
 import { TextField } from './TextField';
 import { paragraphAt, wordAt, type Position } from './textLayout';
 import { plainText } from './typing';
@@ -197,7 +199,7 @@ const isInForm = ({ target }: { target: EventTarget }): boolean => (target as El
 
 const isMarkup = (tool: ToolId): tool is 'highlight' | 'underline' | 'strike' => tool === 'highlight' || tool === 'underline' || tool === 'strike';
 
-export function PageOverlay({ session, index, state, version, zoom, matches, current, canvas, picture }: {
+export function PageOverlay({ session, index, state, version, zoom, matches, current, canvas, picture, onSign }: {
   session: Session;
   index: number;
   state: EditorState;
@@ -209,6 +211,7 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
   canvas: RefObject<HTMLCanvasElement | null>;
   /** What the canvas shows of the form. Undefined while it is empty. */
   picture: ShownAnswers | undefined;
+  onSign: (place: SignaturePlace) => void;
 }) {
   const { document, editor } = session;
   const { width, height } = document.sizes[index]!;
@@ -221,6 +224,8 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
   /** What is being drawn. It belongs to the document when the pointer is released. */
   const [creating, setCreating] = useState<EditorObject | Area>();
   const objects = useMemo(() => edits.objects.filter((object) => object.page === index), [edits.objects, index]);
+  const open = editor.openPlaces();
+  const places = useMemo(() => open.filter(({ page }) => page === index), [open, index]);
   const own = selected?.page === index ? selected : undefined;
   const isEditing = tool === 'edit';
 
@@ -490,6 +495,7 @@ export function PageOverlay({ session, index, state, version, zoom, matches, cur
           </g>
         </svg>
         {picture ? <FieldLayer session={session} index={index} edits={edits.pages[index]} version={version} active={state.field?.page === index ? state.field : undefined} zoom={zoom} picture={picture} isUsable={isEditing} onLeave={leave} /> : null}
+        <SignaturePlaces editor={editor} places={places} wanted={state.place} zoom={zoom} isUsable={isEditing} onSign={onSign} />
         {/* What was added lies on top of the fields. Beside it, they get the pointer. */}
         <svg {...canvasOf(width, height)} pointerEvents="none">
           <g pointerEvents={isEditing ? 'visiblePainted' : 'none'}>
